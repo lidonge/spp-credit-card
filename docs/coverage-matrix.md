@@ -40,6 +40,25 @@ and reversal; P3 fees, disputes, delinquency, rate changes and notices; P4
 clearing and settlement files, general ledger, rewards; P5 collections,
 charge-off, fraud and stand-in adapters.
 
+## Phase P3 plan: the card lifecycle end to end
+
+P1 and P2 cover the money paths. P3 closes the gaps that stop a demo from running one card from application
+to dispute, chosen by value for that journey:
+
+| Step | Gap | Domain | Status |
+| --- | --- | --- | --- |
+| 1 | Fees from the product terms: annual fee with the first-year cap, cash-advance, balance-transfer and foreign-transaction fees | `cardbilling` | built |
+| 2 | Card renewal and replacement, retiring the old number | `carddevice` | built |
+| 3 | Autopay (standing payment instruction) | `cardautopay` (new) | built |
+| 4 | Lifecycle journey: open, activate, issue, annual fee, purchases, statement, short payment, late fee, replacement, dispute | one step per domain | built |
+| later | Over-limit authorization opt-in, delinquency contact schedule and notices, cardholder agreement and product versioning, credit-limit decrease notice | `cardauth`, `carddelinquency`, `cardproduct` | design |
+
+The journey is a chain of native tests (account A1, limit 500000), one per domain, each seeded with the state the
+previous step ends in; the chain and its numbers are described in `spp/tests/cardaccount.spptest`. A single
+cross-domain test is not possible with the current test runner (sdk-notes G3). The runner checks quantum
+conservation after every request; the steps assert the credit line invariant (available + held + used = limit)
+and that no bounded position went negative.
+
 ## Matrix
 
 ### Card Authorization (CR `CreditCardAuthorizationAssessment`)
@@ -75,8 +94,8 @@ charge-off, fraud and stand-in adapters.
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
 | (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built | P1 |
-| (CR) | Account lifecycle: open, activate, freeze, close, reopen | LR; SD | design | P1 / P3 |
-| (CR) | Credit limit increase and decrease, with notice when required | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | design | P3 |
+| (CR) | Account lifecycle: open, activate, freeze, close (`changeAccountStatus`, `cardaccount`); reopen not built | LR; SD | built | P1 / P3 |
+| (CR) | Credit limit increase and decrease, drawn from or returned to the issuer pool (`changeCreditLimit`); the notice for a decrease is not built | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | built | P3 |
 | CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
 | Interest | Monthly interest per category balance and disclosure group (baseline) | CD CBACT04C | translated | P2 |
 | Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | implemented (cardbilling) | P2 |
@@ -91,17 +110,17 @@ charge-off, fraud and stand-in adapters.
 | Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | design | P2 |
 | Repayment | Credit balance refund on request, and automatic refund after six months (`refundCreditBalance`, domain `cardpayment`) | RZ §1026.11 | built | P2 |
 | Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | implemented (cardbilling), early in P2: late, returned-payment and over-limit fee | P3 |
-| Charge | First-year fee cap (25% of the initial credit limit) | RZ §1026.52(a) | design | P3 |
-| Charge | Annual, cash-advance, balance-transfer and foreign-transaction fees from product parameters | SD; LR | design | P3 |
+| Charge | First-year fee cap (25% of the initial credit limit, `RegulatoryLimits.firstYearFeeCapBp`), applied to the annual fee in the first twelve cycles | RZ §1026.52(a) | built (`cardbilling`, P3 step) | P3 |
+| Charge | Annual (once in twelve cycles), cash-advance (share with a least fee), balance-transfer and foreign-transaction fees from the product terms (`assessFee`, fee types `ANNUAL`, `CASH_ADVANCE`, `BALANCE_TRANSFER`, `FOREIGN`) | SD; LR | built (`cardbilling`, P3 step) | P3 |
 | IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | built | P1 |
 
 ### Issued Device Administration (CR `IssuedDeviceAllocation`) and Issued Device Tracking (CR `IssuedDeviceState`)
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry | SD | built (issue); design (renew, replace) | P1 |
+| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry. `replaceCard`: new number, next sequence, link to the old number (old card retired by `reportCardStatus` to `REPLACED`, see sdk-notes G1) | SD | built | P1 / P3 |
 | Administration / PasswordAssignment | PIN assignment | HSM | out (adapter) | P5 |
-| Tracking / InternalNotification | Lost, stolen, blocked, damaged status and its effect on authorization | CD COCRDUPC (status flag); SD | design | P3 |
+| Tracking / InternalNotification | Lost, stolen, blocked, replaced status (`reportCardStatus`) and its effect on authorization (only an active card is approved) | CD COCRDUPC (status flag); SD | built | P3 |
 | Tracking / ExternalReport | Card status report to network or bureau | network specific | out (adapter) | P5 |
 
 ### Card Case (CR `CardCaseProcedure`)
@@ -153,7 +172,7 @@ charge-off, fraud and stand-in adapters.
 | Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Customer master referenced by the card account | CD CBCUS01C, COACTUPC (customer part) | translated | P1 |
 | Correspondence (`CorrespondenceOperatingSession`) | Statement and notice rendering (Outbound) | CD CBSTM03A, CBSTM03B; RZ §1026.9 | translated (statement) / design (notices) | P2 / P3 |
 | Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | General-ledger postings for card events (accrual basis), daily summary and trial balance as SQL queries, balancing check; cash basis not built ([notes](p2-rewards-gl-clearing.md)) | FN `fineract-accounting` (journal-entry rules); SD | built (accrual) | P4 |
-| Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account | SD | design | P3 |
+| Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account (`cardautopay`): minimum, statement balance or fixed amount capped at the balance, once per statement, suspended after two returned payments; the plan feeds `cardpayment.applyPayment` | SD | built | P3 |
 | Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (hook only) | P5 |
 | Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (adapter) | P5 |
 | Party Authentication, Customer Access Entitlement | Operator sign-on and user administration (back office) | CD COSGN00C, COUSR00C to COUSR03C, COADM01C, COMEN01C | translated (demo only) | P1 |

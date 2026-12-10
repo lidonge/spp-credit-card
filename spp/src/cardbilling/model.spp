@@ -20,13 +20,15 @@ Enum RejectionCode {
     NO_FEE_DUE,
     MULTIPLE_PENALTY_FEES,
     OVER_LIMIT_NOT_OPTED_IN,
-    OVER_LIMIT_FEE_ALREADY_CHARGED
+    OVER_LIMIT_FEE_ALREADY_CHARGED,
+    ANNUAL_FEE_ALREADY_CHARGED
 }
 
-Enum FeeType { LATE, RETURNED_PAYMENT, OVER_LIMIT }
+Enum FeeType { LATE, RETURNED_PAYMENT, OVER_LIMIT, ANNUAL, CASH_ADVANCE, BALANCE_TRANSFER, FOREIGN }
 
 const int BASIS_POINT_DIVISOR = 10000;
 const int DAILY_RATE_DIVISOR = 3650000;
+const int YEAR_CYCLES = 12;
 
 // Positions of other domains, played in the APP from their owners (one quantum
 // store): the balance buckets of cardledger.CardBalance (money space) and the
@@ -49,6 +51,7 @@ Entity RegulatoryLimits {
     business("Safe-harbour late fee for a first violation, minor units, Reg Z 1026.52(b)(1)(ii)(A)") long firstFeeCap;
     business("Safe-harbour late fee for a repeat violation within six billing cycles, minor units, Reg Z 1026.52(b)(1)(ii)(B)") long repeatFeeCap;
     business("Least days between statement date and payment due date, Reg Z 1026.5(b)(2)(ii)(A)") int minGraceDays;
+    business("Cap on fees charged as a condition of opening the account in its first year, share of the initial limit in basis points, Reg Z 1026.52(a)") int firstYearFeeCapBp;
     Date effectiveFrom;
 }
 
@@ -67,6 +70,11 @@ Entity BillingTerms {
     business("Returned payment fee for a first violation") long returnedFeeFirst;
     business("Returned payment fee for a repeat violation") long returnedFeeRepeat;
     business("Over-limit fee, only with the cardholder opt-in") long overLimitFee;
+    business("Annual fee, charged once in twelve cycles") long annualFee;
+    business("Cash advance fee, share of the advance in basis points") int cashFeeBp;
+    business("Least cash advance fee, minor units") long cashFeeMin;
+    business("Balance transfer fee, share of the transfer in basis points") int transferFeeBp;
+    business("Foreign transaction fee, share of the transaction in basis points") int foreignFeeBp;
     Date effectiveFrom;
 }
 
@@ -75,6 +83,9 @@ Entity BillingAccount {
     business("Statement identifier of the last statement, whose due date and amounts the due date run uses") String lastStatementId;
     business("Card product that prices the account") String productCode;
     business("Cardholder opted in to over-limit transactions, Reg Z 1026.56") boolean overLimitOptIn;
+    business("Credit limit at opening, base of the first-year fee cap") long initialLimit;
+    business("Fees charged in the first twelve cycles as a condition of opening the account") long firstYearFees;
+    business("Cycle number of the last annual fee, 0 for none") int lastAnnualCycle;
     business("Sequence of the open billing cycle, from 1") int cycleNo;
     business("Days captured in the open cycle") int days;
     business("Sum of daily billed purchase balances in the open cycle") long sumBilledPurchase;
@@ -170,6 +181,7 @@ Contract FeeRequest {
     FeeType feeType;
     business("Minimum payment due, for a late fee; minimum payment due before the return, for a returned payment") long minimumDue;
     business("Amount by which the limit was exceeded, for an over-limit fee") long overLimitAmount;
+    business("Transaction amount, for a cash advance, balance transfer or foreign transaction fee") long baseAmount;
     business("A penalty fee was already charged for the same event") boolean sameEventFeeCharged;
     Date assessedOn;
     business("Fee to charge, set by computeFee") long feeAmount;
@@ -217,6 +229,8 @@ atomic check checkTermsAgainstLimits(BillingTerms, RegulatoryLimits) {
     require(billingTerms.transferAprBp >= 0 && billingTerms.transferAprBp <= BASIS_POINT_DIVISOR, RejectionCode.APR_OUT_OF_RANGE);
     require(billingTerms.graceDays >= regulatoryLimits.minGraceDays, RejectionCode.GRACE_BELOW_MINIMUM);
     require(billingTerms.minInterest >= 0 && billingTerms.minPaymentFloor >= 0 && billingTerms.minPaymentPctBp >= 0, RejectionCode.FEE_NEGATIVE);
+    require(billingTerms.annualFee >= 0 && billingTerms.cashFeeBp >= 0 && billingTerms.cashFeeMin >= 0 && billingTerms.transferFeeBp >= 0
+            && billingTerms.foreignFeeBp >= 0, RejectionCode.FEE_NEGATIVE);
     require(billingTerms.lateFeeFirst >= 0 && billingTerms.lateFeeRepeat >= 0 && billingTerms.returnedFeeFirst >= 0
             && billingTerms.returnedFeeRepeat >= 0 && billingTerms.overLimitFee >= 0, RejectionCode.FEE_NEGATIVE);
     require(billingTerms.lateFeeFirst <= regulatoryLimits.firstFeeCap, RejectionCode.FEE_ABOVE_SAFE_HARBOUR);
@@ -257,6 +271,8 @@ atomic calculate initAccount(BillingAccount) {
     billingAccount.lastLateCycle = 0;
     billingAccount.lastReturnedCycle = 0;
     billingAccount.lastOverLimitCycle = 0;
+    billingAccount.lastAnnualCycle = 0;
+    billingAccount.firstYearFees = 0;
     billingAccount.ytdInterest = 0;
     billingAccount.ytdFees = 0;
     billingAccount.overLimitOptIn = false;
@@ -430,13 +446,16 @@ atomic calculate rollCycle(BillingAccount, Statement, InterestResult) {
 // per cycle and only with the opt-in (1026.56).
 atomic check checkFeeAllowed(BillingAccount, FeeRequest) {
     require(!feeRequest.sameEventFeeCharged, RejectionCode.MULTIPLE_PENALTY_FEES);
+    if (feeRequest.feeType == FeeType.ANNUAL) {
+        require(billingAccount.lastAnnualCycle == 0 || billingAccount.cycleNo - billingAccount.lastAnnualCycle >= YEAR_CYCLES, RejectionCode.ANNUAL_FEE_ALREADY_CHARGED);
+    }
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
         require(billingAccount.overLimitOptIn, RejectionCode.OVER_LIMIT_NOT_OPTED_IN);
         require(billingAccount.lastOverLimitCycle != billingAccount.cycleNo, RejectionCode.OVER_LIMIT_FEE_ALREADY_CHARGED);
     }
 }
 
-atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
     feeRequest.repeatViolation = false;
     long last = billingAccount.lastLateCycle;
     if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
@@ -478,6 +497,38 @@ atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeR
     feeRequest.feeAmount = amount;
 }
 
+// Fees from the product terms. The annual fee is a condition of opening the account, so in the
+// first twelve cycles it is held to the share of the initial limit not yet used by such fees
+// (Reg Z 1026.52(a)); transaction fees are a share of the transaction amount.
+atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+    long amount = 0;
+    if (feeRequest.feeType == FeeType.ANNUAL) {
+        amount = billingTerms.annualFee;
+        long room = billingAccount.initialLimit * regulatoryLimits.firstYearFeeCapBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
+        if (billingAccount.cycleNo <= YEAR_CYCLES && amount > room) {
+            amount = max(room, 0);
+        }
+    }
+    if (feeRequest.feeType == FeeType.CASH_ADVANCE) {
+        amount = max(billingTerms.cashFeeMin, feeRequest.baseAmount * billingTerms.cashFeeBp / BASIS_POINT_DIVISOR);
+    }
+    if (feeRequest.feeType == FeeType.BALANCE_TRANSFER) {
+        amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
+    }
+    if (feeRequest.feeType == FeeType.FOREIGN) {
+        amount = feeRequest.baseAmount * billingTerms.foreignFeeBp / BASIS_POINT_DIVISOR;
+    }
+    feeRequest.feeAmount = amount;
+}
+
+atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+    if (feeRequest.feeType == FeeType.LATE || feeRequest.feeType == FeeType.RETURNED_PAYMENT || feeRequest.feeType == FeeType.OVER_LIMIT) {
+        computePenaltyFee;
+    } else {
+        computeServiceFee;
+    }
+}
+
 atomic check checkFeeDue(FeeRequest) {
     require(feeRequest.feeAmount > 0, RejectionCode.NO_FEE_DUE);
 }
@@ -493,6 +544,12 @@ atomic calculate recordFee(BillingAccount, FeeRequest) {
     }
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
         billingAccount.lastOverLimitCycle = billingAccount.cycleNo;
+    }
+    if (feeRequest.feeType == FeeType.ANNUAL) {
+        billingAccount.lastAnnualCycle = billingAccount.cycleNo;
+        if (billingAccount.cycleNo <= YEAR_CYCLES) {
+            billingAccount.firstYearFees = billingAccount.firstYearFees + feeRequest.feeAmount;
+        }
     }
 }
 

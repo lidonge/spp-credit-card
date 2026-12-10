@@ -27,3 +27,17 @@ Reason: a card that is blocked, expired or on a frozen account must not be appro
 credit line is the quantum transfer that keeps the open to buy exact. The CardDemo quirk exists only
 because the legacy summary record has no flag-driven decline path. Decided on 2026-12-10 (A-354 in the
 decision log). Tests: spp/tests/cardauth.spptest.
+
+## D2 card status: a lost or stolen card can be retired as replaced
+
+CardDemo (COCRDUPC) updates the card status flag freely; the platform allowed only ISSUED, ACTIVE or BLOCKED cards to be
+reported, so a lost or stolen card was final. With replacement (P3) the old number must be closed out once its successor
+exists: `reportCardStatus` now also accepts the target REPLACED, from ISSUED, ACTIVE, BLOCKED, LOST or STOLEN. A lost or
+stolen card still cannot be blocked or reported again. Decided on 2026-12-10. Tests: spp/tests/carddevice.spptest.
+
+## D3 first-year fee cap covers only the annual fee
+
+Reg Z 1026.52(a) caps fees the consumer must pay as a condition of opening the account at 25 percent of the initial limit
+in the first year. Penalty fees, over-limit and transaction fees (cash advance, balance transfer, foreign) are excluded by
+the rule itself, so only the annual fee counts toward `BillingAccount.firstYearFees`. The first year is the first twelve
+billing cycles. Tests: spp/tests/cardbilling.spptest.

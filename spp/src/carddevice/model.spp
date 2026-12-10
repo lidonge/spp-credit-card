@@ -12,7 +12,8 @@ Enum RejectionCode {
     CARD_EXISTS,
     EXPIRY_NOT_AFTER_ISSUE,
     STATUS_CHANGE_NOT_ALLOWED,
-    CARD_NOT_REPORTABLE
+    CARD_NOT_REPORTABLE,
+    OLD_CARD_OTHER_ACCOUNT
 }
 
 Reference CardAccount from cardaccount.CardAccount {
@@ -30,7 +31,22 @@ Entity Card {
     CardStatus status;
     business("Date the cardholder activated the card, empty until then") Date activatedOn;
     business("1 for a first issue, plus one for each replacement") int sequence;
+    business("Number of the card this one replaces, empty for a first issue") String replacesCard;
 }
+
+// The card being replaced, read through its player. A played role is read-only and cannot carry the
+// uncoded CardStatus enum, so the old card is retired by reportCardStatus with target REPLACED
+// (docs/sdk-notes.md).
+Role OldCard {
+    business("Number of the card being replaced") String cardNumber;
+    business("Account the old card draws on") String accountId;
+    business("Sequence of the old card") int sequence;
+}
+
+Contract CardReplacement {
+    business("Number of the card to replace: lost, stolen, damaged, or expiring (renewal)") String oldCardNumber;
+}
+take CardReplacement as OldCard { String cardNumber = oldCardNumber; }
 
 Contract CardIssue {
     business("Issuer identification number, six digits, first digit not zero") long bin;
@@ -126,6 +142,17 @@ atomic calculate prepareCard(Card, CardIssue, CardAccount, PanParts) {
     }
 }
 
+// Renewal and replacement: the old card must belong to the same account.
+atomic check checkReplaceable(Card, OldCard) {
+    require(oldCard.accountId == card.accountId, RejectionCode.OLD_CARD_OTHER_ACCOUNT);
+}
+
+atomic calculate prepareReplacement(Card, CardIssue, CardAccount, PanParts, OldCard) {
+    prepareCard;
+    card.sequence = oldCard.sequence + 1;
+    card.replacesCard = oldCard.cardNumber;
+}
+
 atomic check checkCardAbsent(Card) {
     require(!card, RejectionCode.CARD_EXISTS);
 }
@@ -135,8 +162,10 @@ atomic check checkActivation(Card) {
 }
 
 atomic check checkStatusReport(Card, CardStatusReport) {
-    require(cardStatusReport.target == CardStatus.BLOCKED || cardStatusReport.target == CardStatus.LOST || cardStatusReport.target == CardStatus.STOLEN, RejectionCode.CARD_NOT_REPORTABLE);
-    require(card.status == CardStatus.ISSUED || card.status == CardStatus.ACTIVE || card.status == CardStatus.BLOCKED, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+    require(cardStatusReport.target == CardStatus.BLOCKED || cardStatusReport.target == CardStatus.LOST || cardStatusReport.target == CardStatus.STOLEN || cardStatusReport.target == CardStatus.REPLACED, RejectionCode.CARD_NOT_REPORTABLE);
+    require(card.status == CardStatus.ISSUED || card.status == CardStatus.ACTIVE || card.status == CardStatus.BLOCKED
+            || (cardStatusReport.target == CardStatus.REPLACED && (card.status == CardStatus.LOST || card.status == CardStatus.STOLEN)),
+            RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
 }
 
 atomic calculate activate(Card, Activation) {
@@ -166,6 +195,23 @@ Scenario serial issueCard(Card, CardIssue, CardAccount, PanParts, LuhnState) {
     assembleCardNumber;
     computeCheckDigit;
     prepareCard;
+    findCard;
+    checkCardAbsent;
+    transaction {
+        insertCard;
+    }
+}
+
+Scenario serial replaceCard(Card, CardIssue, CardAccount, PanParts, LuhnState, CardReplacement, OldCard) {
+    findOldCard by CardReplacement;
+    identify(oldCard);
+    findCardAccount;
+    identify(cardAccount);
+    checkIssueRequest;
+    checkReplaceable;
+    assembleCardNumber;
+    computeCheckDigit;
+    prepareReplacement;
     findCard;
     checkCardAbsent;
     transaction {

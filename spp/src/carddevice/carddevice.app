@@ -21,3 +21,5 @@ scope {
         repository cardArray where (accountId == card.accountId) using records findCardsOfAccount;
     }
 }
+
+play OldCard by carddevice.Card { cardNumber = cardNumber; accountId = accountId; sequence = sequence; }

@@ -1,7 +1,7 @@
 # S++ sources
 
 The domains of the platform (P1 `cardproduct`, `cardaccount`, `carddevice`, `cardauth`, `cardledger`; P2 `cardbilling`,
-`cardpayment`, `cardgl`, `cardclearing`, `carddispute`, `carddelinquency`, `cardrewards`), all deployed in the
+`cardpayment`, `cardgl`, `cardclearing`, `carddispute`, `carddelinquency`, `cardrewards`; P3 `cardautopay`), all deployed in the
 application `cardplatform`; see [the BIAN map](../docs/bian-map.md). `src` holds SPP, APP and PHY, `tests` the native `.spptest`
 suites. Build and test with
 `scripts/build-test.sh` (needs JDK 25 and the Basic CLI jar, see the script header).
@@ -103,3 +103,12 @@ Tests seed the played rows with `given` and fake the owners' reads; the legs are
 * `cardclearing` has no money book of its own. What the issuer owes a network is `cardledger.NetworkSettlement.position`,
   played; `settleWithNetwork` is one update (`settleNetwork`) between it and `IssuerFunding`. `NetworkClearing` keeps the
   match tolerance and two control totals (`cleared`, `settled`); reconciliation: `cleared + position == settled`.
+
+## P3: fees, card replacement, autopay and the lifecycle journey
+
+`cardbilling.assessFee` also charges the service fees of the product terms: `ANNUAL` (once in twelve cycles, held to 25 percent
+of the initial limit in the first year), `CASH_ADVANCE` (share with a least fee), `BALANCE_TRANSFER` and `FOREIGN` (share of
+`feeRequest.baseAmount`). `carddevice.replaceCard` issues the successor (next sequence, `replacesCard`); the front end retires the
+old card with `reportCardStatus` to `REPLACED`. `cardautopay` keeps the standing instruction (minimum, statement balance or fixed
+amount): `planAutopay` returns the amount for `cardpayment.applyPayment`, `recordAutopayOutcome` suspends the instruction after two
+returned payments. The journey tests ("Journey step N") are described in `tests/cardaccount.spptest`.

@@ -48,3 +48,47 @@ functional tests; the owner's read must be faked; the journal of a request is ne
 The APP DDL does not quote column names, so a field named after an SQL reserved word (for example `limit`) fails
 on H2. A fix is coming in Basic. Avoid such names for now. Names avoided here: `limit` (the credit limit field is
 `creditLimit`). Check any new field name against the SQL reserved words before using it.
+
+## P3 notes (Basic main, 2026-12-10)
+
+### G1 A role played by a same-domain entity is read-only
+
+`Role OldCard {..}` played by `carddevice.Card` (`play OldCard by carddevice.Card {..}`) is hydrated for reads, but
+`updateOldCard` is refused at check time: `Built-in CRUD updateOldCard requires an APP table or an explicit provider binding for OldCard.`
+
+    Entity Card { String cardNumber; String accountId; int sequence; CardStatus status; }
+    Role OldCard { String cardNumber; String accountId; int sequence; }
+    take CardReplacement as OldCard { String cardNumber = oldCardNumber; }
+    Scenario serial replaceCard(Card, CardReplacement, OldCard) { findOldCard by CardReplacement; ... transaction { insertCard; updateOldCard; } }
+
+Expected: writing a played role back to its player (it is the same row in the same transaction). Workaround kept in
+`carddevice`: the new card is inserted and the front end retires the old one with `reportCardStatus` (target REPLACED), a
+second call instead of one atomic step.
+
+### G2 A role played by an entity with an uncoded enum needs a code table
+
+`play OldCard by carddevice.Card { cardNumber = cardNumber; accountId = accountId; }` fails deployment validation with
+`code table required for uncoded enum member: status=status` even when `status` is not mapped, because the unmapped player
+fields are mapped by name. A field-less `Role OldCard;` hits it whenever the player has an enum. Coding the enum
+(`Enum CardStatus { ISSUED: "I", .. }`) makes every `fake` and `given` in other domains use the codes, so it was not done.
+Expected: only mapped fields (or the role's own declared fields) take part. Workaround: the role declares only the fields it
+reads (`Role OldCard { cardNumber; accountId; sequence; }`), so the rule "the old card is not already replaced" is not checked.
+
+### G3 A native functional test cannot request another domain's scenario
+
+`request cardbilling.configureRegulatoryLimits { .. }` in a test of domain `cardaccount` fails with
+`Service cardbilling.configureRegulatoryLimits is outside the test domain` (a same-domain qualified name is accepted). All
+domains are deployed in one application, so real cross-domain execution would work; only the test runner refuses it.
+
+    domain cardaccount; application cardplatform;
+    test "x" scenario openIssuerPool { request { .. } expect accepted; request cardledger.openLedgerPosition { .. } expect accepted; }
+
+Expected: `request <domain>.<scenario>` for any domain deployed in the test's application, so a journey runs without a
+`fake`. Workaround in P3: the lifecycle journey is a chain of per-domain tests, each seeded with the previous step's end state.
+
+### G4 An unset numeric column makes a check fail
+
+Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing requests that do not set it fail in the check
+that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads
+the field. Expected: an unset `long` or `int` reads as 0 like an unset `boolean` reads as false, or a compile warning that
+lists the requests missing the field. Workaround: the three configuration tests now set the new terms to 0.

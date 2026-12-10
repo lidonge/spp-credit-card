@@ -1,0 +1,142 @@
+domain cardautopay;
+
+// Standing instruction to pay a card account from a current account (BIAN Payment Order
+// Initiation). The domain decides, it does not move money: planAutopay returns the amount
+// due on the last statement, the front end sends it to cardpayment.applyPayment, and
+// recordAutopayOutcome counts a failure (a returned payment) or clears the count.
+
+Enum AutopayMode { MINIMUM, STATEMENT, FIXED }
+Enum AutopayStatus { ACTIVE, SUSPENDED }
+
+Enum RejectionCode {
+    ACCOUNT_REQUIRED,
+    FUNDING_REQUIRED,
+    FIXED_AMOUNT_NOT_POSITIVE,
+    AUTOPAY_EXISTS,
+    AUTOPAY_NOT_ACTIVE,
+    ALREADY_RUN_FOR_STATEMENT,
+    NOTHING_DUE,
+    CANCEL_BEFORE_SETUP
+}
+
+const int MAX_FAILURES = 2;
+
+Reference BillingAccount from cardbilling.BillingAccount {
+    business("Card account number") String accountId;
+    business("Statement identifier of the last statement") String lastStatementId;
+    business("New balance of the last statement") long lastStatementBalance;
+    business("Minimum payment of the last statement") long lastMinimumDue;
+}
+
+Entity AutopayInstruction {
+    business("Card account number the instruction pays") String accountId;
+    business("Current account the payment is drawn from") String fundingAccount;
+    business("What is paid: the minimum, the statement balance, or a fixed amount capped at the statement balance") AutopayMode mode;
+    business("Amount for the fixed mode, minor units") long fixedAmount;
+    AutopayStatus status;
+    Date setUpOn;
+    business("Statement the last run paid, so one statement is paid once") String lastRunStatement;
+    business("Consecutive returned autopay payments; two suspend the instruction") int failures;
+}
+
+Contract AutopayChange {
+    business("Day the instruction is set up or cancelled") Date effectiveOn;
+}
+
+Contract AutopayRun {
+    business("Amount to pay now, set by planAutopay") long amount;
+    business("Statement the amount belongs to, set by planAutopay") String statementId;
+}
+
+Contract AutopayOutcome {
+    business("The autopay payment was received and not returned") boolean paid;
+}
+
+atomic check checkSetup(AutopayInstruction) {
+    require(autopayInstruction.accountId != BLANK, RejectionCode.ACCOUNT_REQUIRED);
+    require(autopayInstruction.fundingAccount != BLANK, RejectionCode.FUNDING_REQUIRED);
+    require(autopayInstruction.mode != AutopayMode.FIXED || autopayInstruction.fixedAmount > 0, RejectionCode.FIXED_AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkAbsent(AutopayInstruction) {
+    require(!autopayInstruction, RejectionCode.AUTOPAY_EXISTS);
+}
+
+atomic calculate activate(AutopayInstruction, AutopayChange) {
+    autopayInstruction.setUpOn = autopayChange.effectiveOn;
+    autopayInstruction.status = AutopayStatus.ACTIVE;
+    autopayInstruction.failures = 0;
+}
+
+atomic check checkCancel(AutopayInstruction, AutopayChange) {
+    require(autopayChange.effectiveOn >= autopayInstruction.setUpOn, RejectionCode.CANCEL_BEFORE_SETUP);
+}
+
+atomic check checkRunnable(AutopayInstruction, BillingAccount) {
+    require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
+    require(autopayInstruction.lastRunStatement != billingAccount.lastStatementId, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
+}
+
+atomic calculate planRun(AutopayInstruction, BillingAccount, AutopayRun) {
+    autopayRun.amount = billingAccount.lastMinimumDue;
+    if (autopayInstruction.mode == AutopayMode.STATEMENT) {
+        autopayRun.amount = billingAccount.lastStatementBalance;
+    }
+    if (autopayInstruction.mode == AutopayMode.FIXED) {
+        autopayRun.amount = min(autopayInstruction.fixedAmount, billingAccount.lastStatementBalance);
+    }
+    autopayRun.statementId = billingAccount.lastStatementId;
+    autopayInstruction.lastRunStatement = billingAccount.lastStatementId;
+}
+
+atomic check checkSomethingDue(AutopayRun) {
+    require(autopayRun.amount > 0, RejectionCode.NOTHING_DUE);
+}
+
+atomic calculate countOutcome(AutopayInstruction, AutopayOutcome) {
+    autopayInstruction.failures = autopayOutcome.paid ? 0 : autopayInstruction.failures + 1;
+    if (autopayInstruction.failures >= MAX_FAILURES) {
+        autopayInstruction.status = AutopayStatus.SUSPENDED;
+    }
+}
+
+Scenario serial setupAutopay(AutopayInstruction, AutopayChange) {
+    checkSetup;
+    findAutopayInstruction;
+    checkAbsent;
+    activate;
+    transaction {
+        insertAutopayInstruction;
+    }
+}
+
+Scenario serial cancelAutopay(AutopayInstruction, AutopayChange) {
+    findAutopayInstruction;
+    identify(autopayInstruction);
+    checkCancel;
+    transaction {
+        deleteAutopayInstruction;
+    }
+}
+
+Scenario serial planAutopay(AutopayInstruction, BillingAccount, AutopayRun) {
+    findAutopayInstruction;
+    identify(autopayInstruction);
+    findBillingAccount;
+    identify(billingAccount);
+    checkRunnable;
+    planRun;
+    checkSomethingDue;
+    transaction {
+        updateAutopayInstruction;
+    }
+}
+
+Scenario serial recordAutopayOutcome(AutopayInstruction, AutopayOutcome) {
+    findAutopayInstruction;
+    identify(autopayInstruction);
+    countOutcome;
+    transaction {
+        updateAutopayInstruction;
+    }
+}

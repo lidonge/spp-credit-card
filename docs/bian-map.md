@@ -30,6 +30,7 @@ Conventions used below:
 | `carddispute` | Card Case | CardCaseProcedure | Resolution, Chargeback, Consolidation | P3 |
 | `carddelinquency` | Delinquent Account Handling, Card Collections | DelinquentAccountProcedure, CardCollectionsProcedure | Assessment, Contact, Resolution, PaymentTerms | P3 / P5 |
 | `cardclearing` | Card Clearing, Card Financial Settlement | CardClearingProcedure, CardFinancialSettlementProcedure | Capture, Matching, Reconciliation, FXConversion; Payment, Consolidation | P4 |
+| `cardautopay` | Payment Order Initiation | PaymentOrderInitiationTransaction | OrderInitiation | P3 |
 | `cardrewards` | Reward Points Account, Reward Points Awards and Redemption | RewardPointsLog, RewardPointsTransaction | Capture, Expiration; Award, Redemption | P4 |
 | `cardgl` | Financial Accounting | FinancialBookingLog | LedgerPosting | P4 |
 
@@ -47,7 +48,7 @@ transfer between two domains is a local transfer.
 | cardaccount | `viewCardAccount`, `updateCardAccount` (Scenario) | Credit Card / CR / Retrieve, Update | CD COACTVWC, COACTUPC, COACCT01 |
 | cardaccount | `changeCreditLimit` (Scenario) | Credit Card / CreditPlan / Update | RZ §1026.9(c) |
 | cardaccount | `changeAccountStatus` (Scenario): activate, freeze, close | Credit Card / CR / Control | LR, SD |
-| carddevice | `issueCard`, `replaceCard` (Scenario) | Issued Device Administration / DeviceAssignment / Execute | SD |
+| carddevice | `issueCard`, `replaceCard`, `activateCard` (Scenario) | Issued Device Administration / DeviceAssignment / Execute | SD |
 | carddevice | `listCards`, `viewCard`, `updateCard` (Scenario) | Credit Card / IssuedDevice / Retrieve, Update | CD COCRDLIC, COCRDSLC, COCRDUPC |
 | carddevice | `reportCardStatus` (Scenario): lost, stolen, blocked | Issued Device Tracking / InternalNotification / Notify | SD |
 | cardauth | `authorize` (Scenario) | Card Authorization / Authorization / Execute | CD COPAUA0C |
@@ -65,12 +66,13 @@ transfer between two domains is a local transfer.
 | cardbilling | `closeCycle` (Scenario, batch) | Credit Card / Billing / Execute | CD CBSTM03A, CBSTM03B; RZ §1026.7 |
 | cardbilling | `accrueInterest` (Scenario, batch), `computeInterest` (calculate) | Credit Card / Interest / Execute | CD CBACT04C; RZ §1026.54, §1026.14 |
 | cardbilling | `computeMinimumPayment` (calculate) | Credit Card / Billing / Evaluate | SD; RZ §1026.7(b)(12) |
-| cardbilling | `assessFee` (Scenario), `computeFee` (calculate) | Credit Card / Charge / Execute | RZ §1026.52 |
+| cardbilling | `assessFee` (Scenario), `computeFee` (calculate; penalty fees by safe harbour, service fees ANNUAL, CASH_ADVANCE, BALANCE_TRANSFER, FOREIGN from the product terms, first-year cap) | Credit Card / Charge / Execute | RZ §1026.52 |
 | cardbilling | `renderStatement` (Scenario) | Correspondence / Outbound / Execute | CD CBSTM03A, CBSTM03B |
 | cardpayment | `applyPayment` (Scenario), `allocatePayment` (calculate) | Credit Card / Repayment / Execute | RZ §1026.53, §1026.10; FN allocation rules |
 | cardpayment | `payBalance` (Scenario) | Credit Card / CardPayment / Initiate | CD COBIL00C |
 | cardpayment | `reversePayment` (Scenario): returned payment | Credit Card / Repayment / Control | FN reverse-replay |
-| cardpayment | `setupAutopay` (Scenario) | Payment Order Initiation / OrderInitiation / Initiate | SD |
+| cardautopay | `setupAutopay`, `cancelAutopay` (Scenario) | Payment Order Initiation / OrderInitiation / Initiate, Control | SD |
+| cardautopay | `planAutopay` (Scenario), `recordAutopayOutcome` (Scenario) | Payment Order Initiation / OrderInitiation / Execute, Update | SD |
 | carddispute | `openDispute`, `resolveDispute` (Scenario) | Card Case / Resolution / Initiate, Update | RZ §1026.13 |
 | carddispute | `raiseChargeback` (Scenario) | Card Case / Chargeback / Execute | SD |
 | carddelinquency | `ageAccounts` (Scenario, batch) | Delinquent Account Handling / Assessment / Execute | LR, SD |

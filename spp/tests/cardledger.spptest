@@ -190,3 +190,31 @@ test "Type code 00 and a blank description are rejected" scenario maintainTransa
     request { transactionType = { typeCode = "02" }; typeChange = { description = ""; changedOn = "2026-12-01" } }
     expect rejected TYPE_DESCRIPTION_REQUIRED;
 }
+
+// Journey step 5 (chain in cardaccount.spptest): T1 40000 settles the hold AU1, T2 25000 has no authorization.
+test "Journey step 5: a matched and an unmatched purchase fill the cycle and the line" scenario postTransaction {
+    use positions;
+    use goodCard;
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 430000; held = 40000; used = 30000 }
+    fake cardauth.findPendingAuthorization returns { authId = "AU1"; accountId = "A1"; heldAmount = 40000; holdStatus = OPEN }
+    fake cardauth.updatePendingAuthorization returns {}
+    given CardLine "A1" { accountId = "A1"; available = 430000; held = 40000; used = 30000 }
+    request {
+        cardTransaction = { txnId = "T1"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5411"; amount = 40000; postedOn = "2026-12-04"; authId = "AU1" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" }; pendingAuthorization = { authId = "AU1" }
+    }
+    expect accepted;
+    expect CardLine "A1".held == 0;
+    request {
+        cardTransaction = { txnId = "T2"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5732"; amount = 25000; postedOn = "2026-12-05" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" }; pendingAuthorization = { authId = "" }
+    }
+    expect accepted;
+    expect CardBalance "A1".cyclePurchase == 65000;
+    expect CardLine "A1".used == 95000;
+    expect CardLine "A1".available == 405000;
+    expect CardLine "A1".held == 0;
+    expect NetworkSettlement "NET1".position == -65000;
+}
