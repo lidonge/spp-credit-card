@@ -7,6 +7,7 @@ application cardplatform {
         deploy carddevice;
         deploy cardauth;
         deploy cardledger;
+        deploy cardbilling;
         transactions {
             mode: LOCAL;
             resource: cardDb;
