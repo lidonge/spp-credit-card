@@ -28,6 +28,7 @@ the 13.0 file of its predecessor, Credit Card Position Keeping (control record
 | --- | --- |
 | translated | S++ exists in [spp-examples/demos/carddemo](https://github.com/lidonge/spp-examples/tree/main/demos/carddemo) with 0 differences against the COBOL; it is recomposed into the platform domains with modern names |
 | spec | A business-rule specification exists for the CardDemo program; S++ not written yet |
+| built | S++ in `spp/src` with native tests passing in Basic (rule logic; value legs of other domains are faked until those domains merge) |
 | design | To be designed in S++ from the cited source |
 | port | Algorithm to re-express in S++ from the cited Fineract code |
 | out | Out of scope (acquirer side, network operation, or a bank-specific external system); at most an adapter interface |
@@ -79,7 +80,7 @@ charge-off, fraud and stand-in adapters.
 | Interest | Monthly interest per category balance and disclosure group (baseline) | CD CBACT04C | translated | P2 |
 | Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | design | P2 |
 | Interest | Grace period: no interest on purchases if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | design | P2 |
-| Interest | APR increase limits, penalty APR after 60 days delinquent, 6-month reevaluation | RZ §1026.55, §1026.59 | design | P3 |
+| Interest | APR increase limits, penalty APR after 60 days delinquent, 6-month reevaluation | RZ §1026.55, §1026.59 | built for the penalty APR status (trigger above 60 days, notice and effective date, cure after 6 on-time payments, in `carddelinquency`); applying the rate and the other limits stay design | P3 |
 | Interest | Overdraft-style interest for a secured or quasi-credit variant | LR | design | P5 |
 | Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / design (cycle) | P2 |
 | Billing | Due date at least 21 days after statement delivery; same day each month; non-business-day rule | RZ §1026.5(b)(2)(ii), §1026.7(b)(11), §1026.10(d) | design | P2 |
@@ -106,11 +107,11 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed | RZ §1026.13 | design | P3 |
-| Chargeback | Provisional credit and chargeback to the acquirer; re-debit if the merchant wins | SD; RZ §1026.13(e), (f) | design | P3 |
+| Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed; finance charge on a lost dispute, forfeit of up to 50.00 on a missed deadline (`carddispute`) | RZ §1026.13(b), (c), (d), (e), (f), (g) | built | P3 |
+| Chargeback | Provisional credit and chargeback to the acquirer; re-debit of the upheld part when the dispute is lost (`carddispute`) | SD; RZ §1026.13(e), (f) | built | P3 |
 | Arbitration | Network arbitration | network specific | out | - |
 | Consolidation | Claims and defenses against the card issuer | RZ §1026.12(c) | design | P3 |
-| (CR) | Unauthorized-use liability cap | RZ §1026.12(b) | design | P3 |
+| (CR) | Unauthorized-use liability cap (50.00 or a lower issuer cap; zero without the (b)(2) conditions or after notice) | RZ §1026.12(b) | built | P3 |
 
 ### Card Clearing (CR `CardClearingProcedure`) and Card Financial Settlement (CR `CardFinancialSettlementProcedure`)
 
@@ -126,10 +127,10 @@ charge-off, fraud and stand-in adapters.
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Delinquent / Assessment | Days past due, delinquency buckets, aging at cycle close | LR; SD | design | P3 |
+| Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day from a billing and payment query (`carddelinquency`) | LR; SD | built | P3 |
 | Delinquent / Contact | Contact schedule and notices | SD | design | P3 |
 | Delinquent / Payment | Payment arrangements while delinquent | SD | design | P5 |
-| Collections / Resolution | Charge-off at 180 days past due, recoveries after charge-off | FN `LoanChargeOffBehaviour`; SD | port | P5 |
+| Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off | FN `LoanChargeOffBehaviour`; SD | built | P5 |
 | Collections / PaymentTerms | Workout plan, re-aging | FN re-age events (`LoanReAgeBusinessEvent`); SD | port | P5 |
 | Collections / Assignment | Placement with an external agency | agency | out (adapter) | P5 |
 

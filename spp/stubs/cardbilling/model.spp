@@ -37,7 +37,7 @@ Entity AgeingInput {
     boolean hasDue;
     Date oldestUnpaidDueOn;
     long overdueMinimum;
-    Date lastDueOn;
+    long lastDueCycle;
     boolean lastDuePaidOnTime;
 }
 
