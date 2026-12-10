@@ -77,18 +77,18 @@ charge-off, fraud and stand-in adapters.
 | (CR) | Credit limit increase and decrease, with notice when required | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | design | P3 |
 | CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
 | Interest | Monthly interest per category balance and disclosure group (baseline) | CD CBACT04C | translated | P2 |
-| Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | design | P2 |
-| Interest | Grace period: no interest on purchases if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | design | P2 |
+| Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | implemented (cardbilling) | P2 |
+| Interest | Grace period: no interest on purchases if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | implemented (cardbilling) | P2 |
 | Interest | APR increase limits, penalty APR after 60 days delinquent, 6-month reevaluation | RZ §1026.55, §1026.59 | design | P3 |
 | Interest | Overdraft-style interest for a secured or quasi-credit variant | LR | design | P5 |
-| Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / design (cycle) | P2 |
-| Billing | Due date at least 21 days after statement delivery; same day each month; non-business-day rule | RZ §1026.5(b)(2)(ii), §1026.7(b)(11), §1026.10(d) | design | P2 |
-| Billing | Minimum payment: greater of a floor or interest + fees + 1% of principal, capped at balance; minimum-payment warning figures | SD; RZ §1026.7(b)(12) | design | P2 |
+| Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / implemented (cycle, cardbilling) | P2 |
+| Billing | Due date at least 21 days after statement delivery; same day each month; non-business-day rule | RZ §1026.5(b)(2)(ii), §1026.7(b)(11), §1026.10(d) | implemented (cardbilling): 21-day minimum checked in the terms, due date = statement date + grace days; same-day-each-month and non-business-day rule open | P2 |
+| Billing | Minimum payment: greater of a floor or interest + fees + 1% of principal, capped at balance; minimum-payment warning figures | SD; RZ §1026.7(b)(12) | implemented (cardbilling); minimum-payment warning figures open | P2 |
 | CardPayment | Bill payment of the outstanding balance | CD COBIL00C | translated | P1 |
 | Repayment | Payment allocation: minimum per issuer order; excess to highest-APR balance first; deferred-interest exception | RZ §1026.53; FN `LoanPaymentAllocationRule`, `AdvancedPaymentScheduleTransactionProcessor` | design / port | P2 |
 | Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | design | P2 |
 | Repayment | Credit balance refund on request | RZ §1026.11 | design | P3 |
-| Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | design | P3 |
+| Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | implemented (cardbilling), early in P2: late, returned-payment and over-limit fee | P3 |
 | Charge | First-year fee cap (25% of the initial credit limit) | RZ §1026.52(a) | design | P3 |
 | Charge | Annual, cash-advance, balance-transfer and foreign-transaction fees from product parameters | SD; LR | design | P3 |
 | IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | translated | P1 |
