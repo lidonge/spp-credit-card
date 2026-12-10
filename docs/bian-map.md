@@ -119,7 +119,10 @@ account with an over-limit opt-in (RZ §1026.56).
 | `CardBalance.creditBalance` | card account | Overpayment owed to the cardholder, held as a negative amount |
 | `InterestIncome.total`, `FeeIncome.total` | issuer | Earned interest and fees |
 | `DisputeSuspense.position` | issuer | Provisional credits given during a dispute |
-| `ChargeOffLoss.total` | issuer | Principal, interest and fees written off |
+| `DisputeSuspense.networkRecoverable` | issuer | Credit confirmed to the cardholder and claimed from the network by chargeback, until clearing settles it (P4) |
+| `DisputeSuspense.absorbed` | issuer | Dispute losses the issuer bears: chargebacks not raised or not recovered, and amounts forfeited under 1026.13(f) |
+| `ChargeOffLoss.total` | issuer | Principal, interest and fees written off, less recoveries |
+| `ChargeOffLoss.recovered` | issuer | Cash recovered after charge-off, until P4 sweeps it with the payment clearing |
 
 The space is zero-sum, so signs are a convention: a positive card-account
 quantum is owed by the cardholder, and issuer income quanta (`InterestIncome`,
@@ -144,11 +147,11 @@ quanta are bounded `[0, null]`, `CardBalance.creditBalance` is bounded
 | Credit balance refund E | none | `PaymentClearing.position -> CardBalance.creditBalance : E` | RZ §1026.11 |
 | Returned payment | reverse of the payment transfers | reverse of the payment transfers | Then a returned-payment fee, if any |
 | Dispute provisional credit D | `CardLine.used -> CardLine.available : D` | `CardBalance.billedPrincipal[seg] -> DisputeSuspense.position : D` | RZ §1026.13 |
-| Dispute won by cardholder (chargeback paid) | none | `DisputeSuspense.position -> NetworkSettlement.position : D` | |
-| Dispute lost by cardholder | `CardLine.available -> CardLine.used : D` | `DisputeSuspense.position -> CardBalance.billedPrincipal[seg] : D` | Re-debit after notice |
+| Dispute won by cardholder, credit W confirmed | related interest and fees given back: `CardLine.used -> CardLine.available` | chargeback raised: `DisputeSuspense.position -> DisputeSuspense.networkRecoverable : W`; not raised: `DisputeSuspense.position -> DisputeSuspense.absorbed : W`; related charges: `CardBalance.interest -> InterestIncome.total`, `CardBalance.fees -> FeeIncome.total` | The receivable from the network is settled in P4; see the P2 note below |
+| Dispute lost by cardholder (upheld part U, finance charge F) | `CardLine.available -> CardLine.used : U + F` (bound lifted) | `DisputeSuspense.position -> CardBalance.billedPrincipal : U`; `InterestIncome.total -> CardBalance.interest : F` | Re-debit after notice; a missed deadline moves up to 50.00 of U + F to `DisputeSuspense.absorbed` instead (1026.13(f)) |
 | Transaction reversal | reverse of the posting transfers | reverse of the posting transfers | Later payment allocations re-run (FN reverse-replay) |
-| Charge-off of balance B | release holds, then `CardLine.used -> IssuerLine.unassigned : B` and `CardLine.available -> IssuerLine.unassigned : rest` | `CardBalance.<bucket> -> ChargeOffLoss.total : b` for each bucket | Account closed |
-| Recovery after charge-off, r | none | `ChargeOffLoss.total -> PaymentClearing.position : r` | |
+| Charge-off of balance B | holds already released; `CardLine.used -> CardLine.available : B`, then `CardLine.available -> IssuerLine.unassigned : whole line` | `CardBalance.billedPrincipal`, `.interest`, `.fees` `-> ChargeOffLoss.total` (one update, three transfers) | Open-cycle principal must be zero (cycle closed first); the front end closes the account afterwards |
+| Recovery after charge-off, r | none | `ChargeOffLoss.total -> ChargeOffLoss.recovered : r` | Bounded by the net loss; P4 sweeps `recovered` with the payment clearing |
 | Close account (zero balance) | `CardLine.available -> IssuerLine.unassigned : L` | none | |
 | Network settlement S (issuer pays the net amount owed) | none | `IssuerFunding.position -> NetworkSettlement.position : S` | P4 |
 | Payment sweep W | none | `PaymentClearing.position -> IssuerFunding.position : W` | P4 |
@@ -203,3 +206,12 @@ Scenario serial authorize(AuthRequest, CardLine, AuthDecision) {
 `assessCredit` computes the decision only; the bound on
 `CardLine.available` makes the hold itself the final credit check, so two
 concurrent authorizations cannot both spend the same open-to-buy.
+
+### P2 dispute and delinquency: where the legs live
+
+A quantum update moves value only between quanta of one domain. `carddispute` and `carddelinquency` therefore hold
+no quanta. `cardbilling` owns the billed balance, the issuer income books, `DisputeSuspense` and `ChargeOffLoss`, and
+hosts every money-space leg above (`holdDisputedPrincipal`, `recoverFromNetwork`, `absorbDisputeLoss`,
+`redebitDisputedPrincipal`, `billDisputeInterest`, `creditDisputeInterest`, `creditDisputeFees`, `writeOffBalance`,
+`recordRecovery`); `cardaccount` hosts the credit-line legs (`chargeLine`, `refundLine`, `closeLine`). The contract
+is in [spp/README.md](../spp/README.md).

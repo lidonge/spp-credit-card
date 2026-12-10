@@ -1,0 +1,416 @@
+domain carddispute;
+application cardplatform;
+
+// Providers are faked: cardledger, cardbilling and cardaccount host the value legs. The amounts that carddispute
+// computes and hands to those legs are asserted on the reply (reply.resolution.*, reply.disputeCase.*).
+
+fixture providers {
+    given BilledBalance "A1" { accountId = "A1"; billedPrincipal = 50000; interest = 800; fees = 300 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; position = 20000 };
+    given IssuerIncome "INC" { incomeId = "INC" };
+    given CardAccount "A1" { accountId = "A1"; available = 100000; held = 0; used = 50000 };
+    fake cardledger.findCardTransaction returns { txnId = "T1"; accountId = "A1"; amount = 12000; status = POSTED }
+    fake cardbilling.findBilledBalance returns { accountId = "A1" }
+    fake cardbilling.findDisputeSuspense returns { suspenseId = "SUSP" }
+    fake cardbilling.findIssuerIncome returns { incomeId = "INC" }
+    fake cardaccount.findCardAccount returns { accountId = "A1" }
+    fake cardbilling.holdDisputedPrincipal returns {
+        transfers = [{ from = "billedBalance.billedPrincipal"; to = "disputeSuspense.position"; amount = 1 }]
+    }
+    fake cardaccount.refundLine returns {
+        transfers = [{ from = "cardAccount.used"; to = "cardAccount.available"; amount = 1 }]
+    }
+    fake cardaccount.chargeLine returns {
+        transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 1 }]
+    }
+    fake cardbilling.recoverFromNetwork returns {
+        transfers = [{ from = "disputeSuspense.position"; to = "disputeSuspense.networkRecoverable"; amount = 1 }]
+    }
+    fake cardbilling.absorbDisputeLoss returns {
+        transfers = [{ from = "disputeSuspense.position"; to = "disputeSuspense.absorbed"; amount = 1 }]
+    }
+    fake cardbilling.redebitDisputedPrincipal returns {
+        transfers = [{ from = "disputeSuspense.position"; to = "billedBalance.billedPrincipal"; amount = 1 }]
+    }
+    fake cardbilling.billDisputeInterest returns {
+        transfers = [{ from = "issuerIncome.interestTotal"; to = "billedBalance.interest"; amount = 1 }]
+    }
+    fake cardbilling.creditDisputeInterest returns {
+        transfers = [{ from = "billedBalance.interest"; to = "issuerIncome.interestTotal"; amount = 1 }]
+    }
+    fake cardbilling.creditDisputeFees returns {
+        transfers = [{ from = "billedBalance.fees"; to = "issuerIncome.feeTotal"; amount = 1 }]
+    }
+}
+
+// Statement sent 2026-11-30, notice received 2026-12-10 (10 days later, inside the 60-day window), next statement
+// 2026-12-31. Acknowledge by 2026-12-10 + 30 days = 2027-01-09. Two cycles after the next statement:
+// 2026-12-31 + 2 months = 2027-02-28; 90 days after notice: 2026-12-10 + 90 days = 2027-03-10; the earlier wins.
+// Seeded with given: it holds what openDispute computes for these inputs (asserted in the first test below).
+fixture openedDispute {
+    use providers;
+    given DisputeCase "D1" {
+        disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+        disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10"; nextStatementOn = "2026-12-31";
+        relatedInterest = 150; relatedFees = 50; cardholderLiability = 0; provisionalAmount = 12000;
+        acknowledgeBy = "2027-01-09"; resolveBy = "2027-02-28"
+    };
+    given DisputeState "D1" { disputeId = "D1"; status = OPEN; acknowledgedLate = false; chargebackRaised = false };
+}
+
+test "A billing error notice opens a case with its two deadlines and a full provisional credit" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 150; relatedFees = 50
+        }
+    }
+    expect accepted;
+    expect reply.disputeState.status == OPEN;
+    expect reply.disputeCase.acknowledgeBy == "2027-01-09";
+    expect reply.disputeCase.resolveBy == "2027-02-28";
+    expect reply.disputeCase.cardholderLiability == 0;
+    expect reply.disputeCase.provisionalAmount == 12000;
+}
+
+test "The 90-day limit wins when two billing cycles would run longer" scenario openDispute {
+    use providers;
+    // Notice 2026-12-10, next statement 2027-02-20: two cycles end 2027-04-20, 90 days end 2027-03-10.
+    request {
+        disputeCase = {
+            disputeId = "D2"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = NOT_ACCEPTED_OR_DELIVERED;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2027-02-20"; relatedInterest = 0; relatedFees = 0
+        }
+    }
+    expect accepted;
+    expect reply.disputeCase.resolveBy == "2027-03-10";
+}
+
+test "A notice later than 60 days after the statement is rejected" scenario openDispute {
+    use providers;
+    // Statement 2026-11-30 + 60 days = 2027-01-29; a notice on 2027-01-30 is one day late.
+    request {
+        disputeCase = {
+            disputeId = "D3"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = COMPUTATION_ERROR;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2027-01-30";
+            nextStatementOn = "2027-01-31"; relatedInterest = 0; relatedFees = 0
+        }
+    }
+    expect rejected NOTICE_TOO_LATE;
+}
+
+test "A notice on the 60th day is still in time" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "D3"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = COMPUTATION_ERROR;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2027-01-29";
+            nextStatementOn = "2027-01-31"; relatedInterest = 0; relatedFees = 0
+        }
+    }
+    expect accepted;
+}
+
+test "A dispute above the transaction amount is rejected" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "D4"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 12001; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        }
+    }
+    expect rejected AMOUNT_ABOVE_TRANSACTION;
+}
+
+test "The same case cannot be opened twice" scenario openDispute {
+    use openedDispute;
+    request {
+        disputeCase = {
+            disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        }
+    }
+    expect rejected DISPUTE_EXISTS;
+}
+
+// 1026.12(b): liability is the lower of the cap (50.00 = 5000) and the disputed amount.
+test "Unauthorized use leaves the cardholder liable for at most 50.00" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "U1"; accountId = "A1"; txnId = "T1"; kind = UNAUTHORIZED_USE; reason = UNAUTHORIZED_EXTENSION;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        liabilityTerms = { conditionsMet = true; usedAfterNotice = false; cap = 0 }
+    }
+    expect accepted;
+    // 12000 disputed, liability min(5000, 12000) = 5000, provisional credit 12000 - 5000 = 7000.
+    expect reply.disputeCase.cardholderLiability == 5000;
+    expect reply.disputeCase.provisionalAmount == 7000;
+}
+
+test "Unauthorized use below the cap leaves the whole amount with the cardholder" scenario openDispute {
+    use providers;
+    fake cardledger.findCardTransaction returns { txnId = "T1"; accountId = "A1"; amount = 3000; status = POSTED }
+    request {
+        disputeCase = {
+            disputeId = "U2"; accountId = "A1"; txnId = "T1"; kind = UNAUTHORIZED_USE; reason = UNAUTHORIZED_EXTENSION;
+            disputedAmount = 3000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        liabilityTerms = { conditionsMet = true; usedAfterNotice = false; cap = 0 }
+    }
+    expect accepted;
+    // liability min(5000, 3000) = 3000, so nothing is credited provisionally.
+    expect reply.disputeCase.cardholderLiability == 3000;
+    expect reply.disputeCase.provisionalAmount == 0;
+}
+
+test "No liability when the 1026.12(b)(2) conditions are not met" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "U3"; accountId = "A1"; txnId = "T1"; kind = UNAUTHORIZED_USE; reason = UNAUTHORIZED_EXTENSION;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        liabilityTerms = { conditionsMet = false; usedAfterNotice = false; cap = 0 }
+    }
+    expect accepted;
+    expect reply.disputeCase.cardholderLiability == 0;
+    expect reply.disputeCase.provisionalAmount == 12000;
+}
+
+test "No liability for use after the cardholder notified the issuer" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "U4"; accountId = "A1"; txnId = "T1"; kind = UNAUTHORIZED_USE; reason = UNAUTHORIZED_EXTENSION;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        liabilityTerms = { conditionsMet = true; usedAfterNotice = true; cap = 0 }
+    }
+    expect accepted;
+    expect reply.disputeCase.cardholderLiability == 0;
+}
+
+test "An issuer can set a lower liability cap" scenario openDispute {
+    use providers;
+    request {
+        disputeCase = {
+            disputeId = "U5"; accountId = "A1"; txnId = "T1"; kind = UNAUTHORIZED_USE; reason = UNAUTHORIZED_EXTENSION;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        liabilityTerms = { conditionsMet = true; usedAfterNotice = false; cap = 2500 }
+    }
+    expect accepted;
+    expect reply.disputeCase.cardholderLiability == 2500;
+    expect reply.disputeCase.provisionalAmount == 9500;
+}
+
+test "Acknowledging in time" scenario acknowledgeDispute {
+    use openedDispute;
+    request { disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; acknowledgement = { acknowledgedOn = "2027-01-09" } }
+    expect accepted;
+    expect reply.disputeState.status == ACKNOWLEDGED;
+    expect reply.disputeState.acknowledgedLate == false;
+}
+
+test "Acknowledging after 30 days is recorded as late" scenario acknowledgeDispute {
+    use openedDispute;
+    request { disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; acknowledgement = { acknowledgedOn = "2027-01-10" } }
+    expect accepted;
+    expect reply.disputeState.acknowledgedLate == true;
+}
+
+test "A chargeback can be raised once" scenario raiseChargeback {
+    use openedDispute;
+    request { disputeState = { disputeId = "D1" }; chargebackFiling = { networkCaseId = "CB-1" } }
+    expect accepted;
+    expect reply.disputeState.chargebackRaised == true;
+    request { disputeState = { disputeId = "D1" }; chargebackFiling = { networkCaseId = "CB-1" } }
+    expect rejected CHARGEBACK_ALREADY_RAISED;
+}
+
+// Won in full with a chargeback: W = P = 12000, so upheld U = 0, nothing re-debited, no finance charge.
+// Related charges are given back pro rata W / P = 1: interest 150, fees 50.
+test "Won in full: credit confirmed, chargeback recovered, related charges given back" scenario resolveDispute {
+    use openedDispute;
+    request raiseChargeback { disputeState = { disputeId = "D1" }; chargebackFiling = { networkCaseId = "CB-1" } }
+    expect accepted;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 12000; aprBps = 2400 }
+    }
+    expect accepted;
+    expect reply.disputeState.status == WON;
+    expect reply.resolution.upheld == 0;
+    expect reply.resolution.toNetwork == 12000;
+    expect reply.resolution.absorbed == 0;
+    expect reply.resolution.reDebit == 0;
+    expect reply.resolution.chargeToBill == 0;
+    expect reply.resolution.creditedInterest == 150;
+    expect reply.resolution.creditedFees == 50;
+    expect reply.resolution.creditedLine == 200;
+}
+
+test "Won in full without a chargeback: the issuer absorbs the credit" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 12000; aprBps = 2400 }
+    }
+    expect accepted;
+    expect reply.resolution.toNetwork == 0;
+    expect reply.resolution.absorbed == 12000;
+}
+
+// Lost: W = 0, U = 12000, open from 2026-12-10 to 2027-01-09 = 30 days, 24.00% a year.
+// F = 12000 * 2400 * 30 / 3650000 = 864000000 / 3650000 = 236.7, rounded down to 236.
+// Re-debit 12000 principal + 236 finance charge on the line; pay without more charges by 2027-01-09 + 10 days.
+test "Lost: principal re-debited with the finance charge accrued while open" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 2400 }
+    }
+    expect accepted;
+    expect reply.disputeState.status == LOST;
+    expect reply.resolution.daysOpen == 30;
+    expect reply.resolution.upheld == 12000;
+    expect reply.resolution.financeCharge == 236;
+    expect reply.resolution.late == false;
+    expect reply.resolution.reDebit == 12000;
+    expect reply.resolution.chargeToBill == 236;
+    expect reply.resolution.chargeLine == 12236;
+    expect reply.resolution.creditedInterest == 0;
+    expect reply.disputeOutcome.repayBy == "2027-01-19";
+    expect reply.disputeOutcome.forfeited == 0;
+}
+
+// Partly won: W = 5000, U = 7000; F = 7000 * 2400 * 30 / 3650000 = 504000000 / 3650000 = 138.08 -> 138.
+// Related interest 150 and fees 50 come back for W / P = 5000 / 12000: 150 * 5000 / 12000 = 62 (62.5 down),
+// 50 * 5000 / 12000 = 20 (20.83 down).
+test "Partly won: only the upheld part is re-debited, related charges pro rata" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 5000; aprBps = 2400 }
+    }
+    expect accepted;
+    expect reply.disputeState.status == PARTIALLY_WON;
+    expect reply.resolution.upheld == 7000;
+    expect reply.resolution.financeCharge == 138;
+    expect reply.resolution.reDebit == 7000;
+    expect reply.resolution.creditedInterest == 62;
+    expect reply.resolution.creditedFees == 20;
+    expect reply.resolution.absorbed == 5000;
+}
+
+// Resolved after 2027-02-28 (resolveBy): 1026.13(f) forfeit. Open 2026-12-10 to 2027-03-15 = 95 days.
+// F = 12000 * 2400 * 95 / 3650000 = 2736000000 / 3650000 = 749.6 -> 749. U + F = 12749, forfeit min(5000, 12749) = 5000,
+// all taken from the principal: re-debit 7000, finance charge 749 still billed, 5000 absorbed by the issuer.
+test "A missed resolution deadline forfeits up to 50.00 of the amount" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-03-15"; creditedAmount = 0; aprBps = 2400 }
+    }
+    expect accepted;
+    expect reply.resolution.daysOpen == 95;
+    expect reply.resolution.financeCharge == 749;
+    expect reply.resolution.late == true;
+    expect reply.resolution.forfeitedPrincipal == 5000;
+    expect reply.resolution.forfeitedCharge == 0;
+    expect reply.resolution.reDebit == 7000;
+    expect reply.resolution.chargeToBill == 749;
+    expect reply.resolution.absorbed == 5000;
+    expect reply.disputeOutcome.forfeited == 5000;
+}
+
+// Small lost dispute, late: U = 2000, 95 days at 2400 bp: F = 2000 * 2400 * 95 / 3650000 = 456000000 / 3650000
+// = 124.9 -> 124. U + F = 2124, forfeit = 2124 (below 5000): principal 2000, charge 124. Nothing is collected.
+test "Forfeit applies to the principal first, then to the finance charge" scenario resolveDispute {
+    use providers;
+    fake cardledger.findCardTransaction returns { txnId = "T1"; accountId = "A1"; amount = 2000; status = POSTED }
+    request openDispute {
+        disputeCase = {
+            disputeId = "D5"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 2000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        }
+    }
+    expect accepted;
+    request {
+        disputeCase = { disputeId = "D5" }; disputeState = { disputeId = "D5" };
+        resolution = { resolvedOn = "2027-03-15"; creditedAmount = 0; aprBps = 2400 }
+    }
+    expect accepted;
+    expect reply.resolution.financeCharge == 124;
+    expect reply.resolution.forfeitedPrincipal == 2000;
+    expect reply.resolution.forfeitedCharge == 124;
+    expect reply.resolution.reDebit == 0;
+    expect reply.resolution.chargeToBill == 0;
+    expect reply.resolution.chargeLine == 0;
+}
+
+test "A late acknowledgement alone triggers the forfeit" scenario resolveDispute {
+    use openedDispute;
+    request acknowledgeDispute { disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; acknowledgement = { acknowledgedOn = "2027-01-15" } }
+    expect accepted;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 0; aprBps = 0 }
+    }
+    expect accepted;
+    expect reply.resolution.late == true;
+    expect reply.resolution.forfeitedPrincipal == 5000;
+}
+
+test "No acknowledgement but resolved inside 30 days is not late" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 0 }
+    }
+    expect accepted;
+    expect reply.resolution.late == false;
+}
+
+test "A credit above the provisional credit is rejected" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 12001; aprBps = 0 }
+    }
+    expect rejected CREDIT_ABOVE_PROVISIONAL;
+}
+
+test "A resolved case cannot be resolved again" scenario resolveDispute {
+    use openedDispute;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 0 }
+    }
+    expect accepted;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
+        resolution = { resolvedOn = "2027-01-10"; creditedAmount = 0; aprBps = 0 }
+    }
+    expect rejected DISPUTE_NOT_OPEN;
+}
+
+test "A dispute can be read back" scenario viewDispute {
+    use openedDispute;
+    request { disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" } }
+    expect accepted;
+    expect reply.disputeCase.disputedAmount == 12000;
+}

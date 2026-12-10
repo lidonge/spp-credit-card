@@ -1,0 +1,21 @@
+domain carddelinquency;
+
+phy {
+    environment testing {
+        repository records {
+            adapter jdbcObjectRepository;
+            config default = true;
+            config appDdlTables = true;
+            config datasourceUrl = "${cardplatform.url:jdbc:h2:mem:cardplatform;DB_CLOSE_DELAY=-1}";
+            config driverClassName = "${cardplatform.driver:org.h2.Driver}";
+            config table = "cardplatform_records";
+        }
+        backend recordsDb {
+            adapter localJdbc;
+            at cardDb;
+            repository records;
+            config datasourceUrl = "${cardplatform.url:jdbc:h2:mem:cardplatform;DB_CLOSE_DELAY=-1}";
+            config driverClassName = "${cardplatform.driver:org.h2.Driver}";
+        }
+    }
+}

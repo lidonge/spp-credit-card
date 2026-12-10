@@ -1,0 +1,31 @@
+domain cardbilling;
+
+phy {
+    environment testing {
+        repository records {
+            adapter jdbcObjectRepository;
+            config default = true;
+            config appDdlTables = true;
+            config datasourceUrl = "${cardplatform.url:jdbc:h2:mem:cardplatform;DB_CLOSE_DELAY=-1}";
+            config driverClassName = "${cardplatform.driver:org.h2.Driver}";
+            config table = "cardplatform_records";
+        }
+        backend recordsDb {
+            adapter localJdbc;
+            at cardDb;
+            repository records;
+            quantumStore ledger;
+            config datasourceUrl = "${cardplatform.url:jdbc:h2:mem:cardplatform;DB_CLOSE_DELAY=-1}";
+            config driverClassName = "${cardplatform.driver:org.h2.Driver}";
+        }
+        quantumStore ledger {
+            adapter jdbcQuantum;
+            config datasourceUrl = "${cardplatform.url:jdbc:h2:mem:cardplatform;DB_CLOSE_DELAY=-1}";
+            config driverClassName = "${cardplatform.driver:org.h2.Driver}";
+            config journalStore = "com.servpp.service.transaction.JdbcQuantumJournalStore";
+            config journalTable = "cardplatform_journal";
+            config valueTable = "cardplatform_value";
+            config decimalStorage = "text";
+        }
+    }
+}
