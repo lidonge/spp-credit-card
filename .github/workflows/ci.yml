@@ -1,9 +1,10 @@
-# CI placeholder. P1 adds the S++ build (spp generate / spp test --functional).
+# CI: identifier scan (when the private denylist secret is set) and the S++ build + native tests
+# against the public Basic SDK (lidonge/spp-basic main).
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
@@ -32,7 +33,25 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Placeholder
-        run: echo "No S++ sources yet (P0). The S++ build and functional tests are added in P1."
+      - uses: actions/checkout@v4
+        with:
+          repository: lidonge/spp-basic
+          ref: main
+          path: spp-basic
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: spp-basic/pom.xml
+      - name: Build the Basic SDK (CLI and its modules, tests skipped)
+        working-directory: spp-basic
+        run: mvn -B -q -Pbasic -pl :spp-basic-cli -am install -DskipTests
+      - name: Build and test the platform
+        env:
+          BASIC_CLI_JAR: ${{ github.workspace }}/spp-basic/sdk-tools/basic-cli/target/spp-basic-cli-1.0-SNAPSHOT.jar
+          SPP_WORK: ${{ runner.temp }}/cc
+        run: scripts/build-test.sh
