@@ -1,0 +1,98 @@
+# cardbilling (P2)
+
+Statement cycle close, interest, grace period and penalty fees. Domain
+`spp/src/cardbilling`, tests `spp/tests/cardbilling.spptest` (functional, with
+worked arithmetic in the comments). Amounts are integers in minor units, APRs
+and rates are in basis points. Sources: Regulation Z (12 CFR 1026) and the CARD
+Act, both public domain; no other source.
+
+## Scenarios (BIAN: Credit Card / Billing, Interest, Charge)
+
+| Scenario | What it does | Reg Z |
+| --- | --- | --- |
+| `configureRegulatoryLimits` | Stores the regime limits: safe-harbour fee amounts (first, repeat) and the least days to the due date. Data, so the annual CFPB adjustment is a data change | 1026.52(b)(1)(ii), 1026.5(b)(2)(ii)(A) |
+| `configureBillingTerms` | Per-product APRs (purchase, cash, balance transfer), grace days, minimum interest, minimum payment floor and share, late / returned-payment / over-limit fee amounts. Rejected when a fee is above the safe harbour or the due date is under 21 days | 1026.52(b), 1026.5(b)(2)(ii)(A) |
+| `openIncomeBooks`, `openBillingAccount` | The issuer's interest and fee income quanta; the account's billing facts and its money-space balance buckets | |
+| `captureDailyBalance` | Daily batch: adds the end-of-day bucket balances into the cycle sums; one insert-only `DayCapture` per account and day makes it idempotent | 1026.7(b)(5) |
+| `closeCycle` | Interest per bucket, bucket roll, statement, minimum payment, next cycle | 1026.7(b), 1026.54 |
+| `settleDueDate` | At the due date: statement paid in full (grace restored for the next cycle), minimum met or late fee | 1026.5(b)(2)(ii), 1026.52(b) |
+| `assessFee` | Returned-payment and over-limit fees | 1026.52(b), 1026.56 |
+
+## Interest
+
+For each bucket, `interest = sum(daily balance) * APR bp / 3,650,000`, rounded
+half up (APR / 365 per day). Only the days of the closing cycle are summed, so
+there is no two-cycle averaging (1026.54(a)(1)). Interest and fees are not
+compounded (they are not in the interest-bearing buckets).
+
+* No grace (`graceRestored = false`): purchases bear interest on billed and new
+  balances from the first day of the cycle.
+* Grace (`graceRestored = true`, last statement paid in full by its due date):
+  new purchases bear none. If the previous cycle itself revolved
+  (`lastCycleRevolved`), the part still billed bears trailing interest until it
+  is paid.
+* Cash advances and balance transfers never have a grace period.
+* A positive total below `minInterest` is raised to it; the difference is shown
+  as `interestTopUp`.
+
+`graceRestored` is set by `settleDueDate`: owed = billed buckets + interest +
+fees, less fees charged since the statement; paid in full when owed is 0. A new
+account starts with grace.
+
+## Statement facts (`Statement`, data, no layout)
+
+Cycle number, days in cycle, closing date, due date, previous balance, purchases,
+cash advances, balance transfers, payments and credits, interest per bucket and
+total, fees, new balance, minimum due, APRs, average daily balance per bucket,
+grace flag, the late fee that applies if the minimum is missed, interest and fees
+year to date (restart when the feed says the statement opens a new calendar year).
+Activity totals (purchases, cash, transfers, payments) come from the caller, who
+reads them from the ledger and the payment allocation; `closeCycle` rejects a close
+where `previous + charges + fees + interest - payments` differs from the balances
+(`ACTIVITY_MISMATCH`). Not done: the minimum-payment warning (1026.7(b)(12)).
+
+## Fees (1026.52(b))
+
+`fee = min(configured amount, safe harbour, dollar amount of the violation)`:
+safe harbour is the first or repeat cap (repeat = the same violation type in one
+of the previous six cycles); the dollar amount is the minimum payment for a late
+or returned payment, the amount over the limit for an over-limit fee. One penalty
+fee per event (`sameEventFeeCharged` rejects), one over-limit fee per cycle, only
+with the opt-in (1026.56).
+
+## Postings
+
+All in one transaction per scenario.
+
+| Event | Money space | Credit-line space |
+| --- | --- | --- |
+| Interest I | `InterestIncome.total -> BillingBalance.interest : I` | `CardAccount.available -> used : I` (bound lifted) |
+| Fee F | `FeeIncome.total -> BillingBalance.fees : F` | `CardAccount.available -> used : F` (bound lifted) |
+| Cycle close | `cycle<Bucket> -> billed<Bucket> : whole bucket` (purchase, cash, transfer) | none |
+
+The credit-line transfer is a bound `chargeLine` call to `cardaccount`
+(`Reference CardAccount`, `Reference LineMove`, as `cardledger` does); in the
+functional tests it is faked.
+
+## Contracts needed from other domains
+
+* `cardledger` / `cardpayment` post purchases, cash and transfers into
+  `BillingBalance.cycle<Bucket>` and payments out of `billed<Bucket>`
+  (bucket quanta declared here: `cyclePurchase`, `cycleCash`, `cycleTransfer`,
+  `billedPurchase`, `billedCash`, `billedTransfer`, `interest`, `fees`). `cardledger`
+  today has one `CardBalance.cyclePrincipal`; the segmented quanta are the
+  bian-map `cyclePrincipal[segment]` and need to be unified (open question).
+* A front end feeds `closeCycle` the cycle's activity totals and calls
+  `captureDailyBalance` every day, `settleDueDate` on the due date.
+
+## Platform finding
+
+A `Date` field on an entity that is updated makes the update fail with
+`PERSISTENCE_VERSION_CONFLICT` as soon as the stored row has a non-null date
+(given-seeded or written by an earlier scenario). This is the cause of the P1
+`cardaccount` failures, not the quantum update. `BillingAccount` therefore has no
+`Date` field: dates live on insert-only entities (`Statement`, `DayCapture`) and
+`settleDueDate` reads the due date from the statement named by
+`lastStatementId`. Tests cannot compare a `Date` with a literal (a date reads as
+`[2026,12,1]`); the due date is verified by running `settleDueDate` a day early
+and on the day.
