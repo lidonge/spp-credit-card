@@ -12,13 +12,20 @@ step with the code.
 
 ## Status
 
-Phase P0 (planning). There is no executable S++ code yet. This phase fixes the
-scope, the sources and the architecture:
+Phase P1 (core): five domains (`cardproduct`, `cardaccount`, `carddevice`,
+`cardauth`, `cardledger`) with 29 scenarios and 47 native S++ tests, built and
+run in CI against the public [S++ Basic SDK](https://github.com/lidonge/spp-basic)
+(`scripts/build-test.sh`). Cross-domain calls are faked per domain in the
+tests. A Basic SDK defect (entity update of a Date row with a quantum store)
+parks a few tests; see [SDK notes](docs/sdk-notes.md). Deliberate departures
+from the CardDemo behaviour are in [departures](docs/departures.md).
 
 | Document | What it answers |
 | --- | --- |
 | [Coverage matrix](docs/coverage-matrix.md) | Which issuer-side capabilities, per BIAN 14.0 service domain, and where each rule comes from |
 | [Licence register](docs/licence-register.md) | Every source and dependency, its licence and whether we may use it |
+| [Departures](docs/departures.md) | Where the platform deliberately differs from the public CardDemo behaviour |
+| [SDK notes](docs/sdk-notes.md) | Basic SDK defects found and their repro |
 | [BIAN map](docs/bian-map.md) | S++ domains and services against BIAN service domains and behaviour qualifiers, plus the quantum spaces and the transfer list |
 
 ## Scope

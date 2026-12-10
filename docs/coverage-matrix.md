@@ -1,4 +1,4 @@
-# Coverage matrix (P0)
+# Coverage matrix
 
 Issuer-side capabilities of the S++ Open Credit Card Platform, per BIAN 14.0
 service domain, with the source each rule comes from and its status.
@@ -30,6 +30,8 @@ the 13.0 file of its predecessor, Credit Card Position Keeping (control record
 | spec | A business-rule specification exists for the CardDemo program; S++ not written yet |
 | design | To be designed in S++ from the cited source |
 | port | Algorithm to re-express in S++ from the cited Fineract code |
+| built | S++ exists in this repository (spp/src) and its native tests pass in CI; cross-domain calls are faked per domain in those tests |
+| built* | As built, but some of its tests are parked in spp/tests/pending until the Basic SDK Date-update defect is fixed (see sdk-notes.md) |
 | out | Out of scope (acquirer side, network operation, or a bank-specific external system); at most an adapter interface |
 
 **Phase** is the proposed delivery phase: P1 core account, card, authorization
@@ -44,13 +46,13 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Authorization | Approve or decline a purchase or cash request against open-to-buy; approval places a hold | CD COPAUA0C | spec | P1 |
-| CreditCheck | Open-to-buy = available credit line (limit minus posted balance minus holds); cash sub-limit | CD COPAUA0C; SD (cash sub-limit) | spec / design | P1 |
-| DeviceCheck | Card status, expiry date, card-to-account link | CD CBTRN02C (expiry, card reference), COCRDUPC (status) | translated | P1 |
-| FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | translated | P1 |
+| Authorization | Approve or decline a purchase or cash request against open-to-buy; approval places a hold | CD COPAUA0C | built | P1 |
+| CreditCheck | Open-to-buy = available credit line (limit minus posted balance minus holds); cash sub-limit | CD COPAUA0C; SD (cash sub-limit) | built | P1 |
+| DeviceCheck | Card status, expiry date, card-to-account link | CD CBTRN02C (expiry, card reference), COCRDUPC (status) | built | P1 |
+| FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | built* | P1 |
 | FraudCheck | Fraud scoring | external scoring engine | out (adapter) | P5 |
-| Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | design | P1 |
-| Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | spec | P1 |
+| Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built* | P1 |
+| Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | built | P1 |
 | Authorization | Over-limit authorization only with cardholder opt-in | RZ §1026.56 | design | P3 |
 | StandIn | Stand-in limits when the issuer host is unavailable | SD | design | P5 |
 | Authentication | PIN, CVV, 3-D Secure verification | HSM / ACS | out (adapter) | P5 |
@@ -59,11 +61,11 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| CardTransactionEvent | Post a cleared transaction: card and account validation, over-limit and expiry rejects, balance and cycle totals | CD CBTRN02C | translated | P1 |
-| CardTransactionEvent | Daily transaction file verification against card and account | CD CBTRN01C | translated | P1 |
-| CardTransactionEvent | Match a posting to its authorization; release or adjust the hold | SD | design | P1 |
+| CardTransactionEvent | Post a cleared transaction: card and account validation, over-limit and expiry rejects, balance and cycle totals | CD CBTRN02C | built | P1 |
+| CardTransactionEvent | Daily transaction file verification against card and account | CD CBTRN01C | built | P1 |
+| CardTransactionEvent | Match a posting to its authorization; release or adjust the hold | SD | built | P1 |
 | CardTransactionEvent | Transaction journal: list, view, manual add | CD COTRN00C, COTRN01C, COTRN02C | translated | P1 |
-| CardTransactionEvent | Transaction types and categories maintenance | CD COTRTLIC, COTRTUPC | translated | P1 |
+| CardTransactionEvent | Transaction types and categories maintenance | CD COTRTLIC, COTRTUPC | built | P1 |
 | CardTransactionEvent | Transaction reports by period | CD CBTRN03C, CORPT00C | translated | P2 |
 | CardTransactionEvent | Reverse a posted transaction (exact reverse transfers) and re-run later allocations | FN `ReprocessLoanTransactionsService`, `LoanRepaymentChargebackCommandHandler`; SD | port | P2 |
 | CardTransactionEvent | Merchant credit (refund) | SD | design | P2 |
@@ -72,7 +74,7 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | translated | P1 |
+| (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built* | P1 |
 | (CR) | Account lifecycle: open, activate, freeze, close, reopen | LR; SD | design | P1 / P3 |
 | (CR) | Credit limit increase and decrease, with notice when required | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | design | P3 |
 | CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
@@ -91,13 +93,13 @@ charge-off, fraud and stand-in adapters.
 | Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | design | P3 |
 | Charge | First-year fee cap (25% of the initial credit limit) | RZ §1026.52(a) | design | P3 |
 | Charge | Annual, cash-advance, balance-transfer and foreign-transaction fees from product parameters | SD; LR | design | P3 |
-| IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | translated | P1 |
+| IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | built* | P1 |
 
 ### Issued Device Administration (CR `IssuedDeviceAllocation`) and Issued Device Tracking (CR `IssuedDeviceState`)
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry | SD | design | P1 |
+| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry | SD | built (issue); design (renew, replace) | P1 |
 | Administration / PasswordAssignment | PIN assignment | HSM | out (adapter) | P5 |
 | Tracking / InternalNotification | Lost, stolen, blocked, damaged status and its effect on authorization | CD COCRDUPC (status flag); SD | design | P3 |
 | Tracking / ExternalReport | Card status report to network or bureau | network specific | out (adapter) | P5 |
@@ -145,7 +147,7 @@ charge-off, fraud and stand-in adapters.
 
 | SD (CR) | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Product Directory (`ProductDirectoryEntry`) | Card product parameters: APRs per balance segment, fees, grace days, minimum-payment rule, hold expiry | CD CBACT04C (disclosure groups); SD | design | P1 |
+| Product Directory (`ProductDirectoryEntry`) | Card product parameters: APRs per balance segment, fees, grace days, minimum-payment rule, hold expiry | CD CBACT04C (disclosure groups); SD | built | P1 |
 | Product Design (`ProductorServiceSpecification`) | Product versioning and change of terms | RZ §1026.9(c) | design | P3 |
 | Sales Product Agreement (`SalesProductAgreement`) | Cardholder agreement terms and account-opening disclosures | RZ §1026.6, §1026.58, §1026.60 | design | P3 |
 | Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Customer master referenced by the card account | CD CBCUS01C, COACTUPC (customer part) | translated | P1 |
