@@ -11,6 +11,9 @@ application cardplatform {
         deploy cardpayment;
         deploy cardgl;
         deploy cardclearing;
+        deploy carddispute;
+        deploy carddelinquency;
+        deploy cardrewards;
         transactions {
             mode: LOCAL;
             resource: cardDb;

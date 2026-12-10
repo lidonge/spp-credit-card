@@ -32,7 +32,6 @@ the 13.0 file of its predecessor, Credit Card Position Keeping (control record
 | design | To be designed in S++ from the cited source |
 | port | Algorithm to re-express in S++ from the cited Fineract code |
 | built | S++ exists in this repository (spp/src) and its native tests pass in CI; cross-domain calls are faked per domain in those tests |
-| built* | As built, but some of its tests are parked in spp/tests/pending until the Basic SDK Date-update defect is fixed (see sdk-notes.md) |
 | out | Out of scope (acquirer side, network operation, or a bank-specific external system); at most an adapter interface |
 
 **Phase** is the proposed delivery phase: P1 core account, card, authorization
@@ -50,9 +49,9 @@ charge-off, fraud and stand-in adapters.
 | Authorization | Approve or decline a purchase or cash request against open-to-buy; approval places a hold | CD COPAUA0C | built | P1 |
 | CreditCheck | Open-to-buy = available credit line (limit minus posted balance minus holds); cash sub-limit | CD COPAUA0C; SD (cash sub-limit) | built | P1 |
 | DeviceCheck | Card status, expiry date, card-to-account link | CD CBTRN02C (expiry, card reference), COCRDUPC (status) | built | P1 |
-| FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | built* | P1 |
+| FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | built | P1 |
 | FraudCheck | Fraud scoring | external scoring engine | out (adapter) | P5 |
-| Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built* | P1 |
+| Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built | P1 |
 | Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | built | P1 |
 | Authorization | Over-limit authorization only with cardholder opt-in | RZ §1026.56 | design | P3 |
 | StandIn | Stand-in limits when the issuer host is unavailable | SD | design | P5 |
@@ -75,7 +74,7 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built* | P1 |
+| (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built | P1 |
 | (CR) | Account lifecycle: open, activate, freeze, close, reopen | LR; SD | design | P1 / P3 |
 | (CR) | Credit limit increase and decrease, with notice when required | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | design | P3 |
 | CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
@@ -94,7 +93,7 @@ charge-off, fraud and stand-in adapters.
 | Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | implemented (cardbilling), early in P2: late, returned-payment and over-limit fee | P3 |
 | Charge | First-year fee cap (25% of the initial credit limit) | RZ §1026.52(a) | design | P3 |
 | Charge | Annual, cash-advance, balance-transfer and foreign-transaction fees from product parameters | SD; LR | design | P3 |
-| IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | built* | P1 |
+| IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | built | P1 |
 
 ### Issued Device Administration (CR `IssuedDeviceAllocation`) and Issued Device Tracking (CR `IssuedDeviceState`)
 
@@ -109,8 +108,8 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed; finance charge on a lost dispute, forfeit of up to 50.00 on a missed deadline (`carddispute`) | RZ §1026.13(b), (c), (d), (e), (f), (g) | built | P3 |
-| Chargeback | Provisional credit and chargeback to the acquirer; re-debit of the upheld part when the dispute is lost (`carddispute`) | SD; RZ §1026.13(e), (f) | built | P3 |
+| Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed; finance charge on a lost dispute, forfeit of up to 50.00 on a missed deadline (`carddispute`) | RZ §1026.13(b), (c), (d), (e), (f), (g) | built; every event is one quantum update over the played balance, line and income positions and the owned `DisputeSuspense` | P3 |
+| Chargeback | Provisional credit and chargeback to the acquirer; re-debit of the upheld part when the dispute is lost (`carddispute`) | SD; RZ §1026.13(e), (f) | built (`DisputeSuspense.position` to `networkRecoverable` or `absorbed`); settling the receivable with the network in `cardclearing` is not built | P3 |
 | Arbitration | Network arbitration | network specific | out | - |
 | Consolidation | Claims and defenses against the card issuer | RZ §1026.12(c) | design | P3 |
 | (CR) | Unauthorized-use liability cap (50.00 or a lower issuer cap; zero without the (b)(2) conditions or after notice) | RZ §1026.12(b) | built | P3 |
@@ -121,18 +120,18 @@ charge-off, fraud and stand-in adapters.
 | --- | --- | --- | --- | --- |
 | Clearing / Capture, Matching | Issuer intake of presentments, credits and reversals as neutral records; match to open holds with a tolerance, else forced posting; posting requests returned to the front end ([notes](p2-rewards-gl-clearing.md)) | SD; ISO 8583 field semantics (reference only) | built | P4 |
 | Clearing / FXConversion | Cardholder billing amount and foreign-transaction fee | SD | design | P4 |
-| Clearing / Reconciliation | Reconciliation of the cleared total to the ledger network position; clearing file summary by outcome (SQL query) ([notes](p2-rewards-gl-clearing.md)) | SD | built | P4 |
-| Settlement / Payment, Consolidation | Issuer net settlement with the network, paid in steps or received, never above what is due ([notes](p2-rewards-gl-clearing.md)) | SD | built | P4 |
+| Clearing / Reconciliation | Reconciliation of the cleared total, less cash settled, to the played ledger network position; clearing file summary by outcome (SQL query) ([notes](p2-rewards-gl-clearing.md)) | SD | built | P4 |
+| Settlement / Payment, Consolidation | Issuer net settlement with the network, paid in steps or received, never above what is due; one update on the played `cardledger.NetworkSettlement.position` ([notes](p2-rewards-gl-clearing.md)) | SD | built | P4 |
 | Clearing / Routing, Addressing | Network routing | network | out | - |
 
 ### Delinquent Account Handling (CR `DelinquentAccountProcedure`) and Card Collections (CR `CardCollectionsProcedure`)
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day from a billing and payment query (`carddelinquency`) | LR; SD | built | P3 |
+| Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day from `AgeingInput` facts passed with the request (`carddelinquency`); deriving them from billing statements and applied payments is not built | LR; SD | built (facts derivation open) | P3 |
 | Delinquent / Contact | Contact schedule and notices | SD | design | P3 |
 | Delinquent / Payment | Payment arrangements while delinquent | SD | design | P5 |
-| Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off | FN `LoanChargeOffBehaviour`; SD | built | P5 |
+| Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off; one update writes every billed bucket to the owned `ChargeOffLoss` and returns the line to the issuer pool | FN `LoanChargeOffBehaviour`; SD | built | P5 |
 | Collections / PaymentTerms | Workout plan, re-aging | FN re-age events (`LoanReAgeBusinessEvent`); SD | port | P5 |
 | Collections / Assignment | Placement with an external agency | agency | out (adapter) | P5 |
 
@@ -141,7 +140,7 @@ charge-off, fraud and stand-in adapters.
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
 | Award | Earn points by merchant category and product, lots with expiry date, take back on refund or dispute lost ([notes](p2-rewards-gl-clearing.md)) | LR; SD | built | P4 |
-| Redemption | Redeem points as statement credit (oldest lots first); catalogue items are not built | LR; SD | built (statement credit) | P4 |
+| Redemption | Redeem points as statement credit (oldest lots first) from the issuer `RewardsExpense`, one update over points, money and line; catalogue items are not built | LR; SD | built (statement credit) | P4 |
 | Expiration | Points expiry by lot | LR; SD | built | P4 |
 
 ### Supporting service domains

@@ -30,34 +30,16 @@ Enum RejectionCode {
     RESOLVED_BEFORE_NOTICE,
     CHARGEBACK_ALREADY_RAISED,
     NETWORK_CASE_REQUIRED,
-    PROVISIONAL_CREDIT_NOT_POSSIBLE
+    SUSPENSE_EXISTS
 }
 
-// Contract with cardbilling (see spp/README.md): cardbilling owns every quantum these legs touch and hosts each
-// transfer, because a quantum update can only move value between quanta of one domain.
-Reference BilledBalance from cardbilling.BilledBalance {
-    business("Card account number") String accountId;
-    quantum long billedPrincipal;
-    quantum long interest;
-    quantum long fees;
-}
-
-Reference IssuerIncome from cardbilling.IssuerIncome {
-    business("Income book identifier") String incomeId;
-    quantum long interestTotal;
-    quantum long feeTotal;
-}
-
-Reference DisputeSuspense from cardbilling.DisputeSuspense {
-    business("Suspense book identifier") String suspenseId;
-    quantum long position;
-    quantum long networkRecoverable;
-    quantum long absorbed;
-}
-
-Reference BookMove from cardbilling.BookMove {
-    long amount;
-}
+// Value positions of other domains are played in the APP from their owners (one quantum store), so one update moves
+// the balance buckets (cardledger), the credit line (cardaccount) and the income books (cardbilling) with the
+// suspense book owned here.
+Role CardBalance;
+Role CardLine;
+Role InterestIncome;
+Role FeeIncome;
 
 Enum TxnStatus { POSTED, REVERSED, REJECTED }
 
@@ -68,15 +50,14 @@ Reference CardTransaction from cardledger.CardTransaction {
     TxnStatus status;
 }
 
-Reference CardAccount from cardaccount.CardAccount {
-    business("Card account number") String accountId;
-    quantum long available;
-    quantum long held;
-    quantum long used;
-}
-
-Reference LineMove from cardaccount.LineMove {
-    long amount;
+// Issuer suspense for disputed amounts. Position: provisional credit held; it ends with the network, the issuer or
+// the cardholder (re-debit).
+Entity DisputeSuspense {
+    business("Suspense book identifier") String suspenseId;
+    business("Provisional credit held while cases are open") quantum long position;
+    business("Credit recovered from the network through a chargeback") quantum long networkRecoverable;
+    business("Credit the issuer absorbs") quantum long absorbed;
+    Date openedOn;
 }
 
 Entity DisputeCase {
@@ -96,6 +77,9 @@ Entity DisputeCase {
     Date acknowledgeBy;
     Date resolveBy;
 }
+
+take DisputeCase as CardBalance { mapsame; }
+take DisputeCase as CardLine { mapsame; }
 
 // Mutable part of a case. It holds no Date: in the Basic test repository a row that has a Date and is updated fails
 // with PERSISTENCE_VERSION_CONFLICT, so dates live in the insert-only DisputeCase and DisputeOutcome.
@@ -123,6 +107,8 @@ Contract LiabilityTerms {
     business("Cap on cardholder liability, minor units; zero means the regulatory 50.00") long cap;
 }
 
+Contract Opening { Date openedOn; }
+
 Contract Acknowledgement { Date acknowledgedOn; }
 
 Contract ChargebackFiling {
@@ -145,13 +131,7 @@ Contract Resolution {
     business("Amount the issuer absorbs") long absorbed;
     long creditedInterest;
     long creditedFees;
-    long creditedLine;
-    long chargeLine;
 }
-
-atomic update chargeLine(CardAccount, LineMove);
-
-atomic update refundLine(CardAccount, LineMove);
 
 atomic check checkOpeningInput(DisputeCase) {
     require(disputeCase.disputeId != BLANK, RejectionCode.DISPUTE_ID_REQUIRED);
@@ -215,14 +195,6 @@ atomic calculate planLiability(DisputeCase, DisputeState, LiabilityTerms) {
     disputeState.chargebackRaised = false;
 }
 
-atomic calculate prepareProvisionalMove(DisputeCase, BookMove) {
-    bookMove.amount = disputeCase.provisionalAmount;
-}
-
-atomic calculate prepareProvisionalLine(DisputeCase, LineMove) {
-    lineMove.amount = disputeCase.provisionalAmount;
-}
-
 atomic check checkAcknowledgeable(DisputeCase, DisputeState, Acknowledgement) {
     require(disputeState.status == DisputeStatus.OPEN, RejectionCode.DISPUTE_NOT_OPEN);
     require(acknowledgement.acknowledgedOn >= disputeCase.noticeReceivedOn, RejectionCode.ACKNOWLEDGED_BEFORE_NOTICE);
@@ -281,8 +253,6 @@ atomic calculate planResolution(DisputeCase, DisputeState, Resolution) {
         resolution.creditedInterest = disputeCase.relatedInterest * resolution.creditedAmount / disputeCase.provisionalAmount;
         resolution.creditedFees = disputeCase.relatedFees * resolution.creditedAmount / disputeCase.provisionalAmount;
     }
-    resolution.creditedLine = resolution.creditedInterest + resolution.creditedFees;
-    resolution.chargeLine = resolution.reDebit + resolution.chargeToBill;
 }
 
 atomic calculate applyResolution(DisputeCase, DisputeState, DisputeOutcome, Resolution) {
@@ -302,81 +272,65 @@ atomic calculate applyResolution(DisputeCase, DisputeState, DisputeOutcome, Reso
     }
 }
 
-atomic calculate prepareResolutionChargeLine(Resolution, LineMove) {
-    lineMove.amount = resolution.chargeLine;
+atomic check checkSuspenseAbsent(DisputeSuspense) {
+    require(!disputeSuspense, RejectionCode.SUSPENSE_EXISTS);
 }
 
-atomic calculate prepareResolutionRefundLine(Resolution, LineMove) {
-    lineMove.amount = resolution.creditedLine;
+atomic calculate stampSuspense(DisputeSuspense, Opening) {
+    disputeSuspense.openedOn = opening.openedOn;
 }
 
-// Legs hosted by cardbilling (it owns the billed balance, the issuer income books and the dispute suspense book).
-// Provisional credit: the disputed principal leaves the billed balance, so it is not due, not in the minimum payment
-// and earns no interest while the dispute is open (1026.13(d)(1)).
-atomic update holdDisputedPrincipal(BilledBalance, DisputeSuspense, BookMove);
-
-atomic update recoverFromNetwork(DisputeSuspense, BookMove);
-
-atomic update absorbDisputeLoss(DisputeSuspense, BookMove);
-
-atomic update redebitDisputedPrincipal(BilledBalance, DisputeSuspense, BookMove);
-
-atomic update billDisputeInterest(BilledBalance, IssuerIncome, BookMove);
-
-atomic update creditDisputeInterest(BilledBalance, IssuerIncome, BookMove);
-
-atomic update creditDisputeFees(BilledBalance, IssuerIncome, BookMove);
-
-atomic calculate moveNetwork(Resolution, BookMove) {
-    bookMove.amount = resolution.toNetwork;
+// Provisional credit: the disputed principal leaves the billed balance for the suspense, so it is not due, not in the
+// minimum payment and earns no interest while the case is open (1026.13(d)(1)); the credit line is given back.
+quantum update holdProvisional(DisputeCase, DisputeSuspense, CardBalance, CardLine) {
+    cardBalance.billedPurchase -> disputeSuspense.position : disputeCase.provisionalAmount;
+    cardLine.used -> cardLine.available : disputeCase.provisionalAmount;
 }
 
-atomic calculate moveAbsorbed(Resolution, BookMove) {
-    bookMove.amount = resolution.absorbed;
+// Resolution, every leg of 1026.13(e) and (g) at once. The provisional credit leaves the suspense for the network
+// (chargeback), the issuer's loss or back to the billed balance (re-debit); related interest and fees given back go
+// to the income books, the finance charge on the re-debit comes from them; the credit line follows the balance.
+quantum update settleDispute(Resolution, DisputeSuspense, CardBalance, CardLine, InterestIncome, FeeIncome) {
+    disputeSuspense.position -> disputeSuspense.networkRecoverable : resolution.toNetwork;
+    disputeSuspense.position -> disputeSuspense.absorbed : resolution.absorbed;
+    disputeSuspense.position -> cardBalance.billedPurchase : resolution.reDebit;
+    interestIncome.total -> cardBalance.interest : resolution.chargeToBill;
+    cardBalance.interest -> interestIncome.total : resolution.creditedInterest;
+    cardBalance.fees -> feeIncome.total : resolution.creditedFees;
+    cardLine.available -> cardLine.used : resolution.reDebit + resolution.chargeToBill;
+    cardLine.used -> cardLine.available : resolution.creditedInterest + resolution.creditedFees;
 }
 
-atomic calculate moveReDebit(Resolution, BookMove) {
-    bookMove.amount = resolution.reDebit;
+Scenario serial openDisputeSuspense(DisputeSuspense, Opening) {
+    findDisputeSuspense;
+    checkSuspenseAbsent;
+    stampSuspense;
+    transaction {
+        insertDisputeSuspense;
+    }
 }
 
-atomic calculate moveCharge(Resolution, BookMove) {
-    bookMove.amount = resolution.chargeToBill;
-}
-
-atomic calculate moveCreditedInterest(Resolution, BookMove) {
-    bookMove.amount = resolution.creditedInterest;
-}
-
-atomic calculate moveCreditedFees(Resolution, BookMove) {
-    bookMove.amount = resolution.creditedFees;
-}
-
-Scenario serial openDispute(DisputeCase, DisputeState, CardTransaction, BilledBalance, DisputeSuspense, CardAccount, LiabilityTerms,
-        BookMove, LineMove) {
+Scenario serial openDispute(DisputeCase, DisputeState, CardTransaction, DisputeSuspense, CardBalance, CardLine, LiabilityTerms) {
     checkOpeningInput;
     findDisputeCase;
     checkDisputeAbsent;
     findCardTransaction;
     checkTransaction;
     checkNoticeWindow;
-    findBilledBalance;
-    identify(billedBalance);
+    findCardBalance by DisputeCase;
+    identify(cardBalance);
     findDisputeSuspense;
     identify(disputeSuspense);
-    findCardAccount;
-    identify(cardAccount);
+    findCardLine by DisputeCase;
+    identify(cardLine);
     planDeadlines;
     planLiability;
-    prepareProvisionalMove;
-    prepareProvisionalLine;
     transaction {
         insertDisputeCase;
         insertDisputeState;
-        holdDisputedPrincipal bounds {
-            billedBalance.billedPrincipal: [0, null];
-        };
-        refundLine bounds {
-            cardAccount.used: [0, null];
+        holdProvisional bounds {
+            cardBalance.billedPurchase: [0, null];
+            cardLine.used: [0, null];
         };
     }
 }
@@ -403,8 +357,8 @@ Scenario serial raiseChargeback(DisputeState, ChargebackFiling) {
     }
 }
 
-Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, BilledBalance, IssuerIncome, DisputeSuspense, CardAccount,
-        BookMove, LineMove) {
+Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, DisputeSuspense, CardBalance, CardLine,
+        InterestIncome, FeeIncome) {
     findDisputeCase;
     identify(disputeCase);
     findDisputeState;
@@ -412,50 +366,28 @@ Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolu
     findDisputeOutcome;
     checkOutcomeAbsent;
     checkResolvable;
-    findBilledBalance;
-    identify(billedBalance);
-    findIssuerIncome;
-    identify(issuerIncome);
+    findCardBalance by DisputeCase;
+    identify(cardBalance);
+    findCardLine by DisputeCase;
+    identify(cardLine);
     findDisputeSuspense;
     identify(disputeSuspense);
-    findCardAccount;
-    identify(cardAccount);
+    findInterestIncome;
+    identify(interestIncome);
+    findFeeIncome;
+    identify(feeIncome);
     planResolution;
     applyResolution;
     transaction {
         insertDisputeOutcome;
         updateDisputeState;
-        moveNetwork;
-        recoverFromNetwork bounds {
+        settleDispute bounds {
             disputeSuspense.position: [0, null];
-        };
-        moveAbsorbed;
-        absorbDisputeLoss bounds {
-            disputeSuspense.position: [0, null];
-        };
-        moveReDebit;
-        redebitDisputedPrincipal bounds {
-            disputeSuspense.position: [0, null];
-        };
-        moveCharge;
-        billDisputeInterest bounds {
-            issuerIncome.interestTotal: [null, null];
-        };
-        moveCreditedInterest;
-        creditDisputeInterest bounds {
-            billedBalance.interest: [0, null];
-        };
-        moveCreditedFees;
-        creditDisputeFees bounds {
-            billedBalance.fees: [0, null];
-        };
-        prepareResolutionChargeLine;
-        chargeLine bounds {
-            cardAccount.available: [null, null];
-        };
-        prepareResolutionRefundLine;
-        refundLine bounds {
-            cardAccount.used: [0, null];
+            interestIncome.total: [null, null];
+            cardBalance.interest: [0, null];
+            cardBalance.fees: [0, null];
+            cardLine.available: [null, null];
+            cardLine.used: [0, null];
         };
     }
 }

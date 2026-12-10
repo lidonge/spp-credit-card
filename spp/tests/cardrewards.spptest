@@ -1,5 +1,5 @@
 domain cardrewards;
-application cardrewardsapp;
+application cardplatform;
 
 // Worked rates used below (product GOLD): 1 point = 1 minor unit of statement credit
 // (minorPer100Points = 100), points live 12 months, smallest redemption 500 points.
@@ -251,22 +251,18 @@ fixture earnedBig {
     expect accepted;
 }
 
+// The statement credit comes off the open-cycle purchases (200.00 here) into the issuer's rewards expense; the balance
+// and the credit line are played positions: seeded, with the owners' reads faked.
 fixture cardSide {
-    given CardAccount "A1" { accountId = "A1"; available = 80000; held = 0; used = 20000 };
-    given CardBalance "A1" { accountId = "A1"; cyclePrincipal = 20000 };
-    given NetworkSettlement "REWARDS" { networkId = "REWARDS"; position = 0 };
-    fake cardaccount.findCardAccount returns { cardAccount = { accountId = "A1"; available = 80000; held = 0; used = 20000 } }
-    fake cardledger.findCardBalance returns { cardBalance = { accountId = "A1"; cyclePrincipal = 20000 } }
-    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "REWARDS"; position = 0 } }
-    fake cardaccount.refundLine returns {
-        transfers = [{ from = "cardAccount.used"; to = "cardAccount.available"; amount = 1000 }]
-    }
-    fake cardledger.bookRefund returns {
-        transfers = [{ from = "cardBalance.cyclePrincipal"; to = "networkSettlement.position"; amount = 1000 }]
-    }
+    request openRewardsExpense { rewardsExpense = { expenseId = "EXP" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    given CardBalance "A1" { accountId = "A1"; cyclePurchase = 20000 };
+    given CardLine "A1" { accountId = "A1"; available = 80000; held = 0; used = 20000 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 20000 }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 80000; held = 0; used = 20000 }
 }
 
-test "Redeeming 1000 points is a 10.00 statement credit through the card ledger" scenario redeemPoints {
+test "Redeeming 1000 points is a 10.00 statement credit from the rewards expense" scenario redeemPoints {
     use earnedBig;
     use cardSide;
     request {
@@ -274,9 +270,7 @@ test "Redeeming 1000 points is a 10.00 statement credit through the card ledger"
         pointsBalance = { accountId = "A1" };
         pointsPool = { poolId = "POOL" };
         rewardProgram = { productCode = "GOLD" };
-        cardAccount = { accountId = "A1" };
-        cardBalance = { accountId = "A1" };
-        networkSettlement = { networkId = "REWARDS" };
+        rewardsExpense = { expenseId = "EXP" };
         rewardLot = { accountId = "A1" }
     }
     // credit = 1000 * 100 / 100 = 1000 minor units
@@ -284,6 +278,11 @@ test "Redeeming 1000 points is a 10.00 statement credit through the card ledger"
     expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 1000;
     expect PointsBalance "A1".points == 5000;
     expect RewardRedemption "R1".credit == 1000;
+    // one update over three spaces: points, the credit off the purchases into the expense, the line back
+    expect CardBalance "A1".cyclePurchase == 19000;
+    expect RewardsExpense "EXP".position == 1000;
+    expect CardLine "A1".used == 19000;
+    expect CardLine "A1".available == 81000;
 }
 
 test "A redemption below the program minimum is rejected" scenario redeemPoints {
@@ -294,9 +293,7 @@ test "A redemption below the program minimum is rejected" scenario redeemPoints 
         pointsBalance = { accountId = "A1" };
         pointsPool = { poolId = "POOL" };
         rewardProgram = { productCode = "GOLD" };
-        cardAccount = { accountId = "A1" };
-        cardBalance = { accountId = "A1" };
-        networkSettlement = { networkId = "REWARDS" };
+        rewardsExpense = { expenseId = "EXP" };
         rewardLot = { accountId = "A1" }
     }
     expect rejected BELOW_MINIMUM_REDEMPTION;
@@ -310,9 +307,7 @@ test "Redeeming more points than held is rejected" scenario redeemPoints {
         pointsBalance = { accountId = "A1" };
         pointsPool = { poolId = "POOL" };
         rewardProgram = { productCode = "GOLD" };
-        cardAccount = { accountId = "A1" };
-        cardBalance = { accountId = "A1" };
-        networkSettlement = { networkId = "REWARDS" };
+        rewardsExpense = { expenseId = "EXP" };
         rewardLot = { accountId = "A1" }
     }
     expect rejected INSUFFICIENT_POINTS;
@@ -320,17 +315,14 @@ test "Redeeming more points than held is rejected" scenario redeemPoints {
 
 test "A statement credit larger than the cycle balance is rejected" scenario redeemPoints {
     use earnedBig;
-    fake cardaccount.findCardAccount returns { cardAccount = { accountId = "A1"; available = 80000; held = 0; used = 20000 } }
-    fake cardledger.findCardBalance returns { cardBalance = { accountId = "A1"; cyclePrincipal = 800 } }
-    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "REWARDS"; position = 0 } }
+    use cardSide;
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 800 }
     request {
         rewardRedemption = { redemptionId = "R4"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
         pointsBalance = { accountId = "A1" };
         pointsPool = { poolId = "POOL" };
         rewardProgram = { productCode = "GOLD" };
-        cardAccount = { accountId = "A1" };
-        cardBalance = { accountId = "A1" };
-        networkSettlement = { networkId = "REWARDS" };
+        rewardsExpense = { expenseId = "EXP" };
         rewardLot = { accountId = "A1" }
     }
     expect rejected BALANCE_BELOW_CREDIT;
@@ -344,12 +336,10 @@ test "Points spent before a refund cannot be taken back and are recorded as unre
         pointsBalance = { accountId = "A1" };
         pointsPool = { poolId = "POOL" };
         rewardProgram = { productCode = "GOLD" };
-        cardAccount = { accountId = "A1" };
-        cardBalance = { accountId = "A1" };
-        networkSettlement = { networkId = "REWARDS" };
+        rewardsExpense = { expenseId = "EXP" };
         rewardLot = { accountId = "A1" }
     }
-    // the fake credit of 1000 stands in for the card ledger; the points side is what is tested
+    // 6000 points are 6000 minor units of credit, taken from the 20000 of purchases
     request {
         pointsReversal = { txnId = "T1"; refundAmount = 200000; reason = REFUND };
         pointsBalance = { accountId = "A1" };
@@ -359,6 +349,14 @@ test "Points spent before a refund cannot be taken back and are recorded as unre
     // all 6000 points were redeemed: nothing remains to take back
     expect accepted;
     expect PointsBalance "A1".points == 0;
+    expect RewardsExpense "EXP".position == 6000;
     expect reply.rewardLots[0].unrecovered == 6000;
     expect reply.rewardLots[0].status == REVERSED;
+}
+
+test "The rewards expense book is opened once" scenario openRewardsExpense {
+    request { rewardsExpense = { expenseId = "E2" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request { rewardsExpense = { expenseId = "E2" }; poolOpening = { openedOn = "2026-12-02" } }
+    expect rejected EXPENSE_EXISTS;
 }

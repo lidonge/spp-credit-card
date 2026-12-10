@@ -1,0 +1,384 @@
+domain carddelinquency;
+application cardplatform;
+
+// The ageing facts (AgeingInput) come with the request, derived by the front end from billing and payment. Worked day
+// counts use calendar days: a payment due on 2026-11-25 and still unpaid on 2026-12-10 is 15 days past due.
+
+test "An account with no statement yet is current" scenario ageAccount {
+    request { ageingInput = { hasDue = false; overdueMinimum = 0; lastDueCycle = 0; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+    expect reply.delinquencyState.stage == CURRENT;
+    expect reply.delinquencyState.bucket == CURRENT;
+}
+
+test "15 days past due is early delinquency in the 1-29 bucket" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 15;
+    expect reply.delinquencyState.bucket == DPD_1_29;
+    expect reply.delinquencyState.stage == EARLY;
+    expect reply.stageEvent.fromStage == CURRENT;
+    expect reply.stageEvent.toStage == EARLY;
+    expect reply.stageEvent.dpd == 15;
+}
+
+test "Paying on the due date is not late, the next day is one day past due" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-12-10"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-12-10"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 1;
+    expect reply.delinquencyState.stage == EARLY;
+}
+
+test "A satisfied minimum is not past due even when the old due date has passed" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 0; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+}
+
+test "Ageing buckets at 46, 60 and 90 days" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 46;
+    expect reply.delinquencyState.bucket == DPD_30_59;
+    expect reply.delinquencyState.stage == COLLECTIONS;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 60;
+    expect reply.delinquencyState.bucket == DPD_60_89;
+    expect reply.delinquencyState.stage == COLLECTIONS;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-09-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 90;
+    expect reply.delinquencyState.bucket == DPD_90_119;
+    expect reply.delinquencyState.stage == LATE_COLLECTIONS;
+}
+
+test "Stage changes are counted as the account ages and cures" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.stageChanges == 1;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.stageChanges == 1;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.stageChanges == 2;
+    expect reply.stageEvent.toStage == COLLECTIONS;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 6; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-26" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.stage == CURRENT;
+    expect reply.delinquencyState.stageChanges == 3;
+    expect reply.stageEvent.fromStage == COLLECTIONS;
+}
+
+test "Charge-off eligibility at 180 days past due by default" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-06-14"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    // 2026-06-14 to 2026-12-10: 16 + 31 + 31 + 30 + 31 + 30 + 10 = 179 days.
+    expect reply.delinquencyState.dpd == 179;
+    expect reply.delinquencyState.stage == LATE_COLLECTIONS;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-06-14"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 180;
+    expect reply.delinquencyState.bucket == DPD_180_PLUS;
+    expect reply.delinquencyState.stage == CHARGE_OFF_ELIGIBLE;
+}
+
+test "The charge-off age is configurable" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-08-07"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    // 2026-08-07 to 2026-12-10: 24 + 30 + 31 + 30 + 10 = 125 days.
+    expect accepted;
+    expect reply.delinquencyState.dpd == 125;
+    expect reply.delinquencyState.stage == LATE_COLLECTIONS;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-08-07"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A2" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 120 } }
+    expect accepted;
+    expect reply.delinquencyState.stage == CHARGE_OFF_ELIGIBLE;
+}
+
+test "Penalty APR: 60 days late is not enough, 61 days sends the notice" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 60;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 61;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    expect reply.delinquencyState.penaltyNoticeNo == 1;
+    // Notice sent 2026-12-11, effective 45 days later: 2026-12-11 + 45 days = 2027-01-25.
+    expect reply.penaltyNotice.sentOn == "2026-12-11";
+    expect reply.penaltyNotice.effectiveOn == "2027-01-25";
+}
+
+test "Penalty APR applies from the effective date of the notice, not before" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-24" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    expect reply.delinquencyState.penaltyNoticeNo == 1;
+}
+
+test "A notice is withdrawn when the account is brought current before it takes effect" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 6; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    expect reply.delinquencyState.dpd == 0;
+}
+
+test "The penalty APR ends after six consecutive on-time minimum payments" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    // Paid up; statements 6 to 10 are paid on time (5 payments), the 11th makes six.
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 6; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 1;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 7; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 2;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 8; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 3;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 9; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 4;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 10; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 5;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 11; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    expect reply.delinquencyState.onTimeCount == 0;
+}
+
+test "A late payment restarts the on-time count and the same statement is never counted twice" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 6; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 7; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 2;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 7; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 2;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 8; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.onTimeCount == 0;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+}
+
+test "A second spell of 61 days past due after a cure sends a new notice" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-10-11"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 6; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 7; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 8; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 9; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 10; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 11; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2027-07-10"; overdueMinimum = 2500; lastDueCycle = 11; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-09-09" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    // 2027-07-10 to 2027-09-09 = 61 days.
+    expect accepted;
+    expect reply.delinquencyState.dpd == 61;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    expect reply.delinquencyState.penaltyNoticeNo == 2;
+}
+
+test "An account without an id is rejected" scenario ageAccount {
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect rejected ACCOUNT_ID_REQUIRED;
+}
+
+test "A charged-off account is not aged again" scenario ageAccount {
+    given DelinquencyState "A9" { accountId = "A9"; stage = CHARGED_OFF; chargedOffTotal = 1000; recoveredTotal = 0 };
+    request { ageingInput = { hasDue = true; oldestUnpaidDueOn = "2026-11-25"; overdueMinimum = 2500; lastDueCycle = 5; lastDuePaidOnTime = false }; delinquencyState = { accountId = "A9" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect rejected ALREADY_CHARGED_OFF;
+}
+
+fixture writeOffBooks {
+    given CardLine "A1" { accountId = "A1"; available = 8000; held = 0; used = 42000 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 40000; interest = 1500; fees = 500 };
+    given IssuerPool "POOL" { poolId = "POOL"; unassigned = -50000 };
+    given ChargeOffLoss "LOSS" { lossId = "LOSS"; openedOn = "2026-01-01" };
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 8000; held = 0; used = 42000 }
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 40000; interest = 1500; fees = 500; billedCash = 0; billedTransfer = 0 }
+    fake cardaccount.findIssuerPool returns { poolId = "POOL"; unassigned = -50000 }
+}
+
+fixture eligible {
+    use writeOffBooks;
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGE_OFF_ELIGIBLE; penaltyStatus = ACTIVE;
+        chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 4 };
+}
+
+// Billed purchases 40000 + interest 1500 + fees 500 = 42000 = CardLine.used: the buckets agree with the credit line.
+// One update: the billed buckets go to the loss book, the used line and the open to buy (8000) return to the issuer pool.
+// The account is left with a zero limit; the front end then closes it with changeAccountStatus.
+test "Charge-off writes the billed buckets off and releases the line" scenario chargeOff {
+    use eligible;
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect accepted;
+    expect reply.chargeOffRecord.principal == 40000;
+    expect reply.chargeOffRecord.interest == 1500;
+    expect reply.chargeOffRecord.fees == 500;
+    expect reply.chargeOffRecord.total == 42000;
+    expect reply.delinquencyState.stage == CHARGED_OFF;
+    expect reply.delinquencyState.chargedOffTotal == 42000;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    expect ChargeOffLoss "LOSS".total == 42000;
+    expect CardBalance "A1".billedPurchase == 0;
+    expect CardBalance "A1".interest == 0;
+    expect CardBalance "A1".fees == 0;
+    expect CardLine "A1".used == 0;
+    expect CardLine "A1".available == 0;
+    expect IssuerPool "POOL".unassigned == 0;
+}
+
+test "An account that is not charge-off eligible is not written off" scenario chargeOff {
+    use writeOffBooks;
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 120; bucket = DPD_120_149; stage = LATE_COLLECTIONS; penaltyStatus = NONE;
+        chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 3 };
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect rejected NOT_CHARGE_OFF_ELIGIBLE;
+}
+
+test "Open authorization holds block the charge-off" scenario chargeOff {
+    use eligible;
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 7000; held = 1000; used = 42000 }
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect rejected HOLDS_OUTSTANDING;
+}
+
+test "Unbilled purchases in the open cycle block the charge-off" scenario chargeOff {
+    use eligible;
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 700; cycleCash = 0; cycleTransfer = 0; billedPurchase = 40000; interest = 1500; fees = 500; billedCash = 0; billedTransfer = 0 }
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect rejected CYCLE_NOT_CLOSED;
+}
+
+test "A ledger that disagrees with the credit line blocks the charge-off" scenario chargeOff {
+    use eligible;
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 40000; interest = 1500; fees = 0; billedCash = 0; billedTransfer = 0 }
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect rejected LEDGER_MISMATCH;
+}
+
+test "Cash advance and transfer buckets are written off with the purchases" scenario chargeOff {
+    use eligible;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 }
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect accepted;
+    expect reply.chargeOffRecord.principal == 40000;
+    expect ChargeOffLoss "LOSS".total == 42000;
+    expect CardBalance "A1".billedCash == 0;
+    expect CardBalance "A1".billedTransfer == 0;
+}
+
+test "The loss book is opened once" scenario openChargeOffLoss {
+    request { chargeOffLoss = { lossId = "L2" }; lossOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request { chargeOffLoss = { lossId = "L2" }; lossOpening = { openedOn = "2026-12-02" } }
+    expect rejected LOSS_EXISTS;
+}
+
+fixture chargedOff {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGED_OFF; penaltyStatus = NONE;
+        chargedOffTotal = 42000; recoveredTotal = 0; recoveryCount = 0; stageChanges = 5 };
+    given ChargeOffLoss "LOSS" { lossId = "LOSS"; total = 42000; openedOn = "2026-01-01" };
+}
+
+// Recoveries are bounded by the amount written off: 10000 then 32000 reach 42000; one more unit is refused.
+test "Recoveries after charge-off are recorded up to the written-off amount" scenario recoverAfterChargeOff {
+    use chargedOff;
+    request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-15"; amount = 10000 } }
+    expect accepted;
+    expect reply.delinquencyState.recoveredTotal == 10000;
+    expect reply.recoveryEntry.seqNo == 1;
+    request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-20"; amount = 32001 } }
+    expect rejected RECOVERY_EXCEEDS_LOSS;
+    request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-20"; amount = 32000 } }
+    expect accepted;
+    expect reply.delinquencyState.recoveredTotal == 42000;
+    expect reply.recoveryEntry.seqNo == 2;
+    expect ChargeOffLoss "LOSS".total == 0;
+    expect ChargeOffLoss "LOSS".recovered == 42000;
+}
+
+test "A recovery must be positive" scenario recoverAfterChargeOff {
+    use chargedOff;
+    request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-15"; amount = 0 } }
+    expect rejected RECOVERY_NOT_POSITIVE;
+}
+
+test "Only a charged-off account has recoveries" scenario recoverAfterChargeOff {
+    use chargedOff;
+    given DelinquencyState "A5" { accountId = "A5"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE; chargedOffTotal = 0; recoveredTotal = 0 };
+    request { delinquencyState = { accountId = "A5" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-15"; amount = 100 } }
+    expect rejected NOT_CHARGED_OFF;
+}
+
+test "A delinquency state can be read back" scenario viewDelinquency {
+    use chargedOff;
+    request { delinquencyState = { accountId = "A1" } }
+    expect accepted;
+    expect reply.delinquencyState.chargedOffTotal == 42000;
+}

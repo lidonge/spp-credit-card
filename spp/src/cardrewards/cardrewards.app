@@ -1,22 +1,5 @@
 domain cardrewards;
 
-// Own application for the functional tests of this domain; the full platform application
-// (cardplatform) lists every domain once the P2 branches are merged.
-application cardrewardsapp {
-    environment testing {
-        deploy cardrewards;
-        deploy cardproduct;
-        deploy cardaccount;
-        deploy carddevice;
-        deploy cardauth;
-        deploy cardledger;
-        transactions {
-            mode: LOCAL;
-            resource: cardDb;
-        }
-    }
-}
-
 header requestContext {
     unique String globalSerialNumber;
     String callerId;
@@ -26,10 +9,21 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind refundLine to cardaccount.refundLine;
-bind bookRefund to cardledger.bookRefund;
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    cyclePurchase = cyclePurchase;
+}
+
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    available = available;
+    used = used;
+}
 
 tables entities {
+    table REWARDS_EXPENSE(RewardsExpense) {
+        primarykey(RewardsExpense.expenseId);
+    }
     table REWARD_PROGRAM(RewardProgram) {
         primarykey(RewardProgram.productCode);
     }

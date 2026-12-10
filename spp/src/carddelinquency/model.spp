@@ -19,16 +19,15 @@ Enum RejectionCode {
     LEDGER_MISMATCH,
     RECOVERY_NOT_POSITIVE,
     RECOVERY_EXCEEDS_LOSS,
-    STATE_NOT_FOUND
+    LOSS_EXISTS
 }
 
-// Ageing input from billing and payment, a query contract (see spp/README.md). It describes the account as of today.
-// hasDue is false for an account with no statement yet. oldestUnpaidDueOn and overdueMinimum describe the oldest
-// statement whose minimum payment is not yet satisfied (overdueMinimum is what is still owed on it, zero when none).
-// lastDueCycle is the number of the latest statement whose due date has passed; lastDuePaidOnTime says that its
-// minimum was received on or before that due date.
-Reference AgeingInput from cardbilling.AgeingInput {
-    business("Card account number") String accountId;
+// Ageing facts of the account as of the run day, derived by the front end from billing (statements) and payment
+// (payments applied) and handed over with the request. hasDue is false for an account with no statement yet.
+// oldestUnpaidDueOn and overdueMinimum describe the oldest statement whose minimum payment is not yet satisfied
+// (overdueMinimum is what is still owed on it, zero when none). lastDueCycle is the number of the latest statement whose
+// due date has passed; lastDuePaidOnTime says that its minimum was received on or before that due date.
+Contract AgeingInput {
     boolean hasDue;
     Date oldestUnpaidDueOn;
     long overdueMinimum;
@@ -36,42 +35,17 @@ Reference AgeingInput from cardbilling.AgeingInput {
     boolean lastDuePaidOnTime;
 }
 
-Reference BilledBalance from cardbilling.BilledBalance {
-    business("Card account number") String accountId;
-    quantum long billedPrincipal;
-    quantum long interest;
-    quantum long fees;
-}
+// Positions of other domains, played in the APP from their owners (one quantum store): the balance buckets, the credit
+// line and the issuer pool the line is drawn from. The loss book is owned here.
+Role CardBalance;
+Role CardLine;
+Role IssuerPool;
 
-Reference ChargeOffLoss from cardbilling.ChargeOffLoss {
+Entity ChargeOffLoss {
     business("Loss book identifier") String lossId;
-    quantum long total;
-    quantum long recovered;
-}
-
-Reference BookMove from cardbilling.BookMove {
-    long amount;
-}
-
-Reference CardBalance from cardledger.CardBalance {
-    business("Card account number") String accountId;
-    quantum long cyclePrincipal;
-}
-
-Reference CardAccount from cardaccount.CardAccount {
-    business("Card account number") String accountId;
-    quantum long available;
-    quantum long held;
-    quantum long used;
-}
-
-Reference IssuerPool from cardaccount.IssuerPool {
-    business("Issuer credit pool the lines are drawn from") String poolId;
-    quantum long unassigned;
-}
-
-Reference LineMove from cardaccount.LineMove {
-    long amount;
+    business("Written off and not yet recovered") quantum long total;
+    business("Recovered after charge-off") quantum long recovered;
+    Date openedOn;
 }
 
 Entity DelinquencyState {
@@ -88,6 +62,9 @@ Entity DelinquencyState {
     business("Total recovered after charge-off") long recoveredTotal;
     long recoveryCount;
 }
+
+take DelinquencyState as CardBalance { mapsame; }
+take DelinquencyState as CardLine { mapsame; }
 
 // Sent when the account is more than the penalty days late (1026.9(g)); the penalty APR can apply 45 days later.
 Entity PenaltyNotice {
@@ -120,6 +97,15 @@ Entity RecoveryEntry {
     business("Sequence of recoveries for the account") long seqNo;
     Date receivedOn;
     long amount;
+}
+
+Contract LossOpening { Date openedOn; }
+
+Contract ChargeOffRun { business("Day the account is charged off") Date chargedOffOn; }
+
+Contract RecoveryRequest {
+    business("Day the recovery was received") Date receivedOn;
+    business("Cash recovered, minor units") long amount;
 }
 
 Contract AgeingPolicy {
@@ -293,49 +279,75 @@ atomic check checkChargeOffEligible(DelinquencyState) {
     require(delinquencyState.stage == DelinquencyStage.CHARGE_OFF_ELIGIBLE, RejectionCode.NOT_CHARGE_OFF_ELIGIBLE);
 }
 
-// The front end expires holds (cardauth) and closes the cycle (billing) first, so only billed buckets remain.
-atomic check checkWritable(CardAccount, CardBalance, BilledBalance) {
-    require(cardAccount.held == 0, RejectionCode.HOLDS_OUTSTANDING);
-    require(cardBalance.cyclePrincipal == 0, RejectionCode.CYCLE_NOT_CLOSED);
-    require(billedBalance.billedPrincipal + billedBalance.interest + billedBalance.fees == cardAccount.used, RejectionCode.LEDGER_MISMATCH);
+// The front end expires holds (cardauth) and closes the cycle (billing) first, so only billed buckets remain, and they
+// are the whole credit line in use.
+atomic check checkWritable(CardLine, CardBalance) {
+    require(cardLine.held == 0, RejectionCode.HOLDS_OUTSTANDING);
+    require(cardBalance.cyclePurchase + cardBalance.cycleCash + cardBalance.cycleTransfer == 0, RejectionCode.CYCLE_NOT_CLOSED);
+    require(cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer + cardBalance.interest
+        + cardBalance.fees == cardLine.used, RejectionCode.LEDGER_MISMATCH);
 }
 
-atomic calculate planChargeOff(DelinquencyState, BilledBalance, ChargeOffRecord, LineMove) {
+atomic calculate planChargeOff(DelinquencyState, CardBalance, ChargeOffRecord, ChargeOffRun) {
     chargeOffRecord.accountId = delinquencyState.accountId;
-    chargeOffRecord.principal = billedBalance.billedPrincipal;
-    chargeOffRecord.interest = billedBalance.interest;
-    chargeOffRecord.fees = billedBalance.fees;
-    chargeOffRecord.total = billedBalance.billedPrincipal + billedBalance.interest + billedBalance.fees;
-    lineMove.amount = chargeOffRecord.total;
+    chargeOffRecord.chargedOffOn = chargeOffRun.chargedOffOn;
+    chargeOffRecord.principal = cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer;
+    chargeOffRecord.interest = cardBalance.interest;
+    chargeOffRecord.fees = cardBalance.fees;
+    chargeOffRecord.total = chargeOffRecord.principal + chargeOffRecord.interest + chargeOffRecord.fees;
     delinquencyState.stage = DelinquencyStage.CHARGED_OFF;
     delinquencyState.stageChanges = delinquencyState.stageChanges + 1;
     delinquencyState.chargedOffTotal = chargeOffRecord.total;
     delinquencyState.penaltyStatus = PenaltyStatus.NONE;
 }
 
-atomic check checkRecovery(DelinquencyState, RecoveryEntry) {
+atomic check checkRecovery(DelinquencyState, RecoveryRequest) {
     require(delinquencyState.stage == DelinquencyStage.CHARGED_OFF, RejectionCode.NOT_CHARGED_OFF);
-    require(recoveryEntry.amount > 0, RejectionCode.RECOVERY_NOT_POSITIVE);
-    require(delinquencyState.recoveredTotal + recoveryEntry.amount <= delinquencyState.chargedOffTotal, RejectionCode.RECOVERY_EXCEEDS_LOSS);
+    require(recoveryRequest.amount > 0, RejectionCode.RECOVERY_NOT_POSITIVE);
+    require(delinquencyState.recoveredTotal + recoveryRequest.amount <= delinquencyState.chargedOffTotal, RejectionCode.RECOVERY_EXCEEDS_LOSS);
 }
 
-atomic calculate planRecovery(DelinquencyState, RecoveryEntry, BookMove) {
-    delinquencyState.recoveredTotal = delinquencyState.recoveredTotal + recoveryEntry.amount;
+atomic calculate planRecovery(DelinquencyState, RecoveryRequest, RecoveryEntry) {
+    delinquencyState.recoveredTotal = delinquencyState.recoveredTotal + recoveryRequest.amount;
     delinquencyState.recoveryCount = delinquencyState.recoveryCount + 1;
     recoveryEntry.accountId = delinquencyState.accountId;
     recoveryEntry.seqNo = delinquencyState.recoveryCount;
-    bookMove.amount = recoveryEntry.amount;
+    recoveryEntry.receivedOn = recoveryRequest.receivedOn;
+    recoveryEntry.amount = recoveryRequest.amount;
 }
 
-// Legs hosted by other domains: cardbilling writes the billed buckets off to the loss book and books recoveries;
-// cardaccount takes the credit line back to the issuer pool.
-atomic update writeOffBalance(BilledBalance, ChargeOffLoss);
+atomic check checkLossAbsent(ChargeOffLoss) {
+    require(!chargeOffLoss, RejectionCode.LOSS_EXISTS);
+}
 
-atomic update recordRecovery(ChargeOffLoss, BookMove);
+atomic calculate stampLoss(ChargeOffLoss, LossOpening) {
+    chargeOffLoss.openedOn = lossOpening.openedOn;
+}
 
-atomic update refundLine(CardAccount, LineMove);
+// Charge-off in one update: every billed bucket, whole, to the loss book; the line in use and the open to buy go back to
+// the issuer pool (the account is left with a zero limit).
+quantum update writeOff(ChargeOffLoss, CardBalance, CardLine, IssuerPool) {
+    cardBalance.billedPurchase -> chargeOffLoss.total : cardBalance.billedPurchase;
+    cardBalance.billedCash -> chargeOffLoss.total : cardBalance.billedCash;
+    cardBalance.billedTransfer -> chargeOffLoss.total : cardBalance.billedTransfer;
+    cardBalance.interest -> chargeOffLoss.total : cardBalance.interest;
+    cardBalance.fees -> chargeOffLoss.total : cardBalance.fees;
+    cardLine.used -> issuerPool.unassigned : cardLine.used;
+    cardLine.available -> issuerPool.unassigned : cardLine.available;
+}
 
-atomic update closeLine(IssuerPool, CardAccount);
+quantum update recordRecovery(ChargeOffLoss, RecoveryRequest) {
+    chargeOffLoss.total -> chargeOffLoss.recovered : recoveryRequest.amount;
+}
+
+Scenario serial openChargeOffLoss(ChargeOffLoss, LossOpening) {
+    findChargeOffLoss;
+    checkLossAbsent;
+    stampLoss;
+    transaction {
+        insertChargeOffLoss;
+    }
+}
 
 Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent) {
     checkAccountId;
@@ -344,8 +356,6 @@ Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRu
         initState;
     }
     checkAgeable;
-    findAgeingInput;
-    identify(ageingInput);
     if (delinquencyState.penaltyNoticeNo > 0) {
         keyNotice;
         findPenaltyNotice;
@@ -375,17 +385,14 @@ Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRu
     }
 }
 
-Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, BilledBalance, CardBalance, CardAccount, IssuerPool,
-        ChargeOffLoss, LineMove) {
+Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool) {
     findDelinquencyState;
     identify(delinquencyState);
     checkChargeOffEligible;
-    findCardAccount;
-    identify(cardAccount);
-    findCardBalance;
+    findCardLine by DelinquencyState;
+    identify(cardLine);
+    findCardBalance by DelinquencyState;
     identify(cardBalance);
-    findBilledBalance;
-    identify(billedBalance);
     findIssuerPool;
     identify(issuerPool);
     findChargeOffLoss;
@@ -395,21 +402,19 @@ Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, BilledBalance, Card
     transaction {
         insertChargeOffRecord;
         updateDelinquencyState;
-        writeOffBalance bounds {
-            billedBalance.billedPrincipal: [0, null];
-            billedBalance.interest: [0, null];
-            billedBalance.fees: [0, null];
-        };
-        refundLine bounds {
-            cardAccount.used: [0, null];
-        };
-        closeLine bounds {
-            cardAccount.available: [0, null];
+        writeOff bounds {
+            cardBalance.billedPurchase: [0, null];
+            cardBalance.billedCash: [0, null];
+            cardBalance.billedTransfer: [0, null];
+            cardBalance.interest: [0, null];
+            cardBalance.fees: [0, null];
+            cardLine.used: [0, null];
+            cardLine.available: [0, null];
         };
     }
 }
 
-Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryEntry, ChargeOffLoss, BookMove) {
+Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss) {
     findDelinquencyState;
     identify(delinquencyState);
     findChargeOffLoss;

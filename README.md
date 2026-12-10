@@ -16,8 +16,7 @@ Phase P1 (core): five domains (`cardproduct`, `cardaccount`, `carddevice`,
 `cardauth`, `cardledger`) with 29 scenarios and 47 native S++ tests, built and
 run in CI against the public [S++ Basic SDK](https://github.com/lidonge/spp-basic)
 (`scripts/build-test.sh`). Cross-domain calls are faked per domain in the
-tests. A Basic SDK defect (entity update of a Date row with a quantum store)
-parks a few tests; see [SDK notes](docs/sdk-notes.md). Deliberate departures
+tests. Deliberate departures
 from the CardDemo behaviour are in [departures](docs/departures.md).
 
 | Document | What it answers |

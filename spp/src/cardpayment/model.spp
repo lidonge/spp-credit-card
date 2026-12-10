@@ -58,15 +58,12 @@ Entity PaymentClearing {
 
 // Per account: the payments counted toward the last statement (cardbilling reads
 // them at the due date), and since when a credit balance is held (six-month refund).
-// The start is kept as a month index (year * 12 + month) and a day: an updated
-// entity cannot carry a Date column in Basic yet (see sdk-notes).
 Entity PaymentAccount {
     business("Card account number") String accountId;
     business("Statement the payments below count toward") String statementId;
     business("Payments received toward that statement, net of returned payments") long paidOnStatement;
     business("The account holds a credit balance") boolean holdingCredit;
-    business("Month the credit balance appeared, as year * 12 + month") int creditSinceMonth;
-    business("Day of that month") int creditSinceDay;
+    business("Day the credit balance appeared") Date creditSince;
 }
 
 Entity Payment {
@@ -85,11 +82,7 @@ Entity Payment {
     long toCycleTransfer;
     business("Part of the amount above the balance, held as credit balance") long toCredit;
     business("Part of the amount counted as the minimum payment") long minimumApplied;
-}
-
-// Append-only record of a returned payment (a stored Date cannot be updated in Basic yet).
-Entity PaymentReturn {
-    business("Payment that was returned") String paymentId;
+    business("The payment was returned") boolean returned;
     Date returnedOn;
 }
 
@@ -97,7 +90,6 @@ take Payment as CardBalance { mapsame; }
 take Payment as CardLine { mapsame; }
 take Payment as PaymentAccount { mapsame; }
 take PaymentAccount as CardBalance { mapsame; }
-take Payment as PaymentReturn { mapsame; }
 
 Contract Opening {
     Date openedOn;
@@ -154,8 +146,6 @@ atomic calculate stampClearing(PaymentClearing, Opening) {
 atomic calculate initAccount(PaymentAccount) {
     paymentAccount.paidOnStatement = 0;
     paymentAccount.holdingCredit = false;
-    paymentAccount.creditSinceMonth = 0;
-    paymentAccount.creditSinceDay = 0;
 }
 
 // Pay the whole balance: every bucket, less a credit balance already held.
@@ -214,20 +204,19 @@ atomic calculate allocatePayment(Payment, PaymentAccount, BillingAccount, Billin
     // an overpayment starts the six-month clock of 1026.11(c)
     if (payment.toCredit > 0 && !paymentAccount.holdingCredit) {
         paymentAccount.holdingCredit = true;
-        paymentAccount.creditSinceMonth = payment.receivedOn.year * 12 + payment.receivedOn.month;
-        paymentAccount.creditSinceDay = payment.receivedOn.day;
+        paymentAccount.creditSince = payment.receivedOn;
     }
 }
 
-atomic check checkReturnable(Payment, PaymentReturn, CardBalance) {
-    require(!paymentReturn, RejectionCode.PAYMENT_ALREADY_RETURNED);
+atomic check checkReturnable(Payment, CardBalance) {
+    require(!payment.returned, RejectionCode.PAYMENT_ALREADY_RETURNED);
     // the overpayment can only be taken back while it still sits in the credit balance
     require(-cardBalance.creditBalance >= payment.toCredit, RejectionCode.CREDIT_ALREADY_USED);
 }
 
-atomic calculate applyReturn(Payment, PaymentReturn, PaymentAccount, BillingAccount, ReturnRequest, ReturnOutcome) {
-    paymentReturn.paymentId = payment.paymentId;
-    paymentReturn.returnedOn = returnRequest.returnedOn;
+atomic calculate applyReturn(Payment, PaymentAccount, BillingAccount, ReturnRequest, ReturnOutcome) {
+    payment.returned = true;
+    payment.returnedOn = returnRequest.returnedOn;
     returnOutcome.minimumDueBeforeReturn = billingAccount.lastMinimumDue;
     if (paymentAccount.statementId == billingAccount.lastStatementId) {
         paymentAccount.paidOnStatement = max(paymentAccount.paidOnStatement - payment.amount, 0);
@@ -242,10 +231,8 @@ atomic check checkRefund(PaymentAccount, CardBalance, RefundRequest) {
     require(credit > 0, RejectionCode.NO_CREDIT_BALANCE);
     require(credit >= REFUND_MINIMUM, RejectionCode.REFUND_BELOW_MINIMUM);
     if (refundRequest.reason == RefundReason.AUTOMATIC) {
-        long now = refundRequest.requestedOn.year * 12 + refundRequest.requestedOn.month;
-        long since = paymentAccount.creditSinceMonth + 6;
-        require(paymentAccount.holdingCredit && (now > since || (now == since && refundRequest.requestedOn.day >= paymentAccount.creditSinceDay)),
-            RejectionCode.REFUND_NOT_DUE);
+        require(paymentAccount.holdingCredit, RejectionCode.REFUND_NOT_DUE);
+        require(refundRequest.requestedOn >= paymentAccount.creditSince + 6 months, RejectionCode.REFUND_NOT_DUE);
     } else {
         require(refundRequest.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
         require(refundRequest.amount <= credit, RejectionCode.REFUND_ABOVE_CREDIT);
@@ -346,11 +333,10 @@ Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAc
     }
 }
 
-Scenario serial reversePayment(Payment, PaymentReturn, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
+Scenario serial reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
         ReturnRequest, ReturnOutcome) {
     findPayment;
     identify(payment);
-    findPaymentReturn by Payment;
     findPaymentClearing;
     identify(paymentClearing);
     findPaymentAccount by Payment;
@@ -362,7 +348,7 @@ Scenario serial reversePayment(Payment, PaymentReturn, PaymentClearing, PaymentA
     checkReturnable;
     applyReturn;
     transaction {
-        insertPaymentReturn;
+        updatePayment;
         updatePaymentAccount;
         returnPayment bounds {
             paymentClearing.position: [null, null];

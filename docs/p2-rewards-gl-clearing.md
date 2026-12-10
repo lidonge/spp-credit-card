@@ -3,10 +3,9 @@
 Domains `cardrewards`, `cardgl` and `cardclearing` (branch `p2-gl`). Sources in
 `spp/src/<domain>/`, tests in `spp/tests/<domain>.spptest`, SQL mappers in
 `spp/resources/mappers/` (copied into the generated project by
-`scripts/build-test.sh`). Each domain declares its own test application
-(`cardrewardsapp`, `cardglapp`, `cardclearingapp`); the platform application
-`cardplatform` in `cardproduct.app` has to list the three domains when the P2 branches are
-merged.
+`scripts/build-test.sh`). The three domains are deployed in the platform application
+`cardplatform` (`cardproduct.app`); the money and credit-line positions they move are played from
+cardledger and cardaccount in their APP (see spp/README.md, "Cross-domain value moves").
 
 ## cardrewards
 
@@ -19,21 +18,17 @@ Points are a separate zero-sum quantum space (unit: points):
 | `openPointsPool`, `openPointsAccount` | Open the issuer pool and a cardholder points account | none |
 | `awardPoints` | Earn on a posted transaction. points = floor(amount * multiplier / 10000). One lot per transaction (idempotent by transaction id), expiry day = earn day + program months | `PointsPool.issued -> PointsBalance.points` |
 | `reversePoints` | Refund or dispute lost: takes back floor(earned * refunded_total / amount) minus what was already taken back, capped by the points left in the lot; the rest is recorded as `unrecovered` | `PointsBalance.points -> PointsPool.issued` |
-| `redeemPoints` | Statement credit = floor(points * value per 100 points / 100), oldest lots first. Money space: `CardBalance.cyclePrincipal -> NetworkSettlement.position` through `cardledger.bookRefund` with the counterparty `REWARDS`; credit line: `cardaccount.refundLine` | points back to the pool, plus the two cross-domain legs |
+| `redeemPoints` | Statement credit = floor(points * value per 100 points / 100), oldest lots first | one update (`redeemForCredit`): points back to the pool; `CardBalance.cyclePurchase -> RewardsExpense.position` (money); `CardLine.used -> CardLine.available` (line) |
 | `expirePoints` | Expires the open lots whose expiry day is on or before the given day, for one account (a batch driver loops over accounts) | `PointsBalance.points -> PointsPool.issued` |
 
 Worked example (product GOLD, 100 points = 100 minor units, 12 months): a 123.45 dining
 purchase at 300 percent earns floor(12345 * 300 / 10000) = 370 points; a refund of 50.00 takes back
 floor(370 * 5000 / 12345) = 149, the remaining 73.45 the other 221.
 
-Cross-domain calls (only through P1 services): `cardledger.bookRefund` and
-`cardaccount.refundLine` (bound), reads `cardaccount.findCardAccount`,
-`cardledger.findCardBalance`, `cardledger.findNetworkSettlement`.
-Rewards cost is the position of the pseudo counterparty `REWARDS` in cardledger's
-`NetworkSettlement`: its position rises by every statement credit. The program
-must open that row with cardledger's own scenario. **Contract wished from cardledger**: a
-service that credits `CardBalance.cyclePrincipal` against an issuer expense quantum
-(`postStatementCredit`), so that the rewards cost is not carried on the network position.
+Cross-domain: `CardBalance` (cardledger) and `CardLine` (cardaccount) are played in the APP; their reads are
+`cardledger.findCardBalance` and `cardaccount.findCardLine`. The rewards cost is the issuer position
+`RewardsExpense.position` (opened by `openRewardsExpense`), not a pseudo counterparty on the network position.
+The credit must not exceed the open-cycle purchases.
 
 Reg Z: none directly (points are not regulated credit terms). The statement credit is an ordinary credit to the account.
 
@@ -70,16 +65,15 @@ cardledger scenarios.
 | `openClearingNetwork`, `openIssuerFunding` | Network with its match tolerance; issuer funding account |
 | `ingestPresentment` | Presentment: matched to an open hold of the same account when amount <= hold * (100 + tolerance) / 100, else forced (no hold). Credit: merchant credit. Reversal: cancels an earlier cleared presentment of the same amount. Unknown card, unknown original, amount mismatch: stored as REJECTED, no transfer. Idempotent by network reference. Returns `PostingRequest.kind` = POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE or NONE |
 | `settleWithNetwork` | Pays what is due (in steps, never above it) or receives what the network owes |
-| `reconcileNetwork` | `ClearingSuspense.position + cardledger NetworkSettlement.position` must be zero |
+| `reconcileNetwork` | `NetworkClearing.cleared + cardledger NetworkSettlement.position` must equal `NetworkClearing.settled` |
 | `viewClearingFileSummary` | Query (SQL): record count and amount per outcome for a file |
 
-Money-space book of the clearing side (all inside this domain):
-`NetworkDue.amount -> ClearingSuspense.position` for a presentment, the opposite for a credit or
-reversal, `IssuerFunding.position -> NetworkDue.amount` when the issuer pays the network.
-**Reason for a separate clearing book**: Basic cannot transfer on another domain's quantum
-attribute (`NetworkSettlement.position` is cardledger's), and cardledger has no settlement
-payment service. **Contract wished from cardledger**: `settleNetwork(NetworkSettlement, IssuerFunding, SettlementMove)`;
-with it the clearing book could be dropped and settlement would pay the real position.
+Money: what the issuer owes the network is cardledger's `NetworkSettlement.position`, played here, which the
+ledger postings move (negative: the issuer owes). `settleWithNetwork` is one update, `settleNetwork`:
+`IssuerFunding.position -> NetworkSettlement.position` when the issuer pays, the opposite when the network pays;
+the leg that does not apply moves zero. `NetworkClearing` (no Date, so it can be updated) holds the match tolerance and
+two control totals: `cleared` (presentments less credits and reversals) and `settled` (paid less received).
+Reconciliation: `cleared + position == settled`.
 
 Not built: foreign-currency conversion and the foreign-transaction fee (`FXConversion`), interchange,
 chargeback records from the file (P3 `carddispute`).
@@ -97,7 +91,7 @@ chargeback records from the file (P3 `carddispute`).
 * A lone `T[]` participant has no default name: declare `Entity T short t, ts`.
 * A scenario cannot call a built-in insert or update when both `T` and `T[]` are participants; write
   `insertT(t)` or `updateT(ts)`.
-* Quantum attributes of another domain's Reference cannot be transferred directly (PHY `quantum`
-  definitions need QService). Cross-domain value moves go through a bound quantum update of the owner.
+* Quantum attributes of another domain's `Reference` cannot be transferred. Cross-domain value moves use a played
+  role (`Role X; take Own as X { mapsame; }`, APP `play X by owner.X { ... }`), see spp/README.md.
 * Reference rows can be seeded with `given`, reads are faked with `fake domain.findX returns {...}`; a
   fake `returns {}` yields an empty, not an absent, participant.

@@ -177,8 +177,7 @@ test "An overpayment becomes a credit balance and starts the six month clock" sc
     // only the 10000 paid against the balance restores the line
     expect CardLine "A1".available == 110000;
     expect PaymentAccount "A1".holdingCredit == true;
-    expect PaymentAccount "A1".creditSinceMonth == 24318;
-    expect PaymentAccount "A1".creditSinceDay == 15;
+    expect PaymentAccount "A1".creditSince == "2026-06-15";
     expect PaymentClearing "MAIN".position == 12500;
 }
 

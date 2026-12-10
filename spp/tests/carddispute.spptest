@@ -1,54 +1,41 @@
 domain carddispute;
 application cardplatform;
 
-// Providers are faked: cardledger, cardbilling and cardaccount host the value legs. The amounts that carddispute
-// computes and hands to those legs are asserted on the reply (reply.resolution.*, reply.disputeCase.*).
+// Cardledger, cardbilling and cardaccount own the positions the legs touch; carddispute plays them and moves them in its
+// own quantum updates. Computed amounts are asserted on the reply, the legs on the resulting positions.
 
-fixture providers {
-    given BilledBalance "A1" { accountId = "A1"; billedPrincipal = 50000; interest = 800; fees = 300 };
-    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; position = 20000 };
-    given IssuerIncome "INC" { incomeId = "INC" };
-    given CardAccount "A1" { accountId = "A1"; available = 100000; held = 0; used = 50000 };
+// The balance buckets, the credit line and the income books are played positions of other domains: the test seeds
+// their rows and fakes the owners' reads; the suspense book is owned here. All legs of an event are one quantum update.
+fixture reads {
     fake cardledger.findCardTransaction returns { txnId = "T1"; accountId = "A1"; amount = 12000; status = POSTED }
-    fake cardbilling.findBilledBalance returns { accountId = "A1" }
-    fake cardbilling.findDisputeSuspense returns { suspenseId = "SUSP" }
-    fake cardbilling.findIssuerIncome returns { incomeId = "INC" }
-    fake cardaccount.findCardAccount returns { accountId = "A1" }
-    fake cardbilling.holdDisputedPrincipal returns {
-        transfers = [{ from = "billedBalance.billedPrincipal"; to = "disputeSuspense.position"; amount = 1 }]
-    }
-    fake cardaccount.refundLine returns {
-        transfers = [{ from = "cardAccount.used"; to = "cardAccount.available"; amount = 1 }]
-    }
-    fake cardaccount.chargeLine returns {
-        transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 1 }]
-    }
-    fake cardbilling.recoverFromNetwork returns {
-        transfers = [{ from = "disputeSuspense.position"; to = "disputeSuspense.networkRecoverable"; amount = 1 }]
-    }
-    fake cardbilling.absorbDisputeLoss returns {
-        transfers = [{ from = "disputeSuspense.position"; to = "disputeSuspense.absorbed"; amount = 1 }]
-    }
-    fake cardbilling.redebitDisputedPrincipal returns {
-        transfers = [{ from = "disputeSuspense.position"; to = "billedBalance.billedPrincipal"; amount = 1 }]
-    }
-    fake cardbilling.billDisputeInterest returns {
-        transfers = [{ from = "issuerIncome.interestTotal"; to = "billedBalance.interest"; amount = 1 }]
-    }
-    fake cardbilling.creditDisputeInterest returns {
-        transfers = [{ from = "billedBalance.interest"; to = "issuerIncome.interestTotal"; amount = 1 }]
-    }
-    fake cardbilling.creditDisputeFees returns {
-        transfers = [{ from = "billedBalance.fees"; to = "issuerIncome.feeTotal"; amount = 1 }]
-    }
+    fake cardledger.findCardBalance returns { accountId = "A1" }
+    fake cardaccount.findCardLine returns { accountId = "A1" }
+    fake cardbilling.findInterestIncome returns { bookId = "INC" }
+    fake cardbilling.findFeeIncome returns { bookId = "FINC" }
+}
+
+// Before the case: 500.00 billed purchases, 8.00 interest, 3.00 fees, 1000.00 open to buy, 500.00 used.
+fixture providers {
+    use reads;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 50000; interest = 800; fees = 300 };
+    given CardLine "A1" { accountId = "A1"; available = 100000; held = 0; used = 50000 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; openedOn = "2026-01-01" };
+    given InterestIncome "INC" { bookId = "INC"; openedOn = "2026-01-01" };
+    given FeeIncome "FINC" { bookId = "FINC"; openedOn = "2026-01-01" };
 }
 
 // Statement sent 2026-11-30, notice received 2026-12-10 (10 days later, inside the 60-day window), next statement
 // 2026-12-31. Acknowledge by 2026-12-10 + 30 days = 2027-01-09. Two cycles after the next statement:
 // 2026-12-31 + 2 months = 2027-02-28; 90 days after notice: 2026-12-10 + 90 days = 2027-03-10; the earlier wins.
 // Seeded with given: it holds what openDispute computes for these inputs (asserted in the first test below).
+// After it: 120.00 moved from the billed purchases to the suspense, and the line given back.
 fixture openedDispute {
-    use providers;
+    use reads;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 38000; interest = 800; fees = 300 };
+    given CardLine "A1" { accountId = "A1"; available = 112000; held = 0; used = 38000 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; position = 12000; openedOn = "2026-01-01" };
+    given InterestIncome "INC" { bookId = "INC"; openedOn = "2026-01-01" };
+    given FeeIncome "FINC" { bookId = "FINC"; openedOn = "2026-01-01" };
     given DisputeCase "D1" {
         disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
         disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10"; nextStatementOn = "2026-12-31";
@@ -65,7 +52,8 @@ test "A billing error notice opens a case with its two deadlines and a full prov
             disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 150; relatedFees = 50
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect accepted;
     expect reply.disputeState.status == OPEN;
@@ -73,6 +61,11 @@ test "A billing error notice opens a case with its two deadlines and a full prov
     expect reply.disputeCase.resolveBy == "2027-02-28";
     expect reply.disputeCase.cardholderLiability == 0;
     expect reply.disputeCase.provisionalAmount == 12000;
+    // one update: 12000 from the billed purchases to the suspense, 12000 of the line back to open to buy
+    expect DisputeSuspense "SUSP".position == 12000;
+    expect CardBalance "A1".billedPurchase == 38000;
+    expect CardLine "A1".used == 38000;
+    expect CardLine "A1".available == 112000;
 }
 
 test "The 90-day limit wins when two billing cycles would run longer" scenario openDispute {
@@ -83,7 +76,8 @@ test "The 90-day limit wins when two billing cycles would run longer" scenario o
             disputeId = "D2"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = NOT_ACCEPTED_OR_DELIVERED;
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2027-02-20"; relatedInterest = 0; relatedFees = 0
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect accepted;
     expect reply.disputeCase.resolveBy == "2027-03-10";
@@ -97,7 +91,8 @@ test "A notice later than 60 days after the statement is rejected" scenario open
             disputeId = "D3"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = COMPUTATION_ERROR;
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2027-01-30";
             nextStatementOn = "2027-01-31"; relatedInterest = 0; relatedFees = 0
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect rejected NOTICE_TOO_LATE;
 }
@@ -109,7 +104,8 @@ test "A notice on the 60th day is still in time" scenario openDispute {
             disputeId = "D3"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = COMPUTATION_ERROR;
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2027-01-29";
             nextStatementOn = "2027-01-31"; relatedInterest = 0; relatedFees = 0
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect accepted;
 }
@@ -121,7 +117,8 @@ test "A dispute above the transaction amount is rejected" scenario openDispute {
             disputeId = "D4"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
             disputedAmount = 12001; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect rejected AMOUNT_ABOVE_TRANSACTION;
 }
@@ -133,7 +130,8 @@ test "The same case cannot be opened twice" scenario openDispute {
             disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect rejected DISPUTE_EXISTS;
 }
@@ -147,12 +145,15 @@ test "Unauthorized use leaves the cardholder liable for at most 50.00" scenario 
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
         };
+        disputeSuspense = { suspenseId = "SUSP" };
         liabilityTerms = { conditionsMet = true; usedAfterNotice = false; cap = 0 }
     }
     expect accepted;
     // 12000 disputed, liability min(5000, 12000) = 5000, provisional credit 12000 - 5000 = 7000.
     expect reply.disputeCase.cardholderLiability == 5000;
     expect reply.disputeCase.provisionalAmount == 7000;
+    expect DisputeSuspense "SUSP".position == 7000;
+    expect CardBalance "A1".billedPurchase == 43000;
 }
 
 test "Unauthorized use below the cap leaves the whole amount with the cardholder" scenario openDispute {
@@ -164,6 +165,7 @@ test "Unauthorized use below the cap leaves the whole amount with the cardholder
             disputedAmount = 3000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
         };
+        disputeSuspense = { suspenseId = "SUSP" };
         liabilityTerms = { conditionsMet = true; usedAfterNotice = false; cap = 0 }
     }
     expect accepted;
@@ -180,6 +182,7 @@ test "No liability when the 1026.12(b)(2) conditions are not met" scenario openD
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
         };
+        disputeSuspense = { suspenseId = "SUSP" };
         liabilityTerms = { conditionsMet = false; usedAfterNotice = false; cap = 0 }
     }
     expect accepted;
@@ -195,6 +198,7 @@ test "No liability for use after the cardholder notified the issuer" scenario op
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
         };
+        disputeSuspense = { suspenseId = "SUSP" };
         liabilityTerms = { conditionsMet = true; usedAfterNotice = true; cap = 0 }
     }
     expect accepted;
@@ -209,6 +213,7 @@ test "An issuer can set a lower liability cap" scenario openDispute {
             disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
         };
+        disputeSuspense = { suspenseId = "SUSP" };
         liabilityTerms = { conditionsMet = true; usedAfterNotice = false; cap = 2500 }
     }
     expect accepted;
@@ -248,7 +253,8 @@ test "Won in full: credit confirmed, chargeback recovered, related charges given
     expect accepted;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 12000; aprBps = 2400 }
+        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 12000; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.disputeState.status == WON;
@@ -259,18 +265,27 @@ test "Won in full: credit confirmed, chargeback recovered, related charges given
     expect reply.resolution.chargeToBill == 0;
     expect reply.resolution.creditedInterest == 150;
     expect reply.resolution.creditedFees == 50;
-    expect reply.resolution.creditedLine == 200;
+    // suspense emptied to the network; interest 150 and fees 50 back to the income books and the line
+    expect DisputeSuspense "SUSP".position == 0;
+    expect DisputeSuspense "SUSP".networkRecoverable == 12000;
+    expect CardBalance "A1".interest == 650;
+    expect CardBalance "A1".fees == 250;
+    expect CardLine "A1".used == 37800;
+    expect CardLine "A1".available == 112200;
 }
 
 test "Won in full without a chargeback: the issuer absorbs the credit" scenario resolveDispute {
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 12000; aprBps = 2400 }
+        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 12000; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.resolution.toNetwork == 0;
     expect reply.resolution.absorbed == 12000;
+    expect DisputeSuspense "SUSP".absorbed == 12000;
+    expect DisputeSuspense "SUSP".position == 0;
 }
 
 // Lost: W = 0, U = 12000, open from 2026-12-10 to 2027-01-09 = 30 days, 24.00% a year.
@@ -280,7 +295,8 @@ test "Lost: principal re-debited with the finance charge accrued while open" sce
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 2400 }
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.disputeState.status == LOST;
@@ -290,7 +306,13 @@ test "Lost: principal re-debited with the finance charge accrued while open" sce
     expect reply.resolution.late == false;
     expect reply.resolution.reDebit == 12000;
     expect reply.resolution.chargeToBill == 236;
-    expect reply.resolution.chargeLine == 12236;
+    // 12000 back on the billed purchases, 236 interest from the income book, 12236 of the line used again
+    expect DisputeSuspense "SUSP".position == 0;
+    expect CardBalance "A1".billedPurchase == 50000;
+    expect CardBalance "A1".interest == 1036;
+    expect InterestIncome "INC".total == -236;
+    expect CardLine "A1".used == 50236;
+    expect CardLine "A1".available == 99764;
     expect reply.resolution.creditedInterest == 0;
     expect reply.disputeOutcome.repayBy == "2027-01-19";
     expect reply.disputeOutcome.forfeited == 0;
@@ -303,7 +325,8 @@ test "Partly won: only the upheld part is re-debited, related charges pro rata" 
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 5000; aprBps = 2400 }
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 5000; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.disputeState.status == PARTIALLY_WON;
@@ -313,6 +336,12 @@ test "Partly won: only the upheld part is re-debited, related charges pro rata" 
     expect reply.resolution.creditedInterest == 62;
     expect reply.resolution.creditedFees == 20;
     expect reply.resolution.absorbed == 5000;
+    // 7000 back on the billed purchases, 5000 absorbed; interest 800 + 138 - 62, fees 300 - 20
+    expect DisputeSuspense "SUSP".position == 0;
+    expect DisputeSuspense "SUSP".absorbed == 5000;
+    expect CardBalance "A1".billedPurchase == 45000;
+    expect CardBalance "A1".interest == 876;
+    expect CardBalance "A1".fees == 280;
 }
 
 // Resolved after 2027-02-28 (resolveBy): 1026.13(f) forfeit. Open 2026-12-10 to 2027-03-15 = 95 days.
@@ -322,7 +351,8 @@ test "A missed resolution deadline forfeits up to 50.00 of the amount" scenario 
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-03-15"; creditedAmount = 0; aprBps = 2400 }
+        resolution = { resolvedOn = "2027-03-15"; creditedAmount = 0; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.resolution.daysOpen == 95;
@@ -334,6 +364,9 @@ test "A missed resolution deadline forfeits up to 50.00 of the amount" scenario 
     expect reply.resolution.chargeToBill == 749;
     expect reply.resolution.absorbed == 5000;
     expect reply.disputeOutcome.forfeited == 5000;
+    expect DisputeSuspense "SUSP".absorbed == 5000;
+    expect CardBalance "A1".billedPurchase == 45000;
+    expect CardBalance "A1".interest == 1549;
 }
 
 // Small lost dispute, late: U = 2000, 95 days at 2400 bp: F = 2000 * 2400 * 95 / 3650000 = 456000000 / 3650000
@@ -346,12 +379,14 @@ test "Forfeit applies to the principal first, then to the finance charge" scenar
             disputeId = "D5"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
             disputedAmount = 2000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
             nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
-        }
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
     }
     expect accepted;
     request {
         disputeCase = { disputeId = "D5" }; disputeState = { disputeId = "D5" };
-        resolution = { resolvedOn = "2027-03-15"; creditedAmount = 0; aprBps = 2400 }
+        resolution = { resolvedOn = "2027-03-15"; creditedAmount = 0; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.resolution.financeCharge == 124;
@@ -359,7 +394,10 @@ test "Forfeit applies to the principal first, then to the finance charge" scenar
     expect reply.resolution.forfeitedCharge == 124;
     expect reply.resolution.reDebit == 0;
     expect reply.resolution.chargeToBill == 0;
-    expect reply.resolution.chargeLine == 0;
+    // nothing is collected: the suspense goes to the issuer's loss and the balance is untouched
+    expect DisputeSuspense "SUSP".position == 0;
+    expect DisputeSuspense "SUSP".absorbed == 2000;
+    expect CardBalance "A1".billedPurchase == 48000;
 }
 
 test "A late acknowledgement alone triggers the forfeit" scenario resolveDispute {
@@ -368,7 +406,8 @@ test "A late acknowledgement alone triggers the forfeit" scenario resolveDispute
     expect accepted;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 0; aprBps = 0 }
+        resolution = { resolvedOn = "2027-01-20"; creditedAmount = 0; aprBps = 0 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.resolution.late == true;
@@ -379,7 +418,8 @@ test "No acknowledgement but resolved inside 30 days is not late" scenario resol
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 0 }
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 0 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     expect reply.resolution.late == false;
@@ -389,7 +429,8 @@ test "A credit above the provisional credit is rejected" scenario resolveDispute
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 12001; aprBps = 0 }
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 12001; aprBps = 0 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect rejected CREDIT_ABOVE_PROVISIONAL;
 }
@@ -398,12 +439,14 @@ test "A resolved case cannot be resolved again" scenario resolveDispute {
     use openedDispute;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 0 }
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 0 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect accepted;
     request {
         disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" };
-        resolution = { resolvedOn = "2027-01-10"; creditedAmount = 0; aprBps = 0 }
+        resolution = { resolvedOn = "2027-01-10"; creditedAmount = 0; aprBps = 0 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
     }
     expect rejected DISPUTE_NOT_OPEN;
 }
@@ -413,4 +456,11 @@ test "A dispute can be read back" scenario viewDispute {
     request { disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" } }
     expect accepted;
     expect reply.disputeCase.disputedAmount == 12000;
+}
+
+test "The suspense book is opened once" scenario openDisputeSuspense {
+    request { disputeSuspense = { suspenseId = "S2" }; opening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request { disputeSuspense = { suspenseId = "S2" }; opening = { openedOn = "2026-12-02" } }
+    expect rejected SUSPENSE_EXISTS;
 }

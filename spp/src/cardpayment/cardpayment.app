@@ -33,9 +33,6 @@ tables entities {
         primarykey(Payment.paymentId);
         index byAccount(Payment.accountId);
     }
-    table PAYMENT_RETURN(PaymentReturn) {
-        primarykey(PaymentReturn.paymentId);
-    }
     table PAYMENT_ACCOUNT(PaymentAccount) {
         primarykey(PaymentAccount.accountId);
     }

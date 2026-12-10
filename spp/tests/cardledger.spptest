@@ -1,8 +1,9 @@
 domain cardledger;
 application cardplatform;
 
-// Card, account, credit line and authorization belong to other domains: their reads and the credit line
-// transfers are faked here. The network position and the cycle balance are local and tested for real.
+// Card, account and authorization belong to other domains: their reads are faked. The credit line is played from
+// cardaccount (its row is seeded and its read faked); the network position, the cycle balance and the line move in
+// one quantum update, tested for real.
 fixture positions {
     request openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-12-01" } }
     expect accepted;
@@ -19,7 +20,6 @@ fixture plainLine {
     use positions;
     use goodCard;
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 5000; held = 0; used = 0 }
-    fake cardaccount.chargeLine returns { transfers = [{ from = "cardLine.available"; to = "cardLine.used"; amount = 700 }] }
     given CardLine "A1" { accountId = "A1"; available = 5000 }
 }
 
@@ -48,6 +48,8 @@ test "An unmatched purchase is charged to open to buy and booked on the balance"
     expect transfer NetworkSettlement "NET1".position -> CardBalance "A1".cyclePurchase : 700;
     expect CardBalance "A1".cyclePurchase == 700;
     expect NetworkSettlement "NET1".position == -700;
+    expect CardLine "A1".available == 4300;
+    expect CardLine "A1".used == 700;
     expect reply.cardTransaction.status == POSTED;
     expect reply.cardTransaction.fromAvailable == 700;
 }
@@ -121,7 +123,6 @@ test "A transaction id cannot be posted twice" scenario postTransaction {
 
 test "A merchant credit refunds used credit and reduces the balance" scenario postMerchantCredit {
     use postedPurchase;
-    fake cardaccount.refundLine returns { transfers = [{ from = "cardLine.used"; to = "cardLine.available"; amount = 300 }] }
     request {
         cardTransaction = { txnId = "T6"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "02"; categoryCode = "5411"; amount = 300; postedOn = "2026-12-03" };
         cardAccount = { accountId = "A1" };
@@ -131,6 +132,8 @@ test "A merchant credit refunds used credit and reduces the balance" scenario po
     expect accepted;
     expect transfer CardBalance "A1".cyclePurchase -> NetworkSettlement "NET1".position : 300;
     expect CardBalance "A1".cyclePurchase == 400;
+    expect CardLine "A1".used == 400;
+    expect CardLine "A1".available == 4600;
 }
 
 test "A purchase matched to a hold settles the hold and releases the rest" scenario postTransaction {
@@ -139,9 +142,6 @@ test "A purchase matched to a hold settles the hold and releases the rest" scena
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 2500; held = 2500; used = 0 }
     fake cardauth.findPendingAuthorization returns { authId = "AU1"; accountId = "A1"; heldAmount = 2500; holdStatus = OPEN }
     fake cardauth.updatePendingAuthorization returns {}
-    fake cardaccount.settleHold returns { transfers = [{ from = "cardLine.held"; to = "cardLine.used"; amount = 2000 }] }
-    fake cardaccount.releaseHold returns { transfers = [{ from = "cardLine.held"; to = "cardLine.available"; amount = 500 }] }
-    fake cardaccount.chargeLine returns { transfers = [{ from = "cardLine.available"; to = "cardLine.used"; amount = 0 }] }
     given CardLine "A1" { accountId = "A1"; available = 2500; held = 2500 }
     request {
         cardTransaction = { txnId = "T7"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5411"; amount = 2000; postedOn = "2026-12-02"; authId = "AU1" };
@@ -155,6 +155,10 @@ test "A purchase matched to a hold settles the hold and releases the rest" scena
     expect reply.cardTransaction.fromHold == 2000;
     expect reply.cardTransaction.releasedHold == 500;
     expect CardBalance "A1".cyclePurchase == 2000;
+    // 2500 held: 2000 settled to used, 500 released to open to buy
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".used == 2000;
+    expect CardLine "A1".available == 3000;
 }
 
 test "A daily transaction with a known card and account verifies" scenario verifyDailyTransaction {

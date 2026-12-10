@@ -1,11 +1,11 @@
 domain cardclearing;
-application cardclearingapp;
+application cardplatform;
 
 // Neutral clearing records (not an ISO 8583 or network layout). Network VISA has a 20 percent
 // tolerance: a presentment matches its hold when amount * 100 <= hold * (100 + 20).
 
 fixture networkOnly {
-    request openClearingNetwork { networkDue = { networkId = "VISA" }; clearingSuspense = { networkId = "VISA" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 20 } }
+    request openClearingNetwork { networkClearing = { networkId = "VISA" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 20 } }
     expect accepted;
     request openIssuerFunding { issuerFunding = { fundId = "F1" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 0 } }
     expect accepted;
@@ -24,7 +24,7 @@ test "A presentment that matches its open hold is posted against it" scenario in
         clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
     expect accepted;
-    expect transfer NetworkDue "VISA".amount -> ClearingSuspense "VISA".position : 10000;
+    expect NetworkClearing "VISA".cleared == 10000;
     expect reply.postingRequest.kind == POST_MATCHED;
     expect reply.postingRequest.authId == "AUTH1";
     expect reply.postingRequest.accountId == "A1";
@@ -50,7 +50,7 @@ test "A presentment above the tolerance is forced without the hold" scenario ing
     expect accepted;
     expect reply.postingRequest.kind == POST_FORCED;
     expect reply.postingRequest.authId == "";
-    expect transfer NetworkDue "VISA".amount -> ClearingSuspense "VISA".position : 12001;
+    expect NetworkClearing "VISA".cleared == 12001;
 }
 
 test "A presentment without an authorization is forced" scenario ingestPresentment {
@@ -84,7 +84,7 @@ test "A hold of another account does not match" scenario ingestPresentment {
     }
     expect accepted;
     expect reply.postingRequest.kind == POST_FORCED;
-    expect NetworkDue "VISA".amount == -10000;
+    expect NetworkClearing "VISA".cleared == 10000;
 }
 
 test "A record of an unknown card is rejected and moves nothing" scenario ingestPresentment {
@@ -95,8 +95,7 @@ test "A record of an unknown card is rejected and moves nothing" scenario ingest
     }
     expect accepted;
     expect reply.postingRequest.kind == NONE;
-    expect NetworkDue "VISA".amount == 0;
-    expect ClearingSuspense "VISA".position == 0;
+    expect NetworkClearing "VISA".cleared == 0;
 }
 
 test "A merchant credit is posted as a credit and reduces what is due" scenario ingestPresentment {
@@ -109,9 +108,8 @@ test "A merchant credit is posted as a credit and reduces what is due" scenario 
         clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = CREDIT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 4000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
     expect accepted;
-    expect transfer ClearingSuspense "VISA".position -> NetworkDue "VISA".amount : 4000;
     expect reply.postingRequest.kind == POST_CREDIT;
-    expect NetworkDue "VISA".amount == -6000;
+    expect NetworkClearing "VISA".cleared == 6000;
 }
 
 test "A reversal cancels a cleared presentment of the same amount" scenario ingestPresentment {
@@ -126,7 +124,7 @@ test "A reversal cancels a cleared presentment of the same amount" scenario inge
     expect accepted;
     expect reply.postingRequest.kind == REVERSE;
     expect reply.postingRequest.originalTxnId == "R1";
-    expect NetworkDue "VISA".amount == 0;
+    expect NetworkClearing "VISA".cleared == 0;
 }
 
 test "A reversal of an unknown record or with another amount is rejected" scenario ingestPresentment {
@@ -145,7 +143,7 @@ test "A reversal of an unknown record or with another amount is rejected" scenar
     }
     expect accepted;
     expect reply.postingRequest.kind == NONE;
-    expect NetworkDue "VISA".amount == -10000;
+    expect NetworkClearing "VISA".cleared == 10000;
 }
 
 test "The same network reference cannot be cleared twice" scenario ingestPresentment {
@@ -168,66 +166,68 @@ test "A non-positive amount is rejected" scenario ingestPresentment {
     expect rejected AMOUNT_NOT_POSITIVE;
 }
 
-test "Settlement pays the network what is due, in steps, never more" scenario ingestPresentment {
+// The ledger posts what clearing returned, so the network position is minus the cleared total (here -22000); the test
+// seeds the played position and fakes its owner's read, the settlement moves it from the issuer funding position.
+fixture owed {
     use network;
-    request {
-        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
-    }
-    expect accepted;
-    request {
-        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 12000; originalRef = "" }; reversalOf = { networkId = "VISA" }
-    }
-    expect accepted;
+    given NetworkSettlement "VISA" { networkId = "VISA"; position = -22000; openedOn = "2026-12-01" };
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -22000 }
+}
+
+test "Settlement pays the network what is due, in steps, never more" scenario settleWithNetwork {
+    use owed;
     // due: -(10000 + 12000) = -22000
-    request settleWithNetwork {
+    request {
         settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = PAY_NETWORK; amount = 20000 };
-        networkDue = { networkId = "VISA" };
+        networkClearing = { networkId = "VISA" };
         issuerFunding = { fundId = "F1" }
     }
     expect accepted;
-    expect transfer IssuerFunding "F1".position -> NetworkDue "VISA".amount : 20000;
-    expect NetworkDue "VISA".amount == -2000;
+    expect transfer IssuerFunding "F1".position -> NetworkSettlement "VISA".position : 20000;
+    expect NetworkSettlement "VISA".position == -2000;
     expect IssuerFunding "F1".position == -20000;
-    request settleWithNetwork {
+    expect NetworkClearing "VISA".settled == 20000;
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -2000 }
+    request {
         settlementRecord = { settlementId = "S2"; networkId = "VISA"; direction = PAY_NETWORK; amount = 2001 };
-        networkDue = { networkId = "VISA" };
+        networkClearing = { networkId = "VISA" };
         issuerFunding = { fundId = "F1" }
     }
     expect rejected AMOUNT_ABOVE_DUE;
-    request settleWithNetwork {
+    request {
         settlementRecord = { settlementId = "S3"; networkId = "VISA"; direction = PAY_NETWORK; amount = 2000 };
-        networkDue = { networkId = "VISA" };
+        networkClearing = { networkId = "VISA" };
         issuerFunding = { fundId = "F1" }
     }
     expect accepted;
-    expect NetworkDue "VISA".amount == 0;
-    request settleWithNetwork {
+    expect NetworkSettlement "VISA".position == 0;
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = 0 }
+    request {
         settlementRecord = { settlementId = "S4"; networkId = "VISA"; direction = PAY_NETWORK; amount = 1 };
-        networkDue = { networkId = "VISA" };
+        networkClearing = { networkId = "VISA" };
         issuerFunding = { fundId = "F1" }
     }
     expect rejected NOTHING_DUE;
 }
 
-test "When credits exceed purchases the network pays the issuer" scenario ingestPresentment {
+test "When credits exceed purchases the network pays the issuer" scenario settleWithNetwork {
     use network;
-    request {
-        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = CREDIT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 5000; originalRef = "" }; reversalOf = { networkId = "VISA" }
-    }
-    expect accepted;
+    given NetworkSettlement "VISA" { networkId = "VISA"; position = 5000; openedOn = "2026-12-01" };
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = 5000 }
     // the network owes the issuer 5000
-    request settleWithNetwork {
+    request {
         settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = RECEIVE_FROM_NETWORK; amount = 5000 };
-        networkDue = { networkId = "VISA" };
+        networkClearing = { networkId = "VISA" };
         issuerFunding = { fundId = "F1" }
     }
     expect accepted;
-    expect transfer NetworkDue "VISA".amount -> IssuerFunding "F1".position : 5000;
-    expect NetworkDue "VISA".amount == 0;
+    expect transfer NetworkSettlement "VISA".position -> IssuerFunding "F1".position : 5000;
+    expect NetworkSettlement "VISA".position == 0;
     expect IssuerFunding "F1".position == 5000;
-    request settleWithNetwork {
+    expect NetworkClearing "VISA".settled == -5000;
+    request {
         settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = RECEIVE_FROM_NETWORK; amount = 1 };
-        networkDue = { networkId = "VISA" };
+        networkClearing = { networkId = "VISA" };
         issuerFunding = { fundId = "F1" }
     }
     expect rejected SETTLEMENT_EXISTS;
@@ -239,9 +239,9 @@ test "Reconciliation compares the cleared total with the ledger's network positi
         clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
     expect accepted;
-    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "VISA"; position = -10000 } }
-    request reconcileNetwork { networkDue = { networkId = "VISA" }; clearingSuspense = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
-    // cleared 10000 here, ledger posted -10000 on the network position
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -10000 }
+    request reconcileNetwork { networkClearing = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    // cleared 10000 here, ledger posted -10000 on the network position, nothing settled yet
     expect accepted;
 }
 
@@ -251,9 +251,27 @@ test "A ledger position that differs from the cleared total is reported" scenari
         clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
     expect accepted;
-    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "VISA"; position = -9000 } }
-    request reconcileNetwork { networkDue = { networkId = "VISA" }; clearingSuspense = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -9000 }
+    request reconcileNetwork { networkClearing = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
     expect rejected UNRECONCILED;
+}
+
+test "Reconciliation allows for what was settled in cash" scenario ingestPresentment {
+    use owed;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 22000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = PAY_NETWORK; amount = 20000 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    // cleared 22000, settled 20000: the ledger position is -2000
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -2000 }
+    request reconcileNetwork { networkClearing = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    expect accepted;
 }
 
 test "The file summary counts records and amounts per outcome" scenario ingestPresentment {

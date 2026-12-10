@@ -2,10 +2,10 @@ domain cardrewards;
 
 // Rewards for card spend. Points live in their own quantum space (unit: points):
 //   PointsPool.issued (issuer, runs negative) <-> PointsBalance.points (cardholder).
-// Earning and expiry move points between those two quanta; redemption also moves money
-// (money space): CardBalance.cyclePrincipal -> NetworkSettlement.position (counterparty REWARDS, via
-// cardledger.bookRefund), and the credit line
-// gets the same amount back (CardAccount.used -> available).
+// Earning and expiry move points between those two quanta. Redemption is one update over three spaces: the points
+// go back to the pool, the statement credit leaves the cardholder's open-cycle purchases for the issuer's rewards
+// expense (money space) and the credit line gets the same amount back (line space). The balance buckets
+// (cardledger.CardBalance) and the line (cardaccount.CardLine) are played in the APP.
 
 const String ALL_CATEGORIES = "ALL";
 
@@ -23,6 +23,7 @@ Enum RejectionCode {
     PROGRAM_VALUE_INVALID,
     POINTS_ACCOUNT_EXISTS,
     POOL_EXISTS,
+    EXPENSE_EXISTS,
     TXN_ALREADY_AWARDED,
     NO_POINTS_EARNED,
     LOT_NOT_FOUND,
@@ -35,29 +36,14 @@ Enum RejectionCode {
     NOTHING_TO_EXPIRE
 }
 
-Reference CardAccount from cardaccount.CardAccount {
-    business("Card account number") String accountId;
-    quantum long available;
-    quantum long held;
-    quantum long used;
-}
+Role CardBalance;
+Role CardLine;
 
-Reference LineMove from cardaccount.LineMove {
-    long amount;
-}
-
-Reference CardBalance from cardledger.CardBalance {
-    business("Card account number") String accountId;
-    quantum long cyclePrincipal;
-}
-
-Reference NetworkSettlement from cardledger.NetworkSettlement {
-    business("Counterparty the issuer settles with; the program counterparty is REWARDS") String networkId;
-    quantum long position;
-}
-
-Reference CardTransaction from cardledger.CardTransaction {
-    long amount;
+// The issuer's cost of statement credits given for points.
+Entity RewardsExpense {
+    business("Expense book identifier") String expenseId;
+    business("Statement credits given for redeemed points, minor units") quantum long position;
+    Date openedOn;
 }
 
 Entity RewardProgram {
@@ -112,6 +98,9 @@ Entity RewardRedemption {
     Date redeemedOn;
 }
 
+take RewardRedemption as CardBalance { mapsame; }
+take RewardRedemption as CardLine { mapsame; }
+
 Contract ProgramChange {
     business("Value of 100 points as a statement credit, minor units") long minorPer100Points;
     long expiryMonths;
@@ -136,10 +125,6 @@ Contract PointsMove {
     business("Points moved between two points quanta") long points;
 }
 
-Contract CreditMove {
-    business("Statement credit moved in the money space, minor units") long amount;
-}
-
 Contract PointsReversal {
     business("Transaction the points were earned on") String txnId;
     business("Amount refunded or lost in dispute, minor units") long refundAmount;
@@ -161,10 +146,6 @@ Contract EarnRate {
 atomic query findRulesOfProduct(RewardRule, RewardRule[]);
 
 atomic query findLotsOfAccount(RewardLot, RewardLot[]);
-
-atomic update refundLine(CardAccount, LineMove);
-
-atomic update bookRefund(NetworkSettlement, CardBalance, CardTransaction);
 
 atomic check checkProgram(RewardProgram, ProgramChange) {
     require(rewardProgram.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
@@ -210,6 +191,14 @@ atomic calculate stampPointsBalance(PointsBalance, PoolOpening) {
 
 atomic calculate stampPool(PointsPool, PoolOpening) {
     pointsPool.openedOn = poolOpening.openedOn;
+}
+
+atomic check checkExpenseAbsent(RewardsExpense) {
+    require(!rewardsExpense, RejectionCode.EXPENSE_EXISTS);
+}
+
+atomic calculate stampExpense(RewardsExpense, PoolOpening) {
+    rewardsExpense.openedOn = poolOpening.openedOn;
 }
 
 atomic check checkAward(RewardLot, PointsBalance, RewardProgram) {
@@ -306,7 +295,7 @@ atomic calculate prepareClaw(PointsReversal, PointsMove) {
     pointsMove.points = pointsReversal.claw;
 }
 
-atomic check checkRedemption(RewardRedemption, PointsBalance, RewardProgram, CardBalance) {
+atomic check checkRedemption(RewardRedemption, PointsBalance, RewardProgram) {
     require(rewardRedemption.redemptionId != BLANK, RejectionCode.TXN_ID_REQUIRED);
     require(rewardRedemption.points > 0, RejectionCode.POINTS_NOT_POSITIVE);
     require(rewardRedemption.points >= rewardProgram.minRedeem, RejectionCode.BELOW_MINIMUM_REDEMPTION);
@@ -319,10 +308,9 @@ atomic check checkRedemptionAbsent(RewardRedemption) {
 }
 
 // Statement credit = floor(points * value of 100 points / 100). The oldest lots are used first.
-atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], PointsMove, CreditMove) {
+atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], PointsMove) {
     rewardRedemption.credit = roundDown(rewardRedemption.points * rewardProgram.minorPer100Points / 100, 0);
     pointsMove.points = rewardRedemption.points;
-    creditMove.amount = rewardRedemption.credit;
     long need = rewardRedemption.points;
     for (RewardLot item : rewardLots) {
         if (item.status == LotStatus.OPEN && need > 0) {
@@ -337,15 +325,7 @@ atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], Po
 }
 
 atomic check checkCreditCovered(RewardRedemption, CardBalance) {
-    require(cardBalance.cyclePrincipal >= rewardRedemption.credit, RejectionCode.BALANCE_BELOW_CREDIT);
-}
-
-atomic calculate prepareCreditLine(CreditMove, LineMove) {
-    lineMove.amount = creditMove.amount;
-}
-
-atomic calculate prepareCreditBooking(CreditMove, CardTransaction) {
-    cardTransaction.amount = creditMove.amount;
+    require(cardBalance.cyclePurchase >= rewardRedemption.credit, RejectionCode.BALANCE_BELOW_CREDIT);
 }
 
 atomic calculate planExpiry(RewardLot[], PointsExpiry, PointsMove) {
@@ -371,6 +351,14 @@ quantum update earnPoints(PointsPool, PointsBalance, PointsMove) {
 
 quantum update returnPoints(PointsPool, PointsBalance, PointsMove) {
     pointsBalance.points -> pointsPool.issued : pointsMove.points;
+}
+
+// Statement credit for redeemed points: points back to the pool, the credit from the open-cycle purchases to the rewards
+// expense, and the same amount of the line back to open to buy.
+quantum update redeemForCredit(PointsBalance, PointsPool, PointsMove, RewardRedemption, RewardsExpense, CardBalance, CardLine) {
+    pointsBalance.points -> pointsPool.issued : pointsMove.points;
+    cardBalance.cyclePurchase -> rewardsExpense.position : rewardRedemption.credit;
+    cardLine.used -> cardLine.available : rewardRedemption.credit;
 }
 
 Scenario serial maintainRewardProgram(RewardProgram, ProgramChange) {
@@ -409,6 +397,15 @@ Scenario serial openPointsPool(PointsPool, PoolOpening) {
     stampPool;
     transaction {
         insertPointsPool;
+    }
+}
+
+Scenario serial openRewardsExpense(RewardsExpense, PoolOpening) {
+    findRewardsExpense;
+    checkExpenseAbsent;
+    stampExpense;
+    transaction {
+        insertRewardsExpense;
     }
 }
 
@@ -464,7 +461,7 @@ Scenario serial reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBala
 }
 
 Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram,
-        CardAccount, CardBalance, NetworkSettlement, CardTransaction, PointsMove, CreditMove, LineMove) {
+        RewardsExpense, CardBalance, CardLine, PointsMove) {
     findRewardRedemption;
     checkRedemptionAbsent;
     findPointsBalance;
@@ -473,29 +470,23 @@ Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBal
     identify(pointsPool);
     findRewardProgram;
     identify(rewardProgram);
-    findCardAccount;
-    identify(cardAccount);
-    findCardBalance;
+    findRewardsExpense;
+    identify(rewardsExpense);
+    findCardBalance by RewardRedemption;
     identify(cardBalance);
-    findNetworkSettlement;
-    identify(networkSettlement);
+    findCardLine by RewardRedemption;
+    identify(cardLine);
     checkRedemption;
     findLotsOfAccount;
     planRedemption;
     checkCreditCovered;
-    prepareCreditLine;
-    prepareCreditBooking;
     transaction {
         insertRewardRedemption;
         updateRewardLot(rewardLots);
-        returnPoints bounds {
+        redeemForCredit bounds {
             pointsBalance.points: [0, null];
-        };
-        bookRefund bounds {
-            cardBalance.cyclePrincipal: [0, null];
-        };
-        refundLine bounds {
-            cardAccount.used: [0, null];
+            cardBalance.cyclePurchase: [0, null];
+            cardLine.used: [0, null];
         };
     }
 }

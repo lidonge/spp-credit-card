@@ -154,20 +154,20 @@ quanta are bounded `[0, null]`, `CardBalance.creditBalance` is bounded
 | Open account / raise limit by L | `IssuerLine.unassigned -> CardLine.available : L` | none | Lower limit: reverse, bounded by `available` |
 | Authorization hold, amount A | `CardLine.available -> CardLine.held : A` | none | Decline = bound violation on `available` |
 | Hold release (expiry, cancel, decline after hold), A | `CardLine.held -> CardLine.available : A` | none | |
-| Posting matched to a hold, hold H, posted P | `CardLine.held -> CardLine.used : min(H,P)`; if P < H `CardLine.held -> CardLine.available : H-P`; if P > H `CardLine.available -> CardLine.used : P-H` | `NetworkSettlement.position -> CardBalance.cyclePrincipal[seg] : P` | Tolerance above H set per product |
-| Posting without a hold (force post), P | `CardLine.available -> CardLine.used : P` | `NetworkSettlement.position -> CardBalance.cyclePrincipal[seg] : P` | Bound lifted for force posts; account becomes over limit |
-| Merchant credit (refund), R | `CardLine.used -> CardLine.available : r` (r = part applied to principal) | `CardBalance.cyclePrincipal[seg] -> NetworkSettlement.position : r`; remainder `CardBalance.creditBalance -> NetworkSettlement.position : R-r` | |
-| Cycle close | none | `CardBalance.cyclePrincipal[seg] -> CardBalance.billedPrincipal[seg] : x` | Bucket move; keeps grace and allocation exact |
+| Posting matched to a hold, hold H, posted P | `CardLine.held -> CardLine.used : min(H,P)`; if P < H `CardLine.held -> CardLine.available : H-P`; if P > H `CardLine.available -> CardLine.used : P-H` | `NetworkSettlement.position -> CardBalance.cyclePurchase : P` | Tolerance above H set per product |
+| Posting without a hold (force post), P | `CardLine.available -> CardLine.used : P` | `NetworkSettlement.position -> CardBalance.cyclePurchase : P` | Bound lifted for force posts; account becomes over limit |
+| Merchant credit (refund), R | `CardLine.used -> CardLine.available : r` (r = part applied to principal) | `CardBalance.cyclePurchase -> NetworkSettlement.position : r`; remainder `CardBalance.creditBalance -> NetworkSettlement.position : R-r` | |
+| Cycle close | none | `CardBalance.cyclePurchase -> CardBalance.billedPurchase : x` | Bucket move; keeps grace and allocation exact |
 | Interest charge I | `CardLine.available -> CardLine.used : I` | `InterestIncome.total -> CardBalance.interest : I` | Bound lifted: interest may take the account over limit |
 | Fee charge F | `CardLine.available -> CardLine.used : F` | `FeeIncome.total -> CardBalance.fees : F` | Fee caps checked in `computeFee` before the transfer |
 | Payment received, amount M, allocated a1..an to buckets | `CardLine.used -> CardLine.available : sum(ai)` | `CardBalance.<bucket i> -> PaymentClearing.position : ai` for each bucket; overpayment `CardBalance.creditBalance -> PaymentClearing.position : M - sum(ai)` | Allocation computed by `allocatePayment` (RZ §1026.53) |
 | Credit balance refund E | none | `PaymentClearing.position -> CardBalance.creditBalance : E` | RZ §1026.11 |
 | Returned payment | reverse of the payment transfers | reverse of the payment transfers | Then a returned-payment fee, if any |
-| Dispute provisional credit D | `CardLine.used -> CardLine.available : D` | `CardBalance.billedPrincipal[seg] -> DisputeSuspense.position : D` | RZ §1026.13 |
+| Dispute provisional credit D | `CardLine.used -> CardLine.available : D` | `CardBalance.billedPurchase -> DisputeSuspense.position : D` | RZ §1026.13 |
 | Dispute won by cardholder, credit W confirmed | related interest and fees given back: `CardLine.used -> CardLine.available` | chargeback raised: `DisputeSuspense.position -> DisputeSuspense.networkRecoverable : W`; not raised: `DisputeSuspense.position -> DisputeSuspense.absorbed : W`; related charges: `CardBalance.interest -> InterestIncome.total`, `CardBalance.fees -> FeeIncome.total` | The receivable from the network is settled in P4; see the P2 note below |
-| Dispute lost by cardholder (upheld part U, finance charge F) | `CardLine.available -> CardLine.used : U + F` (bound lifted) | `DisputeSuspense.position -> CardBalance.billedPrincipal : U`; `InterestIncome.total -> CardBalance.interest : F` | Re-debit after notice; a missed deadline moves up to 50.00 of U + F to `DisputeSuspense.absorbed` instead (1026.13(f)) |
+| Dispute lost by cardholder (upheld part U, finance charge F) | `CardLine.available -> CardLine.used : U + F` (bound lifted) | `DisputeSuspense.position -> CardBalance.billedPurchase : U`; `InterestIncome.total -> CardBalance.interest : F` | Re-debit after notice; a missed deadline moves up to 50.00 of U + F to `DisputeSuspense.absorbed` instead (1026.13(f)) |
 | Transaction reversal | reverse of the posting transfers | reverse of the posting transfers | Later payment allocations re-run (FN reverse-replay) |
-| Charge-off of balance B | holds already released; `CardLine.used -> CardLine.available : B`, then `CardLine.available -> IssuerLine.unassigned : whole line` | `CardBalance.billedPrincipal`, `.interest`, `.fees` `-> ChargeOffLoss.total` (one update, three transfers) | Open-cycle principal must be zero (cycle closed first); the front end closes the account afterwards |
+| Charge-off of balance B | holds already released; `CardLine.used -> IssuerPool.unassigned : used`, `CardLine.available -> IssuerPool.unassigned : available` | every billed bucket and `.interest`, `.fees` `-> ChargeOffLoss.total` (one update) | Open-cycle buckets must be zero (cycle closed first); the front end closes the account afterwards |
 | Recovery after charge-off, r | none | `ChargeOffLoss.total -> ChargeOffLoss.recovered : r` | Bounded by the net loss; P4 sweeps `recovered` with the payment clearing |
 | Close account (zero balance) | `CardLine.available -> IssuerLine.unassigned : L` | none | |
 | Network settlement S (issuer pays the net amount owed) | none | `IssuerFunding.position -> NetworkSettlement.position : S` | P4 |
@@ -177,10 +177,9 @@ Every row is a list of plain two-party transfers; there is no multi-leg
 operator. When a posting or a payment touches both spaces, all its transfers
 run in one transaction, so either both spaces move or neither does.
 
-A third space for reward points (`RewardPoints.issuerPool`,
-`RewardPoints.cardholder`, `RewardPoints.redeemed`, `RewardPoints.expired`) is
-added in P4. It is not mixed with money: a statement-credit redemption makes a
-points transfer and a separate money transfer from a rewards expense quantum.
+Reward points are a third space (`PointsPool.issued`, `PointsBalance.points`). It is not
+mixed with money: a statement-credit redemption is one update with a points transfer
+(balance to pool) and, in the money space, `CardBalance.cyclePurchase -> RewardsExpense.position`.
 
 ### Sketch: hold, release and posting in S++
 
@@ -224,11 +223,17 @@ Scenario serial authorize(AuthRequest, CardLine, AuthDecision) {
 `CardLine.available` makes the hold itself the final credit check, so two
 concurrent authorizations cannot both spend the same open-to-buy.
 
-### P2 dispute and delinquency: where the legs live
+### P2 dispute, delinquency, rewards and clearing: where the legs live
 
-A quantum update moves value only between quanta of one domain. `carddispute` and `carddelinquency` therefore hold
-no quanta. `cardbilling` owns the billed balance, the issuer income books, `DisputeSuspense` and `ChargeOffLoss`, and
-hosts every money-space leg above (`holdDisputedPrincipal`, `recoverFromNetwork`, `absorbDisputeLoss`,
-`redebitDisputedPrincipal`, `billDisputeInterest`, `creditDisputeInterest`, `creditDisputeFees`, `writeOffBalance`,
-`recordRecovery`); `cardaccount` hosts the credit-line legs (`chargeLine`, `refundLine`, `closeLine`). The contract
-is in [spp/README.md](../spp/README.md).
+Every P2 domain plays the positions it moves and owns the issuer positions of its own business, so each event is one
+quantum update in the owning domain (see the section on `CardBalance` above):
+
+| Domain | Owns | Plays | Update |
+| --- | --- | --- | --- |
+| `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` | `holdProvisional`, `settleDispute` |
+| `carddelinquency` | `ChargeOffLoss` (`total`, `recovered`) | `CardBalance`, `CardLine`, `IssuerPool` | `writeOff`, `recordRecovery` |
+| `cardrewards` | `PointsPool`, `PointsBalance` (points space), `RewardsExpense` | `CardBalance`, `CardLine` | `redeemForCredit` |
+| `cardclearing` | `IssuerFunding` | `NetworkSettlement` (cardledger) | `settleNetwork` |
+
+`cardledger` plays `CardLine` from `cardaccount`; a posting, a merchant credit and a reversal are one update over the
+network position, the balance and the line. Details per domain in [spp/README.md](../spp/README.md).

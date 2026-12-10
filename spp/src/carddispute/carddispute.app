@@ -9,17 +9,33 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind chargeLine to cardaccount.chargeLine;
-bind refundLine to cardaccount.refundLine;
-bind holdDisputedPrincipal to cardbilling.holdDisputedPrincipal;
-bind recoverFromNetwork to cardbilling.recoverFromNetwork;
-bind absorbDisputeLoss to cardbilling.absorbDisputeLoss;
-bind redebitDisputedPrincipal to cardbilling.redebitDisputedPrincipal;
-bind billDisputeInterest to cardbilling.billDisputeInterest;
-bind creditDisputeInterest to cardbilling.creditDisputeInterest;
-bind creditDisputeFees to cardbilling.creditDisputeFees;
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    billedPurchase = billedPurchase;
+    interest = interest;
+    fees = fees;
+}
+
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    available = available;
+    used = used;
+}
+
+play InterestIncome by cardbilling.InterestIncome {
+    bookId = bookId;
+    total = total;
+}
+
+play FeeIncome by cardbilling.FeeIncome {
+    bookId = bookId;
+    total = total;
+}
 
 tables entities {
+    table DISPUTE_SUSPENSE(DisputeSuspense) {
+        primarykey(DisputeSuspense.suspenseId);
+    }
     table DISPUTE_CASE(DisputeCase) {
         primarykey(DisputeCase.disputeId);
         index byAccount(DisputeCase.accountId);

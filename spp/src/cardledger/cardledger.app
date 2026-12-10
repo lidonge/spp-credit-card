@@ -9,13 +9,14 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind placeHold to cardaccount.placeHold;
-bind settleHold to cardaccount.settleHold;
-bind releaseHold to cardaccount.releaseHold;
-bind chargeLine to cardaccount.chargeLine;
-bind refundLine to cardaccount.refundLine;
-bind unsettleHold to cardaccount.unsettleHold;
 bind updatePendingAuthorization to cardauth.updatePendingAuthorization;
+
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    available = available;
+    held = held;
+    used = used;
+}
 
 tables entities {
     table CARD_TRANSACTION(CardTransaction) {

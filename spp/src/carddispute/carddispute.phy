@@ -1,4 +1,4 @@
-domain cardbilling;
+domain carddispute;
 
 phy {
     environment testing {

@@ -9,12 +9,35 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind writeOffBalance to cardbilling.writeOffBalance;
-bind recordRecovery to cardbilling.recordRecovery;
-bind refundLine to cardaccount.refundLine;
-bind closeLine to cardaccount.closeLine;
+
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    cyclePurchase = cyclePurchase;
+    cycleCash = cycleCash;
+    cycleTransfer = cycleTransfer;
+    billedPurchase = billedPurchase;
+    billedCash = billedCash;
+    billedTransfer = billedTransfer;
+    interest = interest;
+    fees = fees;
+}
+
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    available = available;
+    held = held;
+    used = used;
+}
+
+play IssuerPool by cardaccount.IssuerPool {
+    poolId = poolId;
+    unassigned = unassigned;
+}
 
 tables entities {
+    table CHARGE_OFF_LOSS(ChargeOffLoss) {
+        primarykey(ChargeOffLoss.lossId);
+    }
     table DELINQUENCY_STATE(DelinquencyState) {
         primarykey(DelinquencyState.accountId);
     }

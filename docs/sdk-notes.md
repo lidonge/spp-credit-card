@@ -1,6 +1,10 @@
 # Basic SDK notes
 
-## Date column + quantum-enabled application: PERSISTENCE_VERSION_CONFLICT on entity update
+## FIXED: Date column + quantum-enabled application: PERSISTENCE_VERSION_CONFLICT on entity update
+
+Fixed on Basic main b04cda8 (the quantum-store snapshot wrote a `LocalDate` as an array). The pending suites are
+back in spp/tests and the workarounds are gone (`PaymentAccount.creditSince` is a Date, a return is recorded on
+`Payment`). The text below is the original finding.
 
 Found in P1 while testing cardaccount (Basic main, 2026-12-10, SDK jar built from latest/basic).
 
@@ -25,8 +29,7 @@ Minimal repro (one domain, one application, PHY copied from cardaccount.phy with
     Remove the Pool entity and the quantumStore from PHY, or remove field d: accepted.
 
 Affected here: updateCardAccount, updatePendingAuthorization, updateCard, updateCardTransaction.
-The tests that exercise them are parked in spp/tests/pending/*.pending (not staged by
-stage-tests.py); rename to .spptest once the SDK is fixed. No SDK change was made.
+The tests that exercised them were parked in spp/tests/pending until the fix above.
 
 ## Cross-domain quantum transfers (P2 integration, 2026-12-10)
 
@@ -39,3 +42,9 @@ their provider domain" applies to a `Reference` with quantum fields, not to a pl
 Test-tool limits found: a unit test cannot seed the owner's row of a played position
 (`given Entity key` is functional-only), so quantum updates over played roles are tested in
 functional tests; the owner's read must be faked; the journal of a request is netted per position.
+
+## OPEN: SQL reserved words as field names (APP DDL does not quote)
+
+The APP DDL does not quote column names, so a field named after an SQL reserved word (for example `limit`) fails
+on H2. A fix is coming in Basic. Avoid such names for now. Names avoided here: `limit` (the credit limit field is
+`creditLimit`). Check any new field name against the SQL reserved words before using it.

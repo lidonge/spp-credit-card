@@ -29,16 +29,8 @@ Reference CardAccount from cardaccount.CardAccount {
     business("Card account number") String accountId;
 }
 
-Reference CardLine from cardaccount.CardLine {
-    business("Card account number the line belongs to") String accountId;
-    quantum long available;
-    quantum long held;
-    quantum long used;
-}
-
-Reference LineMove from cardaccount.LineMove {
-    long amount;
-}
+// The credit line (cardaccount.CardLine) is played in the APP: a posting moves the line and the ledger in one update.
+Role CardLine;
 
 Reference Card from carddevice.Card {
     business("Card number") String cardNumber;
@@ -72,6 +64,8 @@ Entity CardTransaction {
     business("Part of the matched hold given back to open to buy") long releasedHold;
     business("Part of the amount taken from open to buy") long fromAvailable;
 }
+
+take CardTransaction as CardLine { mapsame; }
 
 // The balance buckets of a card account (money space), the one definition: cardbilling
 // and cardpayment play this entity in their APP. Positive = owed by the cardholder.
@@ -120,22 +114,6 @@ Contract PostingPlan {
 Contract VerificationResult {
     VerificationOutcome outcome;
 }
-
-atomic calculate linkLine(CardAccount, CardLine) {
-    cardLine.accountId = cardAccount.accountId;
-}
-
-atomic update placeHold(CardLine, LineMove);
-
-atomic update settleHold(CardLine, LineMove);
-
-atomic update releaseHold(CardLine, LineMove);
-
-atomic update chargeLine(CardLine, LineMove);
-
-atomic update refundLine(CardLine, LineMove);
-
-atomic update unsettleHold(CardLine, LineMove);
 
 atomic update updatePendingAuthorization(PendingAuthorization);
 
@@ -190,18 +168,6 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
     }
 }
 
-atomic calculate prepareSettleLine(PostingPlan, LineMove) {
-    lineMove.amount = postingPlan.fromHold;
-}
-
-atomic calculate prepareReleaseLine(PostingPlan, LineMove) {
-    lineMove.amount = postingPlan.releasedHold;
-}
-
-atomic calculate prepareChargeLine(PostingPlan, LineMove) {
-    lineMove.amount = postingPlan.fromAvailable;
-}
-
 atomic calculate markHoldMatched(PendingAuthorization) {
     pendingAuthorization.holdStatus = HoldStatus.MATCHED;
 }
@@ -223,14 +189,16 @@ atomic calculate planReversal(CardTransaction, PostingPlan) {
     cardTransaction.status = TxnStatus.REVERSED;
 }
 
-atomic calculate prepareMerchantCredit(CardTransaction, LineMove) {
+atomic calculate prepareMerchantCredit(CardTransaction, PostingPlan) {
     cardTransaction.kind = TxnKind.MERCHANT_CREDIT;
     cardTransaction.status = TxnStatus.POSTED;
     cardTransaction.reason = RejectReason.NONE;
     cardTransaction.fromHold = 0;
     cardTransaction.releasedHold = 0;
     cardTransaction.fromAvailable = 0;
-    lineMove.amount = cardTransaction.amount;
+    postingPlan.fromHold = 0;
+    postingPlan.releasedHold = 0;
+    postingPlan.fromAvailable = cardTransaction.amount;
 }
 
 atomic calculate verifyLinks(CardTransaction, Card, CardAccount, VerificationResult) {
@@ -269,12 +237,22 @@ atomic check checkPositionAbsentNetwork(NetworkSettlement) {
     require(!networkSettlement, RejectionCode.POSITION_EXISTS);
 }
 
-quantum update bookPurchase(NetworkSettlement, CardBalance, CardTransaction) {
+// Each posting is one update over the network position, the balance and the credit line: the amount is
+// taken from the matched hold, the rest of the hold released, the remainder from open to buy.
+quantum update bookPurchase(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan) {
     networkSettlement.position -> cardBalance.cyclePurchase : cardTransaction.amount;
+    cardLine.held -> cardLine.used : postingPlan.fromHold;
+    cardLine.held -> cardLine.available : postingPlan.releasedHold;
+    cardLine.available -> cardLine.used : postingPlan.fromAvailable;
 }
 
-quantum update bookRefund(NetworkSettlement, CardBalance, CardTransaction) {
+// A reversal puts the plan back (hold restored, used credit returned); a merchant credit is the same with the whole
+// amount returned to open to buy.
+quantum update bookReversal(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan) {
     cardBalance.cyclePurchase -> networkSettlement.position : cardTransaction.amount;
+    cardLine.used -> cardLine.held : postingPlan.fromHold;
+    cardLine.available -> cardLine.held : postingPlan.releasedHold;
+    cardLine.used -> cardLine.available : postingPlan.fromAvailable;
 }
 
 atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
@@ -282,14 +260,13 @@ atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
 atomic query findAllTransactionTypes(TransactionType[]);
 
 Scenario serial postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, LineMove) {
+        PendingAuthorization, PostingPlan) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
     findCard;
     findCardAccount;
-    linkLine;
-    findCardLine;
+    findCardLine by CardTransaction;
     findCardBalance;
     identify(cardBalance);
     findNetworkSettlement;
@@ -307,43 +284,30 @@ Scenario serial postTransaction(CardTransaction, Card, CardAccount, CardLine, Ca
         transaction {
             insertCardTransaction;
             updatePendingAuthorization;
-            prepareSettleLine;
-            settleHold bounds {
-                cardLine.held: [0, null];
-            };
-            prepareReleaseLine;
-            releaseHold bounds {
-                cardLine.held: [0, null];
-            };
-            prepareChargeLine;
-            chargeLine bounds {
-                cardLine.available: [0, null];
-            };
             bookPurchase bounds {
+                cardLine.held: [0, null];
+                cardLine.available: [0, null];
                 networkSettlement.position: [null, null];
             };
         }
     } else {
         transaction {
             insertCardTransaction;
-            prepareChargeLine;
-            chargeLine bounds {
-                cardLine.available: [0, null];
-            };
             bookPurchase bounds {
+                cardLine.held: [0, null];
+                cardLine.available: [0, null];
                 networkSettlement.position: [null, null];
             };
         }
     }
 }
 
-Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, LineMove) {
+Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
     findCardAccount;
-    linkLine;
-    findCardLine;
+    findCardLine by CardTransaction;
     identify(cardAccount);
     findCardBalance;
     identify(cardBalance);
@@ -352,23 +316,21 @@ Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardLine, CardB
     prepareMerchantCredit;
     transaction {
         insertCardTransaction;
-        refundLine bounds {
+        bookReversal bounds {
             cardLine.used: [0, null];
-        };
-        bookRefund bounds {
+            cardLine.available: [0, null];
             cardBalance.cyclePurchase: [0, null];
         };
     }
 }
 
 Scenario serial reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, LineMove) {
+        PendingAuthorization, PostingPlan) {
     findCardTransaction;
     identify(cardTransaction);
     checkReversible;
     findCardAccount;
-    linkLine;
-    findCardLine;
+    findCardLine by CardTransaction;
     identify(cardAccount);
     findCardBalance;
     identify(cardBalance);
@@ -381,30 +343,18 @@ Scenario serial reverseTransaction(CardTransaction, CardAccount, CardLine, CardB
         transaction {
             updateCardTransaction;
             updatePendingAuthorization;
-            prepareSettleLine;
-            unsettleHold bounds {
+            bookReversal bounds {
                 cardLine.used: [0, null];
-            };
-            prepareReleaseLine;
-            placeHold bounds {
                 cardLine.available: [0, null];
-            };
-            prepareChargeLine;
-            refundLine bounds {
-                cardLine.used: [0, null];
-            };
-            bookRefund bounds {
                 cardBalance.cyclePurchase: [0, null];
             };
         }
     } else {
         transaction {
             updateCardTransaction;
-            prepareChargeLine;
-            refundLine bounds {
+            bookReversal bounds {
                 cardLine.used: [0, null];
-            };
-            bookRefund bounds {
+                cardLine.available: [0, null];
                 cardBalance.cyclePurchase: [0, null];
             };
         }
