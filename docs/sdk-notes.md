@@ -51,7 +51,7 @@ on H2. A fix is coming in Basic. Avoid such names for now. Names avoided here: `
 
 ## P3 notes (Basic main, 2026-12-10)
 
-### G1 A role played by a same-domain entity is read-only
+### G1 (open, analysis only) A role played by a same-domain entity is read-only
 
 OPEN, language decision pending (analysis and recommendation: decisions/pending/cc-g1-same-domain-role-update-zh.md; not changed in Basic).
 
@@ -67,7 +67,9 @@ Expected: writing a played role back to its player (it is the same row in the sa
 `carddevice`: the new card is inserted and the front end retires the old one with `reportCardStatus` (target REPLACED), a
 second call instead of one atomic step.
 
-### G2 A role played by an entity with an uncoded enum needs a code table
+### G2 FIXED: A role played by an entity with an uncoded enum needs a code table
+
+Fixed on Basic branch fix/cc-sdk-gaps 1bfcc666: a field-less played role no longer inherits uncoded enum members of the player that the play does not map, so no code table is needed for them. The text below is the original finding.
 
 FIXED in Basic 1bfcc666 (branch fix/cc-sdk-gaps): a field-less role no longer inherits the player's uncoded enum members that the
 play does not map, so only mapped fields need codes. Original finding:
@@ -79,7 +81,9 @@ fields are mapped by name. A field-less `Role OldCard;` hits it whenever the pla
 Expected: only mapped fields (or the role's own declared fields) take part. Workaround: the role declares only the fields it
 reads (`Role OldCard { cardNumber; accountId; sequence; }`), so the rule "the old card is not already replaced" is not checked.
 
-### G3 A native functional test cannot request another domain's scenario
+### G3 FIXED: A native functional test cannot request another domain's scenario
+
+Fixed on Basic branch fix/cc-sdk-gaps 1bfcc666: a native test in an application of several domains may `request <domain>.<scenario>` for any deployed domain; cross-domain calls run for real unless faked. The lifecycle journey is now ONE real test, `spp/tests/cardjourney.spptest` (branch p3-journey). The text below is the original finding.
 
 FIXED in Basic 1bfcc666: a test in a deployment may `request <domain>.<scenario>` for any domain deployed in its application
 (cross-domain calls then run for real unless faked). The lifecycle journey is now one real test, `spp/tests/cardjourney.spptest`
@@ -95,7 +99,9 @@ domains are deployed in one application, so real cross-domain execution would wo
 Expected: `request <domain>.<scenario>` for any domain deployed in the test's application, so a journey runs without a
 `fake`. Workaround in P3: the lifecycle journey is a chain of per-domain tests, each seeded with the previous step's end state.
 
-### G4 An unset numeric column makes a check fail
+### G4 FIXED: An unset numeric column makes a check fail
+
+Fixed on Basic branch fix/cc-sdk-gaps 1bfcc666: a numeric fact with no value (left out of a request, or a stored row with no value) is 0 in native, Spring and TS; generated native code is unchanged. The text below is the original finding.
 
 FIXED in Basic 1bfcc666: a numeric fact with no value is 0 (requests and stored rows; Spring and TypeScript targets read null as 0 too).
 Original finding:
