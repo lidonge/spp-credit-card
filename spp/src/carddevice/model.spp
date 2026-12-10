@@ -1,6 +1,6 @@
 domain carddevice;
 
-Enum CardStatus { ISSUED, ACTIVE, BLOCKED, LOST, STOLEN, REPLACED }
+Enum CardStatus { ISSUED: "ISSUED", ACTIVE: "ACTIVE", BLOCKED: "BLOCKED", LOST: "LOST", STOLEN: "STOLEN", REPLACED: "REPLACED" }
 Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
 
 Enum RejectionCode {
@@ -34,13 +34,13 @@ Entity Card {
     business("Number of the card this one replaces, empty for a first issue") String replacesCard;
 }
 
-// The card being replaced, read through its player. A played role is read-only and cannot carry the
-// uncoded CardStatus enum, so the old card is retired by reportCardStatus with target REPLACED
-// (docs/sdk-notes.md).
+// The card being replaced, read and retired through its player. The status is coded so the play can map it
+// (the code is the member name); updateOldCard writes the mapped facts back to the card row.
 Role OldCard {
     business("Number of the card being replaced") String cardNumber;
     business("Account the old card draws on") String accountId;
     business("Sequence of the old card") int sequence;
+    CardStatus status;
 }
 
 Contract CardReplacement {
@@ -145,6 +145,11 @@ atomic calculate prepareCard(Card, CardIssue, CardAccount, PanParts) {
 // Renewal and replacement: the old card must belong to the same account.
 atomic check checkReplaceable(Card, OldCard) {
     require(oldCard.accountId == card.accountId, RejectionCode.OLD_CARD_OTHER_ACCOUNT);
+    require(oldCard.status != CardStatus.REPLACED, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+}
+
+atomic calculate retireOldCard(OldCard) {
+    oldCard.status = CardStatus.REPLACED;
 }
 
 atomic calculate prepareReplacement(Card, CardIssue, CardAccount, PanParts, OldCard) {
@@ -212,10 +217,12 @@ Scenario serial replaceCard(Card, CardIssue, CardAccount, PanParts, LuhnState, C
     assembleCardNumber;
     computeCheckDigit;
     prepareReplacement;
+    retireOldCard;
     findCard;
     checkCardAbsent;
     transaction {
         insertCard;
+        updateOldCard;
     }
 }
 

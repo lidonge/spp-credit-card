@@ -51,21 +51,19 @@ on H2. A fix is coming in Basic. Avoid such names for now. Names avoided here: `
 
 ## P3 notes (Basic main, 2026-12-10)
 
-### G1 (open, analysis only) A role played by a same-domain entity is read-only
+### G1 FIXED: a role played by a same-domain entity can use the built-in update (Basic feat/g1-role-update, A-377)
 
-OPEN, language decision pending (analysis and recommendation: decisions/pending/cc-g1-same-domain-role-update-zh.md; not changed in Basic).
+A same-domain played role (`play OldCard by carddevice.Card {..}`) may use `update<Role>`; insert and delete stay refused. The mapped
+facts are written back to the player's own row, in the same transaction, on the player's baseline; the player's other facts are kept.
+Compile-time guards: the play must map the player's primary key, and a scenario may not hold a second update or delete of the same
+player (it could hit the same row). Cross-domain plays are unchanged; the Spring and TS targets have no APP plays at all.
 
-`Role OldCard {..}` played by `carddevice.Card` (`play OldCard by carddevice.Card {..}`) is hydrated for reads, but
-`updateOldCard` is refused at check time: `Built-in CRUD updateOldCard requires an APP table or an explicit provider binding for OldCard.`
+    Role OldCard { String cardNumber; String accountId; int sequence; CardStatus status; }
+    play OldCard by carddevice.Card { cardNumber = cardNumber; accountId = accountId; sequence = sequence; status = status; }
+    Scenario serial replaceCard(...) { ... retireOldCard; ... transaction { insertCard; updateOldCard; } }
 
-    Entity Card { String cardNumber; String accountId; int sequence; CardStatus status; }
-    Role OldCard { String cardNumber; String accountId; int sequence; }
-    take CardReplacement as OldCard { String cardNumber = oldCardNumber; }
-    Scenario serial replaceCard(Card, CardReplacement, OldCard) { findOldCard by CardReplacement; ... transaction { insertCard; updateOldCard; } }
-
-Expected: writing a played role back to its player (it is the same row in the same transaction). Workaround kept in
-`carddevice`: the new card is inserted and the front end retires the old one with `reportCardStatus` (target REPLACED), a
-second call instead of one atomic step.
+`carddevice.replaceCard` now inserts the successor and retires the old card (status REPLACED) in one transaction; the two-call
+workaround through `reportCardStatus` is gone. A mapped enum needs codes (G2), so `CardStatus` is coded with its member names.
 
 ### G2 FIXED: A role played by an entity with an uncoded enum needs a code table
 

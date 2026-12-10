@@ -182,8 +182,6 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect accepted;
     request carddevice.activateCard { card = { cardNumber = "4111110000000021" }; activation = { activatedOn = "2027-01-29" } }
     expect accepted;
-    request carddevice.reportCardStatus { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = REPLACED } }
-    expect accepted;
     expect Card "4111110000000013".status == REPLACED;
     expect Card "4111110000000021".status == ACTIVE;
     request cardauth.authorize {

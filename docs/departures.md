@@ -32,7 +32,7 @@ decision log). Tests: spp/tests/cardauth.spptest.
 
 CardDemo (COCRDUPC) updates the card status flag freely; the platform allowed only ISSUED, ACTIVE or BLOCKED cards to be
 reported, so a lost or stolen card was final. With replacement (P3) the old number must be closed out once its successor
-exists: `reportCardStatus` now also accepts the target REPLACED, from ISSUED, ACTIVE, BLOCKED, LOST or STOLEN. A lost or
+exists (`replaceCard` does it atomically; `reportCardStatus` now also accepts the target REPLACED, from ISSUED, ACTIVE, BLOCKED, LOST or STOLEN, too). A lost or
 stolen card still cannot be blocked or reported again. Decided on 2026-12-10. Tests: spp/tests/carddevice.spptest.
 
 ## D3 first-year fee cap covers only the annual fee

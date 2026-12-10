@@ -22,4 +22,4 @@ scope {
     }
 }
 
-play OldCard by carddevice.Card { cardNumber = cardNumber; accountId = accountId; sequence = sequence; }
+play OldCard by carddevice.Card { cardNumber = cardNumber; accountId = accountId; sequence = sequence; status = status; }

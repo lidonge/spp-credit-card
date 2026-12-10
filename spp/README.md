@@ -108,7 +108,7 @@ Tests seed the played rows with `given` and fake the owners' reads; the legs are
 
 `cardbilling.assessFee` also charges the service fees of the product terms: `ANNUAL` (once in twelve cycles, held to 25 percent
 of the initial limit in the first year), `CASH_ADVANCE` (share with a least fee), `BALANCE_TRANSFER` and `FOREIGN` (share of
-`feeRequest.baseAmount`). `carddevice.replaceCard` issues the successor (next sequence, `replacesCard`); the front end retires the
-old card with `reportCardStatus` to `REPLACED`. `cardautopay` keeps the standing instruction (minimum, statement balance or fixed
+`feeRequest.baseAmount`). `carddevice.replaceCard` issues the successor (next sequence, `replacesCard`) and retires the
+old card to `REPLACED` in the same transaction (`updateOldCard`, a played role written back to its player). `cardautopay` keeps the standing instruction (minimum, statement balance or fixed
 amount): `planAutopay` returns the amount for `cardpayment.applyPayment`, `recordAutopayOutcome` suspends the instruction after two
 returned payments. The lifecycle journey is one real cross-domain test, `tests/cardjourney.spptest` (ten steps, no fakes).

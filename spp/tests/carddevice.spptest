@@ -116,9 +116,27 @@ test "A replacement gets a new number, the next sequence and the old number" sce
     expect Card "4111110000000021".status == ISSUED;
     expect Card "4111110000000021".sequence == 2;
     expect Card "4111110000000021".replacesCard == "4111110000000013";
-    request reportCardStatus { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = REPLACED } }
-    expect accepted;
     expect Card "4111110000000013".status == REPLACED;
+    expect Card "4111110000000013".accountId == "A1";
+    expect Card "4111110000000013".holderName == "A HOLDER";
+}
+
+test "A card that is already replaced cannot be replaced again" scenario replaceCard {
+    use activeCard;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 2; issuedOn = "2027-06-01" };
+        cardAccount = { accountId = "A1" };
+        cardReplacement = { oldCardNumber = "4111110000000013" }
+    }
+    expect accepted;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 3; issuedOn = "2027-06-02" };
+        cardAccount = { accountId = "A1" };
+        cardReplacement = { oldCardNumber = "4111110000000013" }
+    }
+    expect rejected STATUS_CHANGE_NOT_ALLOWED;
 }
 
 test "A replacement for a card of another account is rejected" scenario replaceCard {

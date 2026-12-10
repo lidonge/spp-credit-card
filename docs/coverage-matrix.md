@@ -119,7 +119,7 @@ and that no bounded position went negative.
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry. `replaceCard`: new number, next sequence, link to the old number (old card retired by `reportCardStatus` to `REPLACED`, see sdk-notes G1) | SD | built | P1 / P3 |
+| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry. `replaceCard`: new number, next sequence, link to the old number (old card retired to `REPLACED` in the same transaction through its played role, see sdk-notes G1) | SD | built | P1 / P3 |
 | Administration / PasswordAssignment | PIN assignment | HSM | out (adapter) | P5 |
 | Tracking / InternalNotification | Lost, stolen, blocked, replaced status (`reportCardStatus`) and its effect on authorization (only an active card is approved) | CD COCRDUPC (status flag); SD | built | P3 |
 | Tracking / ExternalReport | Card status report to network or bureau | network specific | out (adapter) | P5 |
