@@ -1,0 +1,695 @@
+domain cardbilling;
+
+Enum RejectionCode {
+    ACCOUNT_ID_REQUIRED,
+    ACCOUNT_EXISTS,
+    PRODUCT_REQUIRED,
+    PRODUCT_MISMATCH,
+    TERMS_EXIST,
+    LIMITS_EXIST,
+    APR_OUT_OF_RANGE,
+    GRACE_BELOW_MINIMUM,
+    FEE_ABOVE_SAFE_HARBOUR,
+    FEE_NEGATIVE,
+    CYCLE_NOT_ENDED,
+    DAY_ALREADY_CAPTURED,
+    ACTIVITY_MISMATCH,
+    STATEMENT_EXISTS,
+    STATEMENT_MISMATCH,
+    DUE_DATE_NOT_REACHED,
+    NO_FEE_DUE,
+    MULTIPLE_PENALTY_FEES,
+    OVER_LIMIT_NOT_OPTED_IN,
+    OVER_LIMIT_FEE_ALREADY_CHARGED
+}
+
+Enum FeeType { LATE, RETURNED_PAYMENT, OVER_LIMIT }
+
+const int BASIS_POINT_DIVISOR = 10000;
+const int DAILY_RATE_DIVISOR = 3650000;
+
+Entity RegulatoryLimits {
+    business("Regime the limits belong to, for example US-REGZ") String regimeCode;
+    business("Safe-harbour late fee for a first violation, minor units, Reg Z 1026.52(b)(1)(ii)(A)") long firstFeeCap;
+    business("Safe-harbour late fee for a repeat violation within six billing cycles, minor units, Reg Z 1026.52(b)(1)(ii)(B)") long repeatFeeCap;
+    business("Least days between statement date and payment due date, Reg Z 1026.5(b)(2)(ii)(A)") int minGraceDays;
+    Date effectiveFrom;
+}
+
+Entity BillingTerms {
+    business("Card product the terms belong to") String productCode;
+    business("Purchase APR in basis points") int purchaseAprBp;
+    business("Cash advance APR in basis points") int cashAprBp;
+    business("Balance transfer APR in basis points") int transferAprBp;
+    business("Days between statement date and payment due date") int graceDays;
+    business("Least interest charged when any interest is due, minor units, 0 for none") long minInterest;
+    business("Smallest minimum payment, minor units") long minPaymentFloor;
+    business("Share of the billed principal in the minimum payment, basis points, 100 is 1 percent") int minPaymentPctBp;
+    business("Late fee for a first violation") long lateFeeFirst;
+    business("Late fee for a repeat violation") long lateFeeRepeat;
+    business("Returned payment fee for a first violation") long returnedFeeFirst;
+    business("Returned payment fee for a repeat violation") long returnedFeeRepeat;
+    business("Over-limit fee, only with the cardholder opt-in") long overLimitFee;
+    Date effectiveFrom;
+}
+
+Entity BillingAccount {
+    business("Card account number") String accountId;
+    business("Statement identifier of the last statement, whose due date and amounts the due date run uses") String lastStatementId;
+    business("Card product that prices the account") String productCode;
+    business("Cardholder opted in to over-limit transactions, Reg Z 1026.56") boolean overLimitOptIn;
+    business("Sequence of the open billing cycle, from 1") int cycleNo;
+    business("Days captured in the open cycle") int days;
+    business("Sum of daily billed purchase balances in the open cycle") long sumBilledPurchase;
+    business("Sum of daily purchases posted in the open cycle") long sumCyclePurchase;
+    long sumBilledCash;
+    long sumCycleCash;
+    long sumBilledTransfer;
+    long sumCycleTransfer;
+    business("Fees charged since the last statement, minor units") long cycleFees;
+    business("New balance of the last statement") long lastStatementBalance;
+    business("Minimum payment of the last statement") long lastMinimumDue;
+    business("The last statement balance was paid in full by its due date, so purchases have a grace period") boolean graceRestored;
+    business("Purchases of the last cycle bore interest, so a trailing balance still does") boolean lastCycleRevolved;
+    business("Cycle number of the last late fee, 0 for none") int lastLateCycle;
+    business("Cycle number of the last returned payment fee, 0 for none") int lastReturnedCycle;
+    business("Cycle number of the last over-limit fee, 0 for none") int lastOverLimitCycle;
+    business("Interest charged this calendar year") long ytdInterest;
+    business("Fees charged this calendar year") long ytdFees;
+}
+
+Entity BillingBalance {
+    business("Card account number") String accountId;
+    business("Purchases posted in the open cycle") quantum long cyclePurchase;
+    business("Cash advances posted in the open cycle") quantum long cycleCash;
+    business("Balance transfers posted in the open cycle") quantum long cycleTransfer;
+    business("Purchases on the last statement") quantum long billedPurchase;
+    business("Cash advances on the last statement") quantum long billedCash;
+    business("Balance transfers on the last statement") quantum long billedTransfer;
+    business("Interest charged and not yet paid") quantum long interest;
+    business("Fees charged and not yet paid") quantum long fees;
+    Date openedOn;
+}
+
+Entity InterestIncome {
+    business("Issuer book that earns the interest") String bookId;
+    business("Minus the interest earned") quantum long total;
+    Date openedOn;
+}
+
+Entity FeeIncome {
+    business("Issuer book that earns the fees") String bookId;
+    business("Minus the fees earned") quantum long total;
+    Date openedOn;
+}
+
+Entity DayCapture {
+    business("Capture identifier, assigned by the batch driver, one per account and day") String captureId;
+    business("Card account number") String accountId;
+    business("Day the balances were captured") Date asOf;
+}
+
+Entity Statement {
+    business("Statement identifier, assigned by the caller") String statementId;
+    business("Card account number") String accountId;
+    int cycleNo;
+    business("Statement closing date, Reg Z 1026.7(b)(10)") Date statementOn;
+    business("Days in the billing cycle, Reg Z 1026.7(b)(10)") int daysInCycle;
+    business("Payment due date, Reg Z 1026.7(b)(11)") Date dueOn;
+    business("Previous balance, Reg Z 1026.7(b)(1)") long previousBalance;
+    business("Purchases in the cycle, Reg Z 1026.7(b)(2)") long purchases;
+    long cashAdvances;
+    long balanceTransfers;
+    business("Payments and credits, Reg Z 1026.7(b)(3)") long paymentsAndCredits;
+    business("Interest charged on purchases, Reg Z 1026.7(b)(6)") long interestPurchase;
+    long interestCash;
+    long interestTransfer;
+    business("Minimum interest top-up included in the interest total") long interestTopUp;
+    business("Total interest charged in the cycle") long interestTotal;
+    business("Fees charged in the cycle, Reg Z 1026.7(b)(6)") long feesCharged;
+    business("New balance, Reg Z 1026.7(b)(10)") long newBalance;
+    business("Minimum payment due, Reg Z 1026.7(b)(11)") long minimumDue;
+    business("Periodic rate basis: purchase APR in basis points, Reg Z 1026.7(b)(4), (7)") int aprPurchaseBp;
+    int aprCashBp;
+    int aprTransferBp;
+    business("Average daily balance subject to purchase interest, Reg Z 1026.7(b)(5)") long adbPurchase;
+    long adbCash;
+    long adbTransfer;
+    business("Purchases had a grace period in the cycle, Reg Z 1026.7(b)(8)") boolean graceApplied;
+    business("Late fee that applies if the minimum payment is not made by the due date, Reg Z 1026.7(b)(11)") long lateFeeIfLate;
+    business("Interest charged year to date, Reg Z 1026.7(b)(6)") long ytdInterest;
+    business("Fees charged year to date, Reg Z 1026.7(b)(6)") long ytdFees;
+}
+
+Contract BookOpening {
+    Date openedOn;
+}
+
+Contract CycleClose {
+    business("Statement closing date") Date statementOn;
+    business("Purchases posted in the cycle, from the ledger") long purchases;
+    long cashAdvances;
+    long balanceTransfers;
+    business("Payments and credits applied in the cycle, from payment allocation") long paymentsAndCredits;
+    business("The statement date starts a new calendar year, so year-to-date totals restart") boolean newYear;
+}
+
+Contract DailyCapture {
+    business("Day the balances belong to") Date asOf;
+}
+
+Contract DueDateRun {
+    business("Day the run is made, on or after the due date") Date processedOn;
+}
+
+Contract FeeRequest {
+    FeeType feeType;
+    business("Minimum payment due, for a late fee; minimum payment due before the return, for a returned payment") long minimumDue;
+    business("Amount by which the limit was exceeded, for an over-limit fee") long overLimitAmount;
+    business("A penalty fee was already charged for the same event") boolean sameEventFeeCharged;
+    Date assessedOn;
+    business("Fee to charge, set by computeFee") long feeAmount;
+    business("The violation repeats one of the previous six billing cycles") boolean repeatViolation;
+}
+
+Contract InterestResult {
+    long adbPurchase;
+    long adbCash;
+    long adbTransfer;
+    long interestPurchase;
+    long interestCash;
+    long interestTransfer;
+    long interestTopUp;
+    long interestTotal;
+    boolean graceApplied;
+}
+
+Contract MinimumPayment {
+    long newBalance;
+    long minimumDue;
+}
+
+atomic check checkOpeningInput(BillingAccount) {
+    require(billingAccount.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
+    require(billingAccount.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+}
+
+atomic check checkAccountAbsent(BillingAccount) {
+    require(!billingAccount, RejectionCode.ACCOUNT_EXISTS);
+}
+
+atomic check checkTermsAbsent(BillingTerms) {
+    require(!billingTerms, RejectionCode.TERMS_EXIST);
+}
+
+atomic check checkLimitsAbsent(RegulatoryLimits) {
+    require(!regulatoryLimits, RejectionCode.LIMITS_EXIST);
+}
+
+atomic check checkTermsAgainstLimits(BillingTerms, RegulatoryLimits) {
+    require(billingTerms.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(billingTerms.purchaseAprBp >= 0 && billingTerms.purchaseAprBp <= BASIS_POINT_DIVISOR, RejectionCode.APR_OUT_OF_RANGE);
+    require(billingTerms.cashAprBp >= 0 && billingTerms.cashAprBp <= BASIS_POINT_DIVISOR, RejectionCode.APR_OUT_OF_RANGE);
+    require(billingTerms.transferAprBp >= 0 && billingTerms.transferAprBp <= BASIS_POINT_DIVISOR, RejectionCode.APR_OUT_OF_RANGE);
+    require(billingTerms.graceDays >= regulatoryLimits.minGraceDays, RejectionCode.GRACE_BELOW_MINIMUM);
+    require(billingTerms.minInterest >= 0 && billingTerms.minPaymentFloor >= 0 && billingTerms.minPaymentPctBp >= 0, RejectionCode.FEE_NEGATIVE);
+    require(billingTerms.lateFeeFirst >= 0 && billingTerms.lateFeeRepeat >= 0 && billingTerms.returnedFeeFirst >= 0
+            && billingTerms.returnedFeeRepeat >= 0 && billingTerms.overLimitFee >= 0, RejectionCode.FEE_NEGATIVE);
+    require(billingTerms.lateFeeFirst <= regulatoryLimits.firstFeeCap, RejectionCode.FEE_ABOVE_SAFE_HARBOUR);
+    require(billingTerms.returnedFeeFirst <= regulatoryLimits.firstFeeCap, RejectionCode.FEE_ABOVE_SAFE_HARBOUR);
+    require(billingTerms.lateFeeRepeat <= regulatoryLimits.repeatFeeCap, RejectionCode.FEE_ABOVE_SAFE_HARBOUR);
+    require(billingTerms.returnedFeeRepeat <= regulatoryLimits.repeatFeeCap, RejectionCode.FEE_ABOVE_SAFE_HARBOUR);
+    require(billingTerms.overLimitFee <= regulatoryLimits.repeatFeeCap, RejectionCode.FEE_ABOVE_SAFE_HARBOUR);
+}
+
+atomic calculate stampTerms(BillingTerms, BookOpening) {
+    billingTerms.effectiveFrom = bookOpening.openedOn;
+}
+
+atomic calculate stampLimits(RegulatoryLimits, BookOpening) {
+    regulatoryLimits.effectiveFrom = bookOpening.openedOn;
+}
+
+atomic calculate stampInterestIncome(InterestIncome, BookOpening) {
+    interestIncome.openedOn = bookOpening.openedOn;
+}
+
+atomic calculate stampFeeIncome(FeeIncome, BookOpening) {
+    feeIncome.openedOn = bookOpening.openedOn;
+}
+
+atomic calculate stampBalance(BillingBalance, BookOpening) {
+    billingBalance.openedOn = bookOpening.openedOn;
+}
+
+atomic calculate initAccount(BillingAccount) {
+    billingAccount.cycleNo = 1;
+    billingAccount.days = 0;
+    billingAccount.sumBilledPurchase = 0;
+    billingAccount.sumCyclePurchase = 0;
+    billingAccount.sumBilledCash = 0;
+    billingAccount.sumCycleCash = 0;
+    billingAccount.sumBilledTransfer = 0;
+    billingAccount.sumCycleTransfer = 0;
+    billingAccount.cycleFees = 0;
+    billingAccount.lastStatementBalance = 0;
+    billingAccount.lastMinimumDue = 0;
+    billingAccount.lastLateCycle = 0;
+    billingAccount.lastReturnedCycle = 0;
+    billingAccount.lastOverLimitCycle = 0;
+    billingAccount.ytdInterest = 0;
+    billingAccount.ytdFees = 0;
+    billingAccount.overLimitOptIn = false;
+    billingAccount.graceRestored = true;
+    billingAccount.lastCycleRevolved = false;
+}
+
+atomic check checkAccountTerms(BillingAccount, BillingTerms) {
+    require(billingAccount.productCode == billingTerms.productCode, RejectionCode.PRODUCT_MISMATCH);
+}
+
+atomic check checkDayNew(DayCapture) {
+    require(!dayCapture, RejectionCode.DAY_ALREADY_CAPTURED);
+}
+
+atomic calculate stampCapture(DayCapture, BillingAccount, DailyCapture) {
+    dayCapture.accountId = billingAccount.accountId;
+    dayCapture.asOf = dailyCapture.asOf;
+}
+
+atomic calculate captureBalances(BillingAccount, BillingBalance, DailyCapture) {
+    billingAccount.sumBilledPurchase = billingAccount.sumBilledPurchase + billingBalance.billedPurchase;
+    billingAccount.sumCyclePurchase = billingAccount.sumCyclePurchase + billingBalance.cyclePurchase;
+    billingAccount.sumBilledCash = billingAccount.sumBilledCash + billingBalance.billedCash;
+    billingAccount.sumCycleCash = billingAccount.sumCycleCash + billingBalance.cycleCash;
+    billingAccount.sumBilledTransfer = billingAccount.sumBilledTransfer + billingBalance.billedTransfer;
+    billingAccount.sumCycleTransfer = billingAccount.sumCycleTransfer + billingBalance.cycleTransfer;
+    billingAccount.days = billingAccount.days + 1;
+}
+
+atomic check checkCycleEnded(BillingAccount, CycleClose) {
+    require(billingAccount.days > 0, RejectionCode.CYCLE_NOT_ENDED);
+}
+
+atomic check checkStatementAbsent(Statement) {
+    require(!statement, RejectionCode.STATEMENT_EXISTS);
+}
+
+// Interest by the average daily balance method, Reg Z 1026.7(b)(4)-(5), and the
+// grace period rules, 1026.5(b)(2)(ii)(A), 1026.54. Only days of the open cycle
+// are used, so there is no two-cycle averaging (1026.54(a)(1)). The interest of a
+// bucket is sum(daily balance) * APR / 365 / 10000, rounded half up. When the last
+// statement was paid in full by its due date the purchases of the cycle bear no
+// interest; a balance still on the last statement after a revolving cycle bears
+// trailing interest until it is paid.
+atomic calculate computeInterest(BillingAccount, BillingTerms, InterestResult) {
+    BigDecimal(18,0,HALF_UP) interestPurchase;
+    BigDecimal(18,0,HALF_UP) interestCash;
+    BigDecimal(18,0,HALF_UP) interestTransfer;
+    long purchaseBase = billingAccount.sumBilledPurchase + billingAccount.sumCyclePurchase;
+    interestResult.graceApplied = billingAccount.graceRestored;
+    if (billingAccount.graceRestored) {
+        purchaseBase = 0;
+        if (billingAccount.lastCycleRevolved) {
+            purchaseBase = billingAccount.sumBilledPurchase;
+        }
+    }
+    interestPurchase = purchaseBase * billingTerms.purchaseAprBp / DAILY_RATE_DIVISOR;
+    interestCash = (billingAccount.sumBilledCash + billingAccount.sumCycleCash) * billingTerms.cashAprBp / DAILY_RATE_DIVISOR;
+    interestTransfer = (billingAccount.sumBilledTransfer + billingAccount.sumCycleTransfer) * billingTerms.transferAprBp / DAILY_RATE_DIVISOR;
+    interestResult.interestPurchase = interestPurchase;
+    interestResult.interestCash = interestCash;
+    interestResult.interestTransfer = interestTransfer;
+    interestResult.interestTopUp = 0;
+    interestResult.interestTotal = interestResult.interestPurchase + interestResult.interestCash + interestResult.interestTransfer;
+    if (interestResult.interestTotal > 0 && interestResult.interestTotal < billingTerms.minInterest) {
+        interestResult.interestTopUp = billingTerms.minInterest - interestResult.interestTotal;
+        interestResult.interestTotal = billingTerms.minInterest;
+    }
+    BigDecimal(18,0,HALF_UP) adbPurchase;
+    BigDecimal(18,0,HALF_UP) adbCash;
+    BigDecimal(18,0,HALF_UP) adbTransfer;
+    interestResult.adbPurchase = 0;
+    interestResult.adbCash = 0;
+    interestResult.adbTransfer = 0;
+    if (billingAccount.days > 0) {
+        adbPurchase = purchaseBase / billingAccount.days;
+        adbCash = (billingAccount.sumBilledCash + billingAccount.sumCycleCash) / billingAccount.days;
+        adbTransfer = (billingAccount.sumBilledTransfer + billingAccount.sumCycleTransfer) / billingAccount.days;
+        interestResult.adbPurchase = adbPurchase;
+        interestResult.adbCash = adbCash;
+        interestResult.adbTransfer = adbTransfer;
+    }
+}
+
+// Minimum payment, Reg Z 1026.7(b)(11): the greater of a floor and
+// interest + fees + a share of the principal, never more than the new balance.
+atomic calculate computeMinimumPayment(BillingBalance, BillingTerms, InterestResult, MinimumPayment) {
+    long principal = billingBalance.cyclePurchase + billingBalance.cycleCash + billingBalance.cycleTransfer
+        + billingBalance.billedPurchase + billingBalance.billedCash + billingBalance.billedTransfer;
+    minimumPayment.newBalance = principal + billingBalance.interest + billingBalance.fees + interestResult.interestTotal;
+    BigDecimal(18,0,HALF_UP) share;
+    share = principal * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR;
+    long wanted = billingBalance.interest + billingBalance.fees + interestResult.interestTotal + share;
+    if (wanted < billingTerms.minPaymentFloor) {
+        wanted = billingTerms.minPaymentFloor;
+    }
+    if (wanted > minimumPayment.newBalance) {
+        wanted = minimumPayment.newBalance;
+    }
+    if (wanted < 0) {
+        wanted = 0;
+    }
+    minimumPayment.minimumDue = wanted;
+}
+
+// Statement balances reconcile: previous balance + new charges + interest + fees
+// - payments = new balance. A feed that does not reconcile stops the close.
+atomic check checkActivityReconciles(BillingAccount, CycleClose, InterestResult, MinimumPayment) {
+    require(billingAccount.lastStatementBalance + cycleClose.purchases + cycleClose.cashAdvances + cycleClose.balanceTransfers
+        + billingAccount.cycleFees + interestResult.interestTotal - cycleClose.paymentsAndCredits == minimumPayment.newBalance,
+        RejectionCode.ACTIVITY_MISMATCH);
+}
+
+atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleClose, InterestResult, MinimumPayment) {
+    statement.accountId = billingAccount.accountId;
+    statement.cycleNo = billingAccount.cycleNo;
+    statement.statementOn = cycleClose.statementOn;
+    statement.daysInCycle = billingAccount.days;
+    statement.dueOn = cycleClose.statementOn + billingTerms.graceDays days;
+    statement.previousBalance = billingAccount.lastStatementBalance;
+    statement.purchases = cycleClose.purchases;
+    statement.cashAdvances = cycleClose.cashAdvances;
+    statement.balanceTransfers = cycleClose.balanceTransfers;
+    statement.paymentsAndCredits = cycleClose.paymentsAndCredits;
+    statement.interestPurchase = interestResult.interestPurchase;
+    statement.interestCash = interestResult.interestCash;
+    statement.interestTransfer = interestResult.interestTransfer;
+    statement.interestTopUp = interestResult.interestTopUp;
+    statement.interestTotal = interestResult.interestTotal;
+    statement.feesCharged = billingAccount.cycleFees;
+    statement.newBalance = minimumPayment.newBalance;
+    statement.minimumDue = minimumPayment.minimumDue;
+    statement.aprPurchaseBp = billingTerms.purchaseAprBp;
+    statement.aprCashBp = billingTerms.cashAprBp;
+    statement.aprTransferBp = billingTerms.transferAprBp;
+    statement.adbPurchase = interestResult.adbPurchase;
+    statement.adbCash = interestResult.adbCash;
+    statement.adbTransfer = interestResult.adbTransfer;
+    statement.graceApplied = interestResult.graceApplied;
+    statement.lateFeeIfLate = billingTerms.lateFeeFirst;
+    if (billingAccount.lastLateCycle > 0 && billingAccount.cycleNo - billingAccount.lastLateCycle <= 6) {
+        statement.lateFeeIfLate = billingTerms.lateFeeRepeat;
+    }
+    if (cycleClose.newYear) {
+        statement.ytdInterest = interestResult.interestTotal;
+        statement.ytdFees = billingAccount.cycleFees;
+    } else {
+        statement.ytdInterest = billingAccount.ytdInterest + interestResult.interestTotal;
+        statement.ytdFees = billingAccount.ytdFees + billingAccount.cycleFees;
+    }
+}
+
+atomic calculate rollCycle(BillingAccount, Statement, InterestResult) {
+    billingAccount.lastStatementId = statement.statementId;
+    billingAccount.lastStatementBalance = statement.newBalance;
+    billingAccount.lastMinimumDue = statement.minimumDue;
+    billingAccount.lastCycleRevolved = !interestResult.graceApplied;
+    billingAccount.ytdInterest = statement.ytdInterest;
+    billingAccount.ytdFees = statement.ytdFees;
+    billingAccount.cycleNo = billingAccount.cycleNo + 1;
+    billingAccount.days = 0;
+    billingAccount.sumBilledPurchase = 0;
+    billingAccount.sumCyclePurchase = 0;
+    billingAccount.sumBilledCash = 0;
+    billingAccount.sumCycleCash = 0;
+    billingAccount.sumBilledTransfer = 0;
+    billingAccount.sumCycleTransfer = 0;
+    billingAccount.cycleFees = 0;
+}
+
+// Fee rules, Reg Z 1026.52(b): the fee is the product configuration capped by the
+// safe-harbour amount (first or repeat violation within six cycles), and by the
+// dollar amount of the violation; one penalty fee per event; one over-limit fee
+// per cycle and only with the opt-in (1026.56).
+atomic check checkFeeAllowed(BillingAccount, FeeRequest) {
+    require(!feeRequest.sameEventFeeCharged, RejectionCode.MULTIPLE_PENALTY_FEES);
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        require(billingAccount.overLimitOptIn, RejectionCode.OVER_LIMIT_NOT_OPTED_IN);
+        require(billingAccount.lastOverLimitCycle != billingAccount.cycleNo, RejectionCode.OVER_LIMIT_FEE_ALREADY_CHARGED);
+    }
+}
+
+atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+    feeRequest.repeatViolation = false;
+    long last = billingAccount.lastLateCycle;
+    if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
+        last = billingAccount.lastReturnedCycle;
+    }
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        last = billingAccount.lastOverLimitCycle;
+    }
+    if (last > 0 && billingAccount.cycleNo - last <= 6) {
+        feeRequest.repeatViolation = true;
+    }
+    long amount = billingTerms.lateFeeFirst;
+    long cap = regulatoryLimits.firstFeeCap;
+    if (feeRequest.repeatViolation) {
+        amount = billingTerms.lateFeeRepeat;
+        cap = regulatoryLimits.repeatFeeCap;
+    }
+    if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
+        amount = billingTerms.returnedFeeFirst;
+        if (feeRequest.repeatViolation) {
+            amount = billingTerms.returnedFeeRepeat;
+        }
+    }
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        amount = billingTerms.overLimitFee;
+    }
+    if (amount > cap) {
+        amount = cap;
+    }
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        if (amount > feeRequest.overLimitAmount) {
+            amount = feeRequest.overLimitAmount;
+        }
+    } else {
+        if (amount > feeRequest.minimumDue) {
+            amount = feeRequest.minimumDue;
+        }
+    }
+    feeRequest.feeAmount = amount;
+}
+
+atomic check checkFeeDue(FeeRequest) {
+    require(feeRequest.feeAmount > 0, RejectionCode.NO_FEE_DUE);
+}
+
+atomic calculate recordFee(BillingAccount, FeeRequest) {
+    billingAccount.cycleFees = billingAccount.cycleFees + feeRequest.feeAmount;
+    billingAccount.ytdFees = billingAccount.ytdFees + feeRequest.feeAmount;
+    if (feeRequest.feeType == FeeType.LATE) {
+        billingAccount.lastLateCycle = billingAccount.cycleNo;
+    }
+    if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
+        billingAccount.lastReturnedCycle = billingAccount.cycleNo;
+    }
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        billingAccount.lastOverLimitCycle = billingAccount.cycleNo;
+    }
+}
+
+atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
+    require(statement.accountId == billingAccount.accountId && statement.statementId == billingAccount.lastStatementId, RejectionCode.STATEMENT_MISMATCH);
+    require(dueDateRun.processedOn >= statement.dueOn, RejectionCode.DUE_DATE_NOT_REACHED);
+}
+
+// Evaluated at the due date: how much of the last statement is still owed (fees
+// charged since the statement are not part of it), so whether it was paid in full
+// (grace period for the next cycle) and whether the minimum was met (late fee).
+atomic calculate evaluateDueDate(BillingAccount, BillingBalance, FeeRequest) {
+    long owed = billingBalance.billedPurchase + billingBalance.billedCash + billingBalance.billedTransfer
+        + billingBalance.interest + billingBalance.fees - billingAccount.cycleFees;
+    long paid = billingAccount.lastStatementBalance - owed;
+    billingAccount.graceRestored = owed <= 0;
+    feeRequest.feeType = FeeType.LATE;
+    feeRequest.minimumDue = billingAccount.lastMinimumDue;
+    feeRequest.sameEventFeeCharged = false;
+    feeRequest.feeAmount = 0;
+    if (paid >= billingAccount.lastMinimumDue) {
+        feeRequest.minimumDue = 0;
+    }
+}
+
+quantum update postInterest(InterestIncome, BillingBalance, InterestResult) {
+    interestIncome.total -> billingBalance.interest : interestResult.interestTotal;
+}
+
+quantum update postFee(FeeIncome, BillingBalance, FeeRequest) {
+    feeIncome.total -> billingBalance.fees : feeRequest.feeAmount;
+}
+
+quantum update rollPurchase(BillingBalance) {
+    billingBalance.cyclePurchase -> billingBalance.billedPurchase : billingBalance.cyclePurchase;
+}
+
+quantum update rollCash(BillingBalance) {
+    billingBalance.cycleCash -> billingBalance.billedCash : billingBalance.cycleCash;
+}
+
+quantum update rollTransfer(BillingBalance) {
+    billingBalance.cycleTransfer -> billingBalance.billedTransfer : billingBalance.cycleTransfer;
+}
+
+Scenario serial configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
+    findRegulatoryLimits;
+    checkLimitsAbsent;
+    stampLimits;
+    transaction {
+        insertRegulatoryLimits;
+    }
+}
+
+Scenario serial configureBillingTerms(BillingTerms, RegulatoryLimits, BookOpening) {
+    findRegulatoryLimits;
+    identify(regulatoryLimits);
+    findBillingTerms;
+    checkTermsAbsent;
+    checkTermsAgainstLimits;
+    stampTerms;
+    transaction {
+        insertBillingTerms;
+    }
+}
+
+Scenario serial openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
+    stampInterestIncome;
+    stampFeeIncome;
+    transaction {
+        insertInterestIncome;
+        insertFeeIncome;
+    }
+}
+
+Scenario serial openBillingAccount(BillingAccount, BillingBalance, BillingTerms, BookOpening) {
+    checkOpeningInput;
+    findBillingAccount;
+    checkAccountAbsent;
+    findBillingTerms;
+    identify(billingTerms);
+    checkAccountTerms;
+    initAccount;
+    stampBalance;
+    transaction {
+        insertBillingAccount;
+        insertBillingBalance;
+    }
+}
+
+Scenario serial captureDailyBalance(BillingAccount, BillingBalance, DayCapture, DailyCapture) {
+    findBillingAccount;
+    identify(billingAccount);
+    findBillingBalance;
+    identify(billingBalance);
+    findDayCapture;
+    checkDayNew;
+    captureBalances;
+    stampCapture;
+    transaction {
+        insertDayCapture;
+        updateBillingAccount;
+    }
+}
+
+Scenario serial closeCycle(BillingAccount, BillingBalance, BillingTerms, InterestIncome, Statement, CycleClose,
+        InterestResult, MinimumPayment) {
+    findBillingAccount;
+    identify(billingAccount);
+    findBillingBalance;
+    identify(billingBalance);
+    findBillingTerms;
+    identify(billingTerms);
+    findInterestIncome;
+    identify(interestIncome);
+    checkAccountTerms;
+    checkCycleEnded;
+    checkStatementAbsent;
+    computeInterest;
+    computeMinimumPayment;
+    checkActivityReconciles;
+    buildStatement;
+    rollCycle;
+    transaction {
+        postInterest bounds {
+            interestIncome.total: [null, null];
+        };
+        rollPurchase bounds {
+            billingBalance.cyclePurchase: [0, null];
+        };
+        rollCash bounds {
+            billingBalance.cycleCash: [0, null];
+        };
+        rollTransfer bounds {
+            billingBalance.cycleTransfer: [0, null];
+        };
+        insertStatement;
+        updateBillingAccount;
+    }
+}
+
+Scenario serial assessFee(BillingAccount, BillingBalance, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest) {
+    findBillingAccount;
+    identify(billingAccount);
+    findBillingBalance;
+    identify(billingBalance);
+    findBillingTerms;
+    identify(billingTerms);
+    findRegulatoryLimits;
+    identify(regulatoryLimits);
+    findFeeIncome;
+    identify(feeIncome);
+    checkAccountTerms;
+    checkFeeAllowed;
+    computeFee;
+    checkFeeDue;
+    recordFee;
+    transaction {
+        postFee bounds {
+            feeIncome.total: [null, null];
+        };
+        updateBillingAccount;
+    }
+}
+
+Scenario serial settleDueDate(BillingAccount, BillingBalance, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest, Statement, DueDateRun) {
+    findBillingAccount;
+    identify(billingAccount);
+    findStatement;
+    identify(statement);
+    findBillingBalance;
+    identify(billingBalance);
+    findBillingTerms;
+    identify(billingTerms);
+    findRegulatoryLimits;
+    identify(regulatoryLimits);
+    findFeeIncome;
+    identify(feeIncome);
+    checkAccountTerms;
+    checkDueReached;
+    evaluateDueDate;
+    computeFee;
+    if (feeRequest.feeAmount > 0) {
+        recordFee;
+        transaction {
+            postFee bounds {
+                feeIncome.total: [null, null];
+            };
+            updateBillingAccount;
+        }
+    } else {
+        transaction {
+            updateBillingAccount;
+        }
+    }
+}
