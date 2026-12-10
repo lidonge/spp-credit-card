@@ -12,67 +12,50 @@ Domains (see [the BIAN map](../docs/bian-map.md)): `cardproduct`, `cardaccount`,
 `carddevice`, `cardauth`, `cardledger` (P1), `cardbilling` (P2, branch p2-billing)
 and `cardpayment` (P2, below).
 
+## Cross-domain value moves (all P2 domains)
+
+All domains share one quantum store (`transactions { mode: LOCAL; }`, one `cardDb`). A domain
+that moves another domain's quanta declares a field-less role and plays it in its APP:
+
+```
+// model.spp                              // domain .app
+Role CardBalance;                         play CardBalance by cardledger.CardBalance {
+take Payment as CardBalance { mapsame; }      accountId = accountId; fees = fees; ...
+                                          }
+```
+
+The role is found with `findCardBalance by Payment;` and its quanta are ordinary endpoints of
+the domain's own quantum updates, so one update moves both spaces and is conservation-checked
+as a whole. Owners: `cardledger.CardBalance` (balance buckets, money space) and
+`cardaccount.CardLine` (credit line). In functional tests seed the owner's row with
+`given CardBalance "A1" { ... }` / `given CardLine "A1" { ... }` and fake the owner's read
+(`fake cardledger.findCardBalance returns { ... }`); the journal of a request is netted per
+position, so assert positions rather than single legs when one position takes several legs.
+
 ## cardpayment
 
-Payment receipt and clearing, allocation (12 CFR 1026.53), credit line
-restoration, returned payment reversal and credit balance refund (1026.11).
+Payment receipt and clearing, allocation (12 CFR 1026.53), credit line restoration, returned
+payment reversal and credit balance refund (1026.11).
 
 | Service | Kind | What it does |
 | --- | --- | --- |
-| `openPaymentClearing` | Scenario | Opens the issuer clearing position and the bank channel position |
-| `openPaymentAccount` | Scenario | Opens the credit balance quantum and its six-month watch for an account |
-| `applyPayment` | Scenario | Receives a payment, allocates it, clears it and restores the credit line |
-| `payBalance` | Scenario | Same, with the amount set to the whole balance (CardDemo COBIL00C) |
-| `reversePayment` | Scenario | Returned payment: the same transfers in the opposite direction; returns the minimum due before the return for the returned-payment fee |
+| `openPaymentClearing`, `openPaymentAccount` | Scenario | Issuer clearing position; per-account payment tally and credit-balance watch |
+| `applyPayment` | Scenario | Receives a payment, allocates it, and in one quantum update moves each bucket to clearing, the overpayment from the credit balance and used credit back to open to buy. `paymentRequest.wholeBalance` pays the whole balance (CardDemo COBIL00C) |
+| `reversePayment` | Scenario | Returned payment: the same transfers backwards; returns the minimum due before the return for the returned-payment fee (`cardbilling.assessFee`) |
 | `refundCreditBalance` | Scenario | Pays back a credit balance, on request or after six months |
 | `viewPayment` | Scenario (read only) | Reads one payment |
 | `allocatePayment` | calculate | The allocation rule |
 
-Allocation rule. The minimum still due (last statement minimum less what the
-statement balance already fell by) is the minimum portion; it is applied lowest
-APR first, which 1026.53 leaves to the issuer. The rest is applied highest APR
-first (1026.53(a)). Fees and interest bear the purchase APR; equal APRs go in the
-order fees, interest, purchases, cash advances, balance transfers; inside a
-segment billed balance is paid before open-cycle balance. What no bucket can
-take becomes a credit balance (owed to the cardholder).
+Allocation: the minimum still due (`lastMinimumDue` of cardbilling less the payments already
+counted toward that statement) is applied lowest APR first; the rest highest APR first. Fees and
+interest bear the purchase APR, so there are three segments (purchases with fees and interest,
+cash, transfers); ties go in that order; inside a segment fees, interest, billed, then open cycle.
+`PaymentAccount.paidOnStatement` (tagged with the statement id) is what cardbilling reads at the
+due date for "paid in full" (grace) and "minimum met" (late fee).
 
-Two money spaces meet in a payment. This domain owns the funds side: the transfers
-are `PaymentChannel.position -> PaymentClearing.position : amount` and
-`PaymentClearing.position -> PaymentCredit.balance : overpayment`; a returned payment and a
-refund run them backwards. The receivable side (the buckets of `cardbilling.BillingBalance`)
-is moved by the provider services `remitBuckets` and `restoreBuckets`, because a transfer
-needs both quanta in one domain. Money invariants: `PaymentClearing.position` equals the
-sum remitted from the buckets, and `PaymentChannel.position + PaymentClearing.position +
-PaymentCredit.balance = 0`. The credit line moves with `cardaccount.refundLine` (payment) and
-`chargeLine` (return, bound lifted: the account may end over limit).
-
-### Contract needed from other domains
-
-`cardbilling` (branch p2-billing) must add the hooks in
-[docs/contracts/cardbilling-payment-hooks.spp](../docs/contracts/cardbilling-payment-hooks.spp)
-(`RemittedBook`, `Remittance`, quantum updates `remitBuckets`, `restoreBuckets`) and a table for
-`RemittedBook`. `cardbilling.BillingAccount`, `BillingTerms` and `BillingBalance` fields as read by
-`cardpayment` are in its Reference declarations. The minimum payment, the due-date check and every
-fee (the returned-payment fee, 1026.52(b)) stay in `cardbilling`: after `reversePayment` the front
-end calls `cardbilling.assessFee` with the returned `minimumDueBeforeReturn`. Without the hooks the
-domain does not compile; the functional tests need them too.
-
-### Open questions
-
-* Basic: an entity with a Date column cannot be updated after its insert in an earlier request
-  (`PERSISTENCE_VERSION_CONFLICT`; same as the cardaccount limit change). `cardpayment` avoids
-  updating dated rows (returned payments are an append-only `PaymentReturn`; the credit watch keeps
-  year * 12 + month and day as integers).
-* Faked quantum providers in functional tests need at least one transfer (amount 0 is enough), and
-  the journal of a request is netted, so an intermediate leg cannot be asserted.
-* Credit balance sign: owed to the cardholder is positive in `PaymentCredit.balance`, not negative as
-  in the BIAN map (it sits in the funds space, not in the receivable space).
-* `cardbilling` does not yet charge interest and fees to the credit line (`used`); a payment
-  restores the line for every bucket, so those charges must reach `cardaccount.chargeLine`.
-* Crediting on the day of receipt and the 5 p.m. cut-off (1026.10) are not built.
-
-Empty in P0. P1 adds the first domains (`cardproduct`, `cardaccount`,
-`carddevice`, `cardauth`, `cardledger`); see [the BIAN map](../docs/bian-map.md).
+Open: crediting on the day of receipt and the 5 p.m. cut-off (1026.10); the deferred-interest
+exception of 1026.53(b). Date workarounds (`creditSinceMonth`/`Day`, append-only
+`PaymentReturn`) go when the Basic Date-update fix is on Basic main.
 
 ## P2: disputes and delinquency (`carddispute`, `carddelinquency`)
 

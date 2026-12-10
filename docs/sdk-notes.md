@@ -27,3 +27,15 @@ Minimal repro (one domain, one application, PHY copied from cardaccount.phy with
 Affected here: updateCardAccount, updatePendingAuthorization, updateCard, updateCardTransaction.
 The tests that exercise them are parked in spp/tests/pending/*.pending (not staged by
 stage-tests.py); rename to .spptest once the SDK is fixed. No SDK change was made.
+
+## Cross-domain quantum transfers (P2 integration, 2026-12-10)
+
+Basic main does support them in the single-process deployment: a consumer domain declares a
+field-less `Role`, plays it in its APP from the owner entity (`play R by owner.Entity { ... }`,
+every quantum field and the key mapped), and uses the role's quanta as endpoints of its own
+quantum updates. Endpoints of all domains resolve to the one LOCAL JDBC quantum store, so one
+update is one conservation check. The earlier finding "external quantum attributes belong to
+their provider domain" applies to a `Reference` with quantum fields, not to a played role.
+Test-tool limits found: a unit test cannot seed the owner's row of a played position
+(`given Entity key` is functional-only), so quantum updates over played roles are tested in
+functional tests; the owner's read must be faked; the journal of a request is netted per position.

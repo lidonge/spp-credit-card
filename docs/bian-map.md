@@ -112,11 +112,28 @@ account with an over-limit opt-in (RZ §1026.56).
 | `NetworkSettlement.position` | issuer | Net amount owed to (negative) or by the card network |
 | `PaymentClearing.position` | issuer | Funds received from (or refunded to) cardholders, not yet swept |
 | `IssuerFunding.position` | issuer | Issuer's own funding account used to settle with the network |
-| `CardBalance.cyclePrincipal[segment]` | card account | Principal posted in the open cycle, per balance segment |
-| `CardBalance.billedPrincipal[segment]` | card account | Principal on the last statement, per segment |
+| `CardBalance.cycle<Segment>` (`cyclePurchase`, `cycleCash`, `cycleTransfer`) | card account | Principal posted in the open cycle, per balance segment |
+| `CardBalance.billed<Segment>` (`billedPurchase`, `billedCash`, `billedTransfer`) | card account | Principal on the last statement, per segment |
 | `CardBalance.interest` | card account | Billed and unbilled interest |
 | `CardBalance.fees` | card account | Billed and unbilled fees |
 | `CardBalance.creditBalance` | card account | Overpayment owed to the cardholder, held as a negative amount |
+
+`CardBalance` is defined once, in `cardledger`. Every other domain that moves a
+bucket (cardbilling, cardpayment, carddispute, carddelinquency, cardrewards)
+declares a field-less `Role CardBalance;` and plays it in its APP
+(`play CardBalance by cardledger.CardBalance { ... }`); the credit line is played the
+same way from `cardaccount.CardLine`. With the one quantum store, a business event
+is then one quantum update in the consumer domain that moves its own quanta and the
+played ones together, for example a payment:
+
+```spp
+quantum update receivePayment(Payment, PaymentClearing, CardBalance, CardLine) {
+    cardBalance.fees -> paymentClearing.position : payment.toFees;
+    // ... one line per bucket, then the overpayment
+    cardBalance.creditBalance -> paymentClearing.position : payment.toCredit;
+    cardLine.used -> cardLine.available : payment.amount - payment.toCredit;
+}
+```
 | `InterestIncome.total`, `FeeIncome.total` | issuer | Earned interest and fees |
 | `DisputeSuspense.position` | issuer | Provisional credits given during a dispute |
 | `DisputeSuspense.networkRecoverable` | issuer | Credit confirmed to the cardholder and claimed from the network by chargeback, until clearing settles it (P4) |

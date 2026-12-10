@@ -60,30 +60,29 @@ or returned payment, the amount over the limit for an over-limit fee. One penalt
 fee per event (`sameEventFeeCharged` rejects), one over-limit fee per cycle, only
 with the opt-in (1026.56).
 
+## Minimum payment
+
+One formula, in `computeMinimumPayment`, configured per product in `BillingTerms`:
+`minPaymentPlusCharges = true` gives `pct * principal + interest + fees`, `false` gives
+`pct * whole new balance`; then at least `minPaymentFloor`, at most the new balance, never
+below 0. cardpayment reads the result (`lastMinimumDue`); it does not recompute it.
+
+`settleDueDate` reads the payments counted toward the statement from
+`cardpayment.PaymentAccount` (`paidOnStatement`, tagged with the statement id): paid >=
+statement balance restores grace, paid < minimum makes the late fee due. (Before the
+integration this was derived from the remaining billed buckets, which missed payments
+allocated to open-cycle buckets.)
+
 ## Postings
 
-All in one transaction per scenario.
+All in one quantum update per event, over the played `CardBalance` (cardledger) and
+`CardLine` (cardaccount); see spp/README.md.
 
-| Event | Money space | Credit-line space |
+| Event | Quantum update | Transfers |
 | --- | --- | --- |
-| Interest I | `InterestIncome.total -> BillingBalance.interest : I` | `CardAccount.available -> used : I` (bound lifted) |
-| Fee F | `FeeIncome.total -> BillingBalance.fees : F` | `CardAccount.available -> used : F` (bound lifted) |
-| Cycle close | `cycle<Bucket> -> billed<Bucket> : whole bucket` (purchase, cash, transfer) | none |
-
-The credit-line transfer is a bound `chargeLine` call to `cardaccount`
-(`Reference CardAccount`, `Reference LineMove`, as `cardledger` does); in the
-functional tests it is faked.
-
-## Contracts needed from other domains
-
-* `cardledger` / `cardpayment` post purchases, cash and transfers into
-  `BillingBalance.cycle<Bucket>` and payments out of `billed<Bucket>`
-  (bucket quanta declared here: `cyclePurchase`, `cycleCash`, `cycleTransfer`,
-  `billedPurchase`, `billedCash`, `billedTransfer`, `interest`, `fees`). `cardledger`
-  today has one `CardBalance.cyclePrincipal`; the segmented quanta are the
-  bian-map `cyclePrincipal[segment]` and need to be unified (open question).
-* A front end feeds `closeCycle` the cycle's activity totals and calls
-  `captureDailyBalance` every day, `settleDueDate` on the due date.
+| Interest I | `postInterest` | `InterestIncome.total -> CardBalance.interest : I`; `CardLine.available -> used : I` (bound lifted) |
+| Fee F | `postFee` | `FeeIncome.total -> CardBalance.fees : F`; `CardLine.available -> used : F` (bound lifted) |
+| Cycle close | `billBuckets` | `cycle<Segment> -> billed<Segment>` for purchase, cash, transfer |
 
 ## Platform finding
 
