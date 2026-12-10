@@ -1,0 +1,49 @@
+// Blocked by the Basic SDK Date-update defect, see docs/sdk-notes.md. Rename to .spptest to run. Not yet run.
+domain cardledger;
+application cardplatform;
+
+fixture postedPurchase {
+    request openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request openNetworkPosition { networkSettlement = { networkId = "NET1" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A1"; expiresOn = "2029-12-01" }
+    fake cardaccount.findCardAccount returns { accountId = "A1" }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 5000; held = 0; used = 0 }
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardLine.available"; to = "cardLine.used"; amount = 700 }] }
+    given CardLine "A1" { accountId = "A1"; available = 5000 }
+    request postTransaction {
+        cardTransaction = { txnId = "T1"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5411"; amount = 700; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+}
+
+test "Reversing a purchase gives the balance back" scenario reverseTransaction {
+    use postedPurchase;
+    fake cardaccount.refundLine returns { transfers = [{ from = "cardLine.used"; to = "cardLine.available"; amount = 700 }] }
+    request { cardTransaction = { txnId = "T1" }; cardAccount = { accountId = "A1" }; cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" } }
+    expect accepted;
+    expect CardBalance "A1".cyclePrincipal == 0;
+    expect reply.cardTransaction.status == REVERSED;
+}
+
+test "A reversed transaction cannot be reversed again" scenario reverseTransaction {
+    use postedPurchase;
+    fake cardaccount.refundLine returns { transfers = [{ from = "cardLine.used"; to = "cardLine.available"; amount = 700 }] }
+    request { cardTransaction = { txnId = "T1" }; cardAccount = { accountId = "A1" }; cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" } }
+    expect accepted;
+    request { cardTransaction = { txnId = "T1" }; cardAccount = { accountId = "A1" }; cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" } }
+    expect rejected TRANSACTION_NOT_POSTED;
+}
+
+test "An existing transaction type is updated" scenario maintainTransactionType {
+    request { transactionType = { typeCode = "01" }; typeChange = { description = "Purchase"; changedOn = "2026-12-01" } }
+    expect accepted;
+    request { transactionType = { typeCode = "01" }; typeChange = { description = "Retail purchase"; changedOn = "2026-12-02" } }
+    expect accepted;
+    expect TransactionType "01".description == "Retail purchase";
+}
