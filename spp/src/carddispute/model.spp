@@ -1,0 +1,468 @@
+domain carddispute;
+
+// Billing error and unauthorized use disputes, Regulation Z 12 CFR 1026.13 and 1026.12(b).
+// Amounts are minor units; a rate is in basis points per year.
+
+Enum DisputeKind { BILLING_ERROR, UNAUTHORIZED_USE }
+Enum DisputeReason {
+    UNAUTHORIZED_EXTENSION,
+    WRONG_AMOUNT_OR_PARTY,
+    NOT_ACCEPTED_OR_DELIVERED,
+    PAYMENT_OR_CREDIT_NOT_REFLECTED,
+    COMPUTATION_ERROR
+}
+Enum DisputeStatus { OPEN, ACKNOWLEDGED, WON, PARTIALLY_WON, LOST }
+
+Enum RejectionCode {
+    DISPUTE_ID_REQUIRED,
+    AMOUNT_NOT_POSITIVE,
+    DISPUTE_EXISTS,
+    TRANSACTION_NOT_FOUND,
+    TRANSACTION_ACCOUNT_MISMATCH,
+    TRANSACTION_NOT_POSTED,
+    AMOUNT_ABOVE_TRANSACTION,
+    NOTICE_BEFORE_STATEMENT,
+    NOTICE_TOO_LATE,
+    NEXT_STATEMENT_NOT_AFTER_NOTICE,
+    DISPUTE_NOT_OPEN,
+    ACKNOWLEDGED_BEFORE_NOTICE,
+    CREDIT_ABOVE_PROVISIONAL,
+    RESOLVED_BEFORE_NOTICE,
+    CHARGEBACK_ALREADY_RAISED,
+    NETWORK_CASE_REQUIRED,
+    PROVISIONAL_CREDIT_NOT_POSSIBLE
+}
+
+// Contract with cardbilling (see spp/README.md): cardbilling owns every quantum these legs touch and hosts each
+// transfer, because a quantum update can only move value between quanta of one domain.
+Reference BilledBalance from cardbilling.BilledBalance {
+    business("Card account number") String accountId;
+    quantum long billedPrincipal;
+    quantum long interest;
+    quantum long fees;
+}
+
+Reference IssuerIncome from cardbilling.IssuerIncome {
+    business("Income book identifier") String incomeId;
+    quantum long interestTotal;
+    quantum long feeTotal;
+}
+
+Reference DisputeSuspense from cardbilling.DisputeSuspense {
+    business("Suspense book identifier") String suspenseId;
+    quantum long position;
+    quantum long networkRecoverable;
+    quantum long absorbed;
+}
+
+Reference BookMove from cardbilling.BookMove {
+    long amount;
+}
+
+Enum TxnStatus { POSTED, REVERSED, REJECTED }
+
+Reference CardTransaction from cardledger.CardTransaction {
+    business("Transaction identifier") String txnId;
+    business("Account the transaction is posted to") String accountId;
+    long amount;
+    TxnStatus status;
+}
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    quantum long available;
+    quantum long held;
+    quantum long used;
+}
+
+Reference LineMove from cardaccount.LineMove {
+    long amount;
+}
+
+Entity DisputeCase {
+    business("Dispute case number") String disputeId;
+    business("Account the disputed charge is billed to") String accountId;
+    business("Disputed transaction") String txnId;
+    DisputeKind kind;
+    DisputeReason reason;
+    business("Amount the cardholder disputes") long disputedAmount;
+    business("Date of the first periodic statement that reflects the error") Date statementOn;
+    business("Date the creditor received the written notice") Date noticeReceivedOn;
+    business("Next statement date after the notice, opens the two billing cycles") Date nextStatementOn;
+    business("Finance charges already billed on the disputed amount when the notice arrived") long relatedInterest;
+    business("Fees already billed on the disputed amount when the notice arrived") long relatedFees;
+    business("Cardholder liability for unauthorized use, kept on the account") long cardholderLiability;
+    business("Amount moved to the dispute suspense as provisional credit") long provisionalAmount;
+    Date acknowledgeBy;
+    Date resolveBy;
+}
+
+// Mutable part of a case. It holds no Date: in the Basic test repository a row that has a Date and is updated fails
+// with PERSISTENCE_VERSION_CONFLICT, so dates live in the insert-only DisputeCase and DisputeOutcome.
+Entity DisputeState {
+    business("Dispute case number") String disputeId;
+    DisputeStatus status;
+    business("The acknowledgement went out after the 30 days") boolean acknowledgedLate;
+    business("A chargeback was raised against the acquirer") boolean chargebackRaised;
+    business("Case reference of the chargeback") String chargebackCaseId;
+}
+
+// Written once, when the case is resolved.
+Entity DisputeOutcome {
+    business("Dispute case number") String disputeId;
+    Date resolvedOn;
+    business("Last day the cardholder can pay a re-debit without further finance charges") Date repayBy;
+    business("Part of the provisional credit the cardholder keeps") long creditedAmount;
+    business("Finance charge billed on the re-debited amount") long financeChargeBilled;
+    business("Amount the creditor may not collect because it missed a deadline") long forfeited;
+}
+
+Contract LiabilityTerms {
+    business("Accepted card, notice of liability given and a means to identify the user (1026.12(b)(2))") boolean conditionsMet;
+    business("Use happened after the cardholder notified the issuer") boolean usedAfterNotice;
+    business("Cap on cardholder liability, minor units; zero means the regulatory 50.00") long cap;
+}
+
+Contract Acknowledgement { Date acknowledgedOn; }
+
+Contract ChargebackFiling {
+    business("Case reference the acquirer or network assigned to the chargeback") String networkCaseId;
+}
+
+Contract Resolution {
+    Date resolvedOn;
+    business("Part of the provisional credit confirmed to the cardholder") long creditedAmount;
+    business("Annual rate in basis points that applied to the disputed amount") long aprBps;
+    business("Provisional credit the cardholder does not keep") long upheld;
+    long daysOpen;
+    long financeCharge;
+    business("A deadline of 1026.13(c) was missed") boolean late;
+    long forfeitedPrincipal;
+    long forfeitedCharge;
+    business("Principal put back on the billed balance") long reDebit;
+    business("Finance charge billed on the re-debit") long chargeToBill;
+    business("Credited amount recovered from the network through a chargeback") long toNetwork;
+    business("Amount the issuer absorbs") long absorbed;
+    long creditedInterest;
+    long creditedFees;
+    long creditedLine;
+    long chargeLine;
+}
+
+atomic update chargeLine(CardAccount, LineMove);
+
+atomic update refundLine(CardAccount, LineMove);
+
+atomic check checkOpeningInput(DisputeCase) {
+    require(disputeCase.disputeId != BLANK, RejectionCode.DISPUTE_ID_REQUIRED);
+    require(disputeCase.disputedAmount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkOutcomeAbsent(DisputeOutcome) {
+    require(!disputeOutcome, RejectionCode.DISPUTE_NOT_OPEN);
+}
+
+atomic check checkDisputeAbsent(DisputeCase) {
+    require(!disputeCase, RejectionCode.DISPUTE_EXISTS);
+}
+
+atomic check checkTransaction(DisputeCase, CardTransaction) {
+    require(cardTransaction, RejectionCode.TRANSACTION_NOT_FOUND);
+    require(cardTransaction.accountId == disputeCase.accountId, RejectionCode.TRANSACTION_ACCOUNT_MISMATCH);
+    require(cardTransaction.status == TxnStatus.POSTED, RejectionCode.TRANSACTION_NOT_POSTED);
+    require(disputeCase.disputedAmount <= cardTransaction.amount, RejectionCode.AMOUNT_ABOVE_TRANSACTION);
+}
+
+// 1026.13(b)(1): the notice must reach the creditor no later than 60 days after it sent the first statement that
+// reflects the error. 1026.13(c)(1) and (c)(2) set the two deadlines below.
+atomic check checkNoticeWindow(DisputeCase) {
+    require(disputeCase.noticeReceivedOn >= disputeCase.statementOn, RejectionCode.NOTICE_BEFORE_STATEMENT);
+    require(disputeCase.noticeReceivedOn <= disputeCase.statementOn + 60 days, RejectionCode.NOTICE_TOO_LATE);
+    require(disputeCase.nextStatementOn > disputeCase.noticeReceivedOn, RejectionCode.NEXT_STATEMENT_NOT_AFTER_NOTICE);
+}
+
+// Acknowledge within 30 days of receipt. Resolve within two complete billing cycles after the notice, and at most 90
+// days. The two cycles are counted from the next statement date.
+atomic calculate planDeadlines(DisputeCase) {
+    disputeCase.acknowledgeBy = disputeCase.noticeReceivedOn + 30 days;
+    Date byCycles = disputeCase.nextStatementOn + 2 months;
+    Date byDays = disputeCase.noticeReceivedOn + 90 days;
+    if (byCycles < byDays) {
+        disputeCase.resolveBy = byCycles;
+    } else {
+        disputeCase.resolveBy = byDays;
+    }
+}
+
+// 1026.12(b): liability for unauthorized use is at most 50.00 (the cap in LiabilityTerms overrides it for issuers that
+// choose a lower figure) and zero unless the conditions of (b)(2) are met; zero for use after notice to the issuer.
+// A billing error is not unauthorized use: nothing stays with the cardholder.
+atomic calculate planLiability(DisputeCase, DisputeState, LiabilityTerms) {
+    long cap = 5000;
+    disputeCase.cardholderLiability = 0;
+    if (disputeCase.kind == DisputeKind.UNAUTHORIZED_USE) {
+        if (liabilityTerms.cap > 0) {
+            cap = liabilityTerms.cap;
+        }
+        if (liabilityTerms.conditionsMet && !liabilityTerms.usedAfterNotice) {
+            disputeCase.cardholderLiability = min(cap, disputeCase.disputedAmount);
+        }
+    }
+    disputeCase.provisionalAmount = disputeCase.disputedAmount - disputeCase.cardholderLiability;
+    disputeState.disputeId = disputeCase.disputeId;
+    disputeState.status = DisputeStatus.OPEN;
+    disputeState.acknowledgedLate = false;
+    disputeState.chargebackRaised = false;
+}
+
+atomic calculate prepareProvisionalMove(DisputeCase, BookMove) {
+    bookMove.amount = disputeCase.provisionalAmount;
+}
+
+atomic calculate prepareProvisionalLine(DisputeCase, LineMove) {
+    lineMove.amount = disputeCase.provisionalAmount;
+}
+
+atomic check checkAcknowledgeable(DisputeCase, DisputeState, Acknowledgement) {
+    require(disputeState.status == DisputeStatus.OPEN, RejectionCode.DISPUTE_NOT_OPEN);
+    require(acknowledgement.acknowledgedOn >= disputeCase.noticeReceivedOn, RejectionCode.ACKNOWLEDGED_BEFORE_NOTICE);
+}
+
+atomic calculate applyAcknowledgement(DisputeCase, DisputeState, Acknowledgement) {
+    disputeState.acknowledgedLate = acknowledgement.acknowledgedOn > disputeCase.acknowledgeBy;
+    disputeState.status = DisputeStatus.ACKNOWLEDGED;
+}
+
+atomic check checkChargebackFiling(DisputeState, ChargebackFiling) {
+    require(disputeState.status == DisputeStatus.OPEN || disputeState.status == DisputeStatus.ACKNOWLEDGED, RejectionCode.DISPUTE_NOT_OPEN);
+    require(chargebackFiling.networkCaseId != BLANK, RejectionCode.NETWORK_CASE_REQUIRED);
+    require(!disputeState.chargebackRaised, RejectionCode.CHARGEBACK_ALREADY_RAISED);
+}
+
+atomic calculate applyChargebackFiling(DisputeState, ChargebackFiling) {
+    disputeState.chargebackRaised = true;
+    disputeState.chargebackCaseId = chargebackFiling.networkCaseId;
+}
+
+atomic check checkResolvable(DisputeCase, DisputeState, Resolution) {
+    require(disputeState.status == DisputeStatus.OPEN || disputeState.status == DisputeStatus.ACKNOWLEDGED, RejectionCode.DISPUTE_NOT_OPEN);
+    require(resolution.resolvedOn >= disputeCase.noticeReceivedOn, RejectionCode.RESOLVED_BEFORE_NOTICE);
+    require(resolution.creditedAmount >= 0 && resolution.creditedAmount <= disputeCase.provisionalAmount, RejectionCode.CREDIT_ABOVE_PROVISIONAL);
+}
+
+// Resolution, 1026.13(e) and (g). Worked example (see the tests): provisional credit P = 12000, credited W = 0, so
+// the upheld part U = 12000; open 30 days at 24.00% (2400 bp): finance charge F = U * 2400 * 30 / (10000 * 365)
+// = 864000000 / 3650000 = 236 (rounded down). A missed deadline (1026.13(f)) forfeits U + F up to 50.00, applied to
+// the principal first; the forfeited part is not collected and the issuer absorbs it.
+// A confirmed credit W also gives back the finance charges and fees billed on the disputed amount, pro rata W / P.
+atomic calculate planResolution(DisputeCase, DisputeState, Resolution) {
+    resolution.upheld = disputeCase.provisionalAmount - resolution.creditedAmount;
+    resolution.daysOpen = (resolution.resolvedOn - disputeCase.noticeReceivedOn) / 1 day;
+    resolution.financeCharge = resolution.upheld * resolution.aprBps * resolution.daysOpen / 3650000;
+    boolean ackMissed = disputeState.status == DisputeStatus.OPEN && resolution.resolvedOn > disputeCase.acknowledgeBy;
+    resolution.late = ackMissed || disputeState.acknowledgedLate || resolution.resolvedOn > disputeCase.resolveBy;
+    resolution.forfeitedPrincipal = 0;
+    resolution.forfeitedCharge = 0;
+    if (resolution.late) {
+        long forfeit = min(5000, resolution.upheld + resolution.financeCharge);
+        resolution.forfeitedPrincipal = min(forfeit, resolution.upheld);
+        resolution.forfeitedCharge = forfeit - resolution.forfeitedPrincipal;
+    }
+    resolution.reDebit = resolution.upheld - resolution.forfeitedPrincipal;
+    resolution.chargeToBill = resolution.financeCharge - resolution.forfeitedCharge;
+    resolution.toNetwork = 0;
+    if (disputeState.chargebackRaised) {
+        resolution.toNetwork = resolution.creditedAmount;
+    }
+    resolution.absorbed = resolution.creditedAmount - resolution.toNetwork + resolution.forfeitedPrincipal;
+    resolution.creditedInterest = 0;
+    resolution.creditedFees = 0;
+    if (disputeCase.provisionalAmount > 0) {
+        resolution.creditedInterest = disputeCase.relatedInterest * resolution.creditedAmount / disputeCase.provisionalAmount;
+        resolution.creditedFees = disputeCase.relatedFees * resolution.creditedAmount / disputeCase.provisionalAmount;
+    }
+    resolution.creditedLine = resolution.creditedInterest + resolution.creditedFees;
+    resolution.chargeLine = resolution.reDebit + resolution.chargeToBill;
+}
+
+atomic calculate applyResolution(DisputeCase, DisputeState, DisputeOutcome, Resolution) {
+    disputeOutcome.disputeId = disputeCase.disputeId;
+    disputeOutcome.resolvedOn = resolution.resolvedOn;
+    disputeOutcome.creditedAmount = resolution.creditedAmount;
+    disputeOutcome.financeChargeBilled = resolution.chargeToBill;
+    disputeOutcome.forfeited = resolution.forfeitedPrincipal + resolution.forfeitedCharge;
+    if (resolution.upheld == 0) {
+        disputeState.status = DisputeStatus.WON;
+    } else if (resolution.creditedAmount == 0) {
+        disputeState.status = DisputeStatus.LOST;
+        disputeOutcome.repayBy = resolution.resolvedOn + 10 days;
+    } else {
+        disputeState.status = DisputeStatus.PARTIALLY_WON;
+        disputeOutcome.repayBy = resolution.resolvedOn + 10 days;
+    }
+}
+
+atomic calculate prepareResolutionChargeLine(Resolution, LineMove) {
+    lineMove.amount = resolution.chargeLine;
+}
+
+atomic calculate prepareResolutionRefundLine(Resolution, LineMove) {
+    lineMove.amount = resolution.creditedLine;
+}
+
+// Legs hosted by cardbilling (it owns the billed balance, the issuer income books and the dispute suspense book).
+// Provisional credit: the disputed principal leaves the billed balance, so it is not due, not in the minimum payment
+// and earns no interest while the dispute is open (1026.13(d)(1)).
+atomic update holdDisputedPrincipal(BilledBalance, DisputeSuspense, BookMove);
+
+atomic update recoverFromNetwork(DisputeSuspense, BookMove);
+
+atomic update absorbDisputeLoss(DisputeSuspense, BookMove);
+
+atomic update redebitDisputedPrincipal(BilledBalance, DisputeSuspense, BookMove);
+
+atomic update billDisputeInterest(BilledBalance, IssuerIncome, BookMove);
+
+atomic update creditDisputeInterest(BilledBalance, IssuerIncome, BookMove);
+
+atomic update creditDisputeFees(BilledBalance, IssuerIncome, BookMove);
+
+atomic calculate moveNetwork(Resolution, BookMove) {
+    bookMove.amount = resolution.toNetwork;
+}
+
+atomic calculate moveAbsorbed(Resolution, BookMove) {
+    bookMove.amount = resolution.absorbed;
+}
+
+atomic calculate moveReDebit(Resolution, BookMove) {
+    bookMove.amount = resolution.reDebit;
+}
+
+atomic calculate moveCharge(Resolution, BookMove) {
+    bookMove.amount = resolution.chargeToBill;
+}
+
+atomic calculate moveCreditedInterest(Resolution, BookMove) {
+    bookMove.amount = resolution.creditedInterest;
+}
+
+atomic calculate moveCreditedFees(Resolution, BookMove) {
+    bookMove.amount = resolution.creditedFees;
+}
+
+Scenario serial openDispute(DisputeCase, DisputeState, CardTransaction, BilledBalance, DisputeSuspense, CardAccount, LiabilityTerms,
+        BookMove, LineMove) {
+    checkOpeningInput;
+    findDisputeCase;
+    checkDisputeAbsent;
+    findCardTransaction;
+    checkTransaction;
+    checkNoticeWindow;
+    findBilledBalance;
+    identify(billedBalance);
+    findDisputeSuspense;
+    identify(disputeSuspense);
+    findCardAccount;
+    identify(cardAccount);
+    planDeadlines;
+    planLiability;
+    prepareProvisionalMove;
+    prepareProvisionalLine;
+    transaction {
+        insertDisputeCase;
+        insertDisputeState;
+        holdDisputedPrincipal bounds {
+            billedBalance.billedPrincipal: [0, null];
+        };
+        refundLine bounds {
+            cardAccount.used: [0, null];
+        };
+    }
+}
+
+Scenario serial acknowledgeDispute(DisputeCase, DisputeState, Acknowledgement) {
+    findDisputeCase;
+    identify(disputeCase);
+    findDisputeState;
+    identify(disputeState);
+    checkAcknowledgeable;
+    applyAcknowledgement;
+    transaction {
+        updateDisputeState;
+    }
+}
+
+Scenario serial raiseChargeback(DisputeState, ChargebackFiling) {
+    findDisputeState;
+    identify(disputeState);
+    checkChargebackFiling;
+    applyChargebackFiling;
+    transaction {
+        updateDisputeState;
+    }
+}
+
+Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, BilledBalance, IssuerIncome, DisputeSuspense, CardAccount,
+        BookMove, LineMove) {
+    findDisputeCase;
+    identify(disputeCase);
+    findDisputeState;
+    identify(disputeState);
+    findDisputeOutcome;
+    checkOutcomeAbsent;
+    checkResolvable;
+    findBilledBalance;
+    identify(billedBalance);
+    findIssuerIncome;
+    identify(issuerIncome);
+    findDisputeSuspense;
+    identify(disputeSuspense);
+    findCardAccount;
+    identify(cardAccount);
+    planResolution;
+    applyResolution;
+    transaction {
+        insertDisputeOutcome;
+        updateDisputeState;
+        moveNetwork;
+        recoverFromNetwork bounds {
+            disputeSuspense.position: [0, null];
+        };
+        moveAbsorbed;
+        absorbDisputeLoss bounds {
+            disputeSuspense.position: [0, null];
+        };
+        moveReDebit;
+        redebitDisputedPrincipal bounds {
+            disputeSuspense.position: [0, null];
+        };
+        moveCharge;
+        billDisputeInterest bounds {
+            issuerIncome.interestTotal: [null, null];
+        };
+        moveCreditedInterest;
+        creditDisputeInterest bounds {
+            billedBalance.interest: [0, null];
+        };
+        moveCreditedFees;
+        creditDisputeFees bounds {
+            billedBalance.fees: [0, null];
+        };
+        prepareResolutionChargeLine;
+        chargeLine bounds {
+            cardAccount.available: [null, null];
+        };
+        prepareResolutionRefundLine;
+        refundLine bounds {
+            cardAccount.used: [0, null];
+        };
+    }
+}
+
+readonly Scenario serial viewDispute(DisputeCase, DisputeState) {
+    findDisputeCase;
+    identify(disputeCase);
+    findDisputeState;
+    identify(disputeState);
+}
