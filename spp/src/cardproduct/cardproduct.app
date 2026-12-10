@@ -1,0 +1,35 @@
+domain cardproduct;
+
+application cardplatform {
+    environment testing {
+        deploy cardproduct;
+        deploy cardaccount;
+        deploy carddevice;
+        deploy cardauth;
+        deploy cardledger;
+        transactions {
+            mode: LOCAL;
+            resource: cardDb;
+        }
+    }
+}
+
+header requestContext {
+    unique String globalSerialNumber;
+    String callerId;
+}
+
+header responseContext {
+    String status(Default = "OK");
+}
+
+tables entities {
+    table CARD_PRODUCT(CardProduct) {
+        primarykey(CardProduct.productCode);
+    }
+}
+
+scope {
+    local(in requestContext, out responseContext) {
+    }
+}

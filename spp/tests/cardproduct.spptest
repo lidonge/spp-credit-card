@@ -1,0 +1,52 @@
+domain cardproduct;
+application cardplatform;
+
+test "A product is registered and priced per segment" scenario registerCardProduct {
+    request {
+        cardProduct = {
+            productCode = "GOLD";
+            name = "Gold revolving";
+            purchaseAprBp = 1999;
+            cashAprBp = 2499;
+            graceDays = 25;
+            annualFee = 9500;
+            defaultCreditLimit = 500000
+        };
+        productRegistration = { effectiveFrom = "2026-12-01" }
+    }
+    expect accepted;
+    request priceCardProduct {
+        cardProduct = { productCode = "GOLD" };
+        pricingRequest = { segment = CASH }
+    }
+    expect accepted;
+    expect reply.pricingTerms.aprBp == 2499;
+    expect reply.pricingTerms.graceDays == 0;
+    request priceCardProduct {
+        cardProduct = { productCode = "GOLD" };
+        pricingRequest = { segment = PURCHASE }
+    }
+    expect reply.pricingTerms.aprBp == 1999;
+    expect reply.pricingTerms.graceDays == 25;
+}
+
+test "A duplicate product code is rejected" scenario registerCardProduct {
+    request {
+        cardProduct = { productCode = "BASIC"; name = "Basic"; purchaseAprBp = 2199; cashAprBp = 2599; graceDays = 21; annualFee = 0; defaultCreditLimit = 100000 };
+        productRegistration = { effectiveFrom = "2026-12-01" }
+    }
+    expect accepted;
+    request {
+        cardProduct = { productCode = "BASIC"; name = "Basic"; purchaseAprBp = 2199; cashAprBp = 2599; graceDays = 21; annualFee = 0; defaultCreditLimit = 100000 };
+        productRegistration = { effectiveFrom = "2026-12-01" }
+    }
+    expect rejected PRODUCT_EXISTS;
+}
+
+test "An APR above 100 percent is rejected" scenario registerCardProduct {
+    request {
+        cardProduct = { productCode = "X"; name = "X"; purchaseAprBp = 10001; cashAprBp = 0; graceDays = 0; annualFee = 0; defaultCreditLimit = 1 };
+        productRegistration = { effectiveFrom = "2026-12-01" }
+    }
+    expect rejected APR_OUT_OF_RANGE;
+}

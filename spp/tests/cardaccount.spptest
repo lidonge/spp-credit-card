@@ -1,0 +1,198 @@
+domain cardaccount;
+application cardplatform;
+
+fixture issuerPool {
+    given IssuerPool "POOL" { poolId = "POOL"; poolName = "Consumer cards" };
+}
+
+fixture goldAccount {
+    use issuerPool;
+    request openCardAccount {
+        cardAccount = {
+            accountId = "A1"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 500000; cashLimit = 100000
+        };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+}
+
+test "Opening an account draws its limit from the issuer pool" scenario openCardAccount {
+    use issuerPool;
+    request {
+        cardAccount = {
+            accountId = "A1"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 500000; cashLimit = 100000
+        };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+    expect transfer IssuerPool "POOL".unassigned -> CardAccount "A1".available : 500000;
+    expect CardAccount "A1".available == 500000;
+    expect CardAccount "A1".status == PENDING;
+    expect CardAccount "A1".creditLimit == 500000;
+    expect IssuerPool "POOL".unassigned == -500000;
+}
+
+test "A duplicate account number is rejected" scenario openCardAccount {
+    use goldAccount;
+    request {
+        cardAccount = {
+            accountId = "A1"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 500000; cashLimit = 100000
+        };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect rejected ACCOUNT_EXISTS;
+}
+
+test "A cash limit above the credit limit is rejected" scenario openCardAccount {
+    use issuerPool;
+    request {
+        cardAccount = {
+            accountId = "A2"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 1000; cashLimit = 2000
+        };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect rejected CASH_LIMIT_ABOVE_LIMIT;
+}
+
+test "An expiry on or before the opening date is rejected" scenario openCardAccount {
+    use issuerPool;
+    request {
+        cardAccount = {
+            accountId = "A2"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2026-12-01"; creditLimit = 1000; cashLimit = 0
+        };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect rejected EXPIRY_NOT_AFTER_OPENING;
+}
+
+test "Raising and lowering the limit moves the difference with the pool" scenario changeCreditLimit {
+    use goldAccount;
+    request {
+        cardAccount = { accountId = "A1" };
+        issuerPool = { poolId = "POOL" };
+        limitChange = { newCreditLimit = 800000; newCashLimit = 150000 }
+    }
+    expect accepted;
+    expect transfer IssuerPool "POOL".unassigned -> CardAccount "A1".available : 300000;
+    expect CardAccount "A1".creditLimit == 800000;
+    expect CardAccount "A1".available == 800000;
+    request {
+        cardAccount = { accountId = "A1" };
+        issuerPool = { poolId = "POOL" };
+        limitChange = { newCreditLimit = 200000; newCashLimit = 0 }
+    }
+    expect accepted;
+    expect transfer CardAccount "A1".available -> IssuerPool "POOL".unassigned : 600000;
+    expect CardAccount "A1".available == 200000;
+    expect IssuerPool "POOL".unassigned == -200000;
+}
+
+test "An unchanged limit is rejected" scenario changeCreditLimit {
+    use goldAccount;
+    request {
+        cardAccount = { accountId = "A1" };
+        issuerPool = { poolId = "POOL" };
+        limitChange = { newCreditLimit = 500000; newCashLimit = 100000 }
+    }
+    expect rejected LIMIT_UNCHANGED;
+}
+
+test "Lowering the limit below what is already used is rejected by the bound" scenario changeCreditLimit {
+    use issuerPool;
+    given CardAccount "A9" {
+        accountId = "A9"; customerId = "C9"; productCode = "GOLD"; groupId = "G1"; status = ACTIVE;
+        openedOn = "2026-01-01"; expiresOn = "2030-01-01"; creditLimit = 1000; cashLimit = 0;
+        available = 400; held = 100; used = 500
+    };
+    request {
+        cardAccount = { accountId = "A9" };
+        issuerPool = { poolId = "POOL" };
+        limitChange = { newCreditLimit = 300; newCashLimit = 0 }
+    }
+    expect rejected QUANTUM_BOUND_REJECTED;
+}
+
+test "Activate, freeze, unfreeze and close an account" scenario changeAccountStatus {
+    use goldAccount;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    expect CardAccount "A1".status == ACTIVE;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = FROZEN } }
+    expect accepted;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
+    expect accepted;
+    expect transfer CardAccount "A1".available -> IssuerPool "POOL".unassigned : 500000;
+    expect CardAccount "A1".status == CLOSED;
+    expect CardAccount "A1".available == 0;
+    expect IssuerPool "POOL".unassigned == 0;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect rejected STATUS_CHANGE_NOT_ALLOWED;
+}
+
+test "An account with a balance cannot be closed" scenario changeAccountStatus {
+    use issuerPool;
+    given CardAccount "A9" {
+        accountId = "A9"; customerId = "C9"; productCode = "GOLD"; groupId = "G1"; status = ACTIVE;
+        openedOn = "2026-01-01"; expiresOn = "2030-01-01"; creditLimit = 1000; cashLimit = 0;
+        available = 400; held = 100; used = 500
+    };
+    request { cardAccount = { accountId = "A9" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
+    expect rejected BALANCE_OUTSTANDING;
+}
+
+test "An account can be read back" scenario viewCardAccount {
+    use goldAccount;
+    request { cardAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.cardAccount.customerId == "C1";
+    expect reply.cardAccount.available == 500000;
+}
+
+unit test "A hold moves open to buy to held" for placeHold {
+    given cardAccount { accountId = "A1" }
+    given lineMove { amount = 300 }
+    expect accepted;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".held : 300;
+}
+
+unit test "A released hold returns to open to buy" for releaseHold {
+    given cardAccount { accountId = "A1" }
+    given lineMove { amount = 300 }
+    expect accepted;
+    expect transfer CardAccount "A1".held -> CardAccount "A1".available : 300;
+}
+
+unit test "A settled hold becomes used" for settleHold {
+    given cardAccount { accountId = "A1" }
+    given lineMove { amount = 300 }
+    expect accepted;
+    expect transfer CardAccount "A1".held -> CardAccount "A1".used : 300;
+}
+
+unit test "A charge without a hold takes open to buy" for chargeLine {
+    given cardAccount { accountId = "A1" }
+    given lineMove { amount = 300 }
+    expect accepted;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 300;
+}
+
+unit test "A refund gives used credit back" for refundLine {
+    given cardAccount { accountId = "A1" }
+    given lineMove { amount = 300 }
+    expect accepted;
+    expect transfer CardAccount "A1".used -> CardAccount "A1".available : 300;
+}
+
+unit test "Unsettling a hold reverses the settle" for unsettleHold {
+    given cardAccount { accountId = "A1" }
+    given lineMove { amount = 300 }
+    expect accepted;
+    expect transfer CardAccount "A1".used -> CardAccount "A1".held : 300;
+}

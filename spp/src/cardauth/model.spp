@@ -1,0 +1,232 @@
+domain cardauth;
+
+Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
+Enum CardStatus { ISSUED, ACTIVE, BLOCKED, LOST, STOLEN, REPLACED }
+Enum AuthOutcome { APPROVED, DECLINED }
+Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
+Enum FraudOutcome { REPORTED, REMOVED }
+
+Enum DeclineReason {
+    NONE,
+    INVALID_CARD,
+    INSUFFICIENT_FUNDS,
+    CARD_NOT_ACTIVE,
+    CARD_EXPIRED,
+    ACCOUNT_CLOSED,
+    ACCOUNT_NOT_ACTIVE,
+    CASH_LIMIT_EXCEEDED
+}
+
+Enum RejectionCode {
+    AUTH_ID_REQUIRED,
+    AMOUNT_NOT_POSITIVE,
+    AUTHORIZATION_EXISTS,
+    HOLD_NOT_OPEN,
+    HOLD_NOT_DUE
+}
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    AccountStatus status;
+    long cashLimit;
+    quantum long available;
+    quantum long held;
+    quantum long used;
+}
+
+Reference LineMove from cardaccount.LineMove {
+    long amount;
+}
+
+Reference Card from carddevice.Card {
+    business("Card number") String cardNumber;
+    business("Account the card belongs to") String accountId;
+    CardStatus status;
+    Date expiresOn;
+}
+
+Entity PendingAuthorization {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Account the authorization was requested against") String accountId;
+    business("Card used for the request") String cardNumber;
+    business("Merchant identifier from the request") String merchantId;
+    business("Merchant category code, four digits") String merchantCategory;
+    business("Requested amount in minor units") long amount;
+    business("True for a cash advance request") boolean cash;
+    business("Date and time of the request are taken from the switch, the date is enough for hold expiry") Date authorizedOn;
+    AuthOutcome outcome;
+    DeclineReason reason;
+    business("Response code returned to the switch: 00 approved, 05 declined") String responseCode;
+    business("Amount reserved on the credit line, zero for a decline") long heldAmount;
+    HoldStatus holdStatus;
+    Date expiresOn;
+    business("Set when the cardholder or an analyst reports the authorization as fraudulent") boolean fraud;
+}
+
+Contract ExpiryRun {
+    business("Business date of the purge run") Date today;
+    business("Hold status the run looks for, always OPEN") HoldStatus dueStatus;
+}
+
+Contract FraudResult {
+    FraudOutcome outcome;
+}
+
+Role HoldPolicy {
+    business("Days an approved authorization stays on hold before it is released") int holdDays;
+}
+
+atomic update placeHold(CardAccount, LineMove);
+
+atomic update releaseHold(CardAccount, LineMove);
+
+atomic check checkAuthorizationRequest(PendingAuthorization) {
+    require(pendingAuthorization.authId != BLANK, RejectionCode.AUTH_ID_REQUIRED);
+    require(pendingAuthorization.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkAuthorizationAbsent(PendingAuthorization) {
+    require(!pendingAuthorization, RejectionCode.AUTHORIZATION_EXISTS);
+}
+
+atomic calculate resolveHoldPolicy(PendingAuthorization, HoldPolicy) {
+    holdPolicy.holdDays = 7;
+    if (pendingAuthorization.merchantCategory == "7011" || pendingAuthorization.merchantCategory == "7512"
+        || pendingAuthorization.merchantCategory == "4722") {
+        holdPolicy.holdDays = 30;
+    } else if (pendingAuthorization.merchantCategory == "5541" || pendingAuthorization.merchantCategory == "5542") {
+        holdPolicy.holdDays = 2;
+    }
+}
+
+atomic calculate assessDevice(PendingAuthorization, Card, CardAccount) {
+    pendingAuthorization.reason = DeclineReason.NONE;
+    if (!card || !cardAccount || card.accountId != cardAccount.accountId) {
+        pendingAuthorization.reason = DeclineReason.INVALID_CARD;
+    } else if (card.status != CardStatus.ACTIVE) {
+        pendingAuthorization.reason = DeclineReason.CARD_NOT_ACTIVE;
+    } else if (card.expiresOn < pendingAuthorization.authorizedOn) {
+        pendingAuthorization.reason = DeclineReason.CARD_EXPIRED;
+    }
+}
+
+atomic calculate assessCredit(PendingAuthorization, CardAccount) {
+    if (pendingAuthorization.reason == DeclineReason.NONE) {
+        if (cardAccount.status == AccountStatus.CLOSED) {
+            pendingAuthorization.reason = DeclineReason.ACCOUNT_CLOSED;
+        } else if (cardAccount.status != AccountStatus.ACTIVE) {
+            pendingAuthorization.reason = DeclineReason.ACCOUNT_NOT_ACTIVE;
+        } else if (pendingAuthorization.amount > cardAccount.available) {
+            pendingAuthorization.reason = DeclineReason.INSUFFICIENT_FUNDS;
+        } else if (pendingAuthorization.cash && pendingAuthorization.amount > cardAccount.cashLimit) {
+            pendingAuthorization.reason = DeclineReason.CASH_LIMIT_EXCEEDED;
+        }
+    }
+}
+
+atomic calculate decideAuthorization(PendingAuthorization, HoldPolicy, LineMove) {
+    lineMove.amount = 0;
+    pendingAuthorization.heldAmount = 0;
+    if (pendingAuthorization.reason == DeclineReason.NONE) {
+        pendingAuthorization.outcome = AuthOutcome.APPROVED;
+        pendingAuthorization.responseCode = "00";
+        pendingAuthorization.holdStatus = HoldStatus.OPEN;
+        pendingAuthorization.heldAmount = pendingAuthorization.amount;
+        pendingAuthorization.expiresOn = pendingAuthorization.authorizedOn + holdPolicy.holdDays days;
+        lineMove.amount = pendingAuthorization.amount;
+    } else {
+        pendingAuthorization.outcome = AuthOutcome.DECLINED;
+        pendingAuthorization.responseCode = "05";
+        pendingAuthorization.holdStatus = HoldStatus.DECLINED;
+        pendingAuthorization.expiresOn = pendingAuthorization.authorizedOn;
+    }
+}
+
+atomic check checkHoldDue(PendingAuthorization, ExpiryRun) {
+    require(pendingAuthorization.holdStatus == HoldStatus.OPEN, RejectionCode.HOLD_NOT_OPEN);
+    require(pendingAuthorization.expiresOn <= expiryRun.today, RejectionCode.HOLD_NOT_DUE);
+}
+
+atomic calculate prepareHoldExpiry(PendingAuthorization, LineMove) {
+    lineMove.amount = pendingAuthorization.heldAmount;
+    pendingAuthorization.holdStatus = HoldStatus.EXPIRED;
+}
+
+atomic calculate toggleFraud(PendingAuthorization, FraudResult) {
+    pendingAuthorization.fraud = !pendingAuthorization.fraud;
+    if (pendingAuthorization.fraud) {
+        fraudResult.outcome = FraudOutcome.REPORTED;
+    } else {
+        fraudResult.outcome = FraudOutcome.REMOVED;
+    }
+}
+
+atomic calculate prepareDueRun(ExpiryRun) {
+    expiryRun.dueStatus = HoldStatus.OPEN;
+}
+
+atomic query findHoldsOfAccount(PendingAuthorization, PendingAuthorization[]);
+
+atomic query findDueHolds(ExpiryRun, PendingAuthorization[]);
+
+Scenario serial authorize(PendingAuthorization, Card, CardAccount, HoldPolicy, LineMove) {
+    checkAuthorizationRequest;
+    findPendingAuthorization;
+    checkAuthorizationAbsent;
+    findCard;
+    findCardAccount;
+    assessDevice;
+    assessCredit;
+    resolveHoldPolicy;
+    decideAuthorization;
+    if (pendingAuthorization.outcome == AuthOutcome.APPROVED) {
+        transaction {
+            insertPendingAuthorization;
+            placeHold bounds {
+                cardAccount.available: [0, null];
+            };
+        }
+    } else {
+        transaction {
+            insertPendingAuthorization;
+        }
+    }
+}
+
+Scenario serial expireHold(PendingAuthorization, CardAccount, LineMove, ExpiryRun) {
+    findPendingAuthorization;
+    identify(pendingAuthorization);
+    checkHoldDue;
+    findCardAccount;
+    identify(cardAccount);
+    prepareHoldExpiry;
+    transaction {
+        updatePendingAuthorization;
+        releaseHold bounds {
+            cardAccount.held: [0, null];
+        };
+    }
+}
+
+readonly Scenario serial listDueHolds(ExpiryRun, PendingAuthorization[]) {
+    prepareDueRun;
+    findDueHolds;
+}
+
+Scenario serial flagFraud(PendingAuthorization, FraudResult) {
+    findPendingAuthorization;
+    identify(pendingAuthorization);
+    toggleFraud;
+    transaction {
+        updatePendingAuthorization;
+    }
+}
+
+readonly Scenario serial listPendingAuthorizations(PendingAuthorization, PendingAuthorization[]) {
+    findHoldsOfAccount;
+}
+
+readonly Scenario serial viewAuthorization(PendingAuthorization) {
+    findPendingAuthorization;
+    identify(pendingAuthorization);
+}

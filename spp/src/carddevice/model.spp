@@ -1,0 +1,215 @@
+domain carddevice;
+
+Enum CardStatus { ISSUED, ACTIVE, BLOCKED, LOST, STOLEN, REPLACED }
+Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
+
+Enum RejectionCode {
+    ACCOUNT_REQUIRED,
+    HOLDER_REQUIRED,
+    BIN_INVALID,
+    SERIAL_INVALID,
+    ACCOUNT_NOT_OPEN,
+    CARD_EXISTS,
+    EXPIRY_NOT_AFTER_ISSUE,
+    STATUS_CHANGE_NOT_ALLOWED,
+    CARD_NOT_REPORTABLE
+}
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    AccountStatus status;
+    Date expiresOn;
+}
+
+Entity Card {
+    business("Card number: 6 digit BIN, 9 digit serial, Luhn check digit") String cardNumber;
+    business("Account the card draws on") String accountId;
+    business("Name embossed on the card") String holderName;
+    Date issuedOn;
+    Date expiresOn;
+    CardStatus status;
+    business("Date the cardholder activated the card, empty until then") Date activatedOn;
+    business("1 for a first issue, plus one for each replacement") int sequence;
+}
+
+Contract CardIssue {
+    business("Issuer identification number, six digits, first digit not zero") long bin;
+    business("Serial of the card within the BIN, up to nine digits, taken from a sequence") long cardSerial;
+    business("Date the card is issued") Date issuedOn;
+}
+
+Contract PanParts {
+    long body;
+    long checkDigit;
+}
+
+Role LuhnState {
+    long rest;
+    long sum;
+    boolean doubleNext;
+}
+
+Contract Activation {
+    business("Date the cardholder activated the card") Date activatedOn;
+}
+
+Contract CardStatusReport {
+    CardStatus target;
+}
+
+Contract HolderCorrection {
+    String holderName;
+    Date expiresOn;
+}
+
+const long SerialLimit = 1000000000;
+const long BinFloor = 100000;
+const long BinCeiling = 999999;
+
+atomic calculate luhnStep(LuhnState) {
+    long digit = luhnState.rest % 10;
+    luhnState.rest = (luhnState.rest - digit) / 10;
+    if (luhnState.doubleNext) {
+        long doubled = digit * 2;
+        if (doubled > 9) {
+            doubled = doubled - 9;
+        }
+        luhnState.sum = luhnState.sum + doubled;
+    } else {
+        luhnState.sum = luhnState.sum + digit;
+    }
+    luhnState.doubleNext = !luhnState.doubleNext;
+}
+
+atomic calculate computeCheckDigit(PanParts, LuhnState) {
+    luhnState.rest = panParts.body;
+    luhnState.sum = 0;
+    luhnState.doubleNext = true;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    luhnStep;
+    panParts.checkDigit = (10 - luhnState.sum % 10) % 10;
+}
+
+atomic check checkIssueRequest(Card, CardIssue, CardAccount) {
+    require(card.accountId != BLANK, RejectionCode.ACCOUNT_REQUIRED);
+    require(card.holderName != BLANK, RejectionCode.HOLDER_REQUIRED);
+    require(cardIssue.bin >= BinFloor && cardIssue.bin <= BinCeiling, RejectionCode.BIN_INVALID);
+    require(cardIssue.cardSerial >= 0 && cardIssue.cardSerial < SerialLimit, RejectionCode.SERIAL_INVALID);
+    require(cardAccount.status == AccountStatus.PENDING || cardAccount.status == AccountStatus.ACTIVE, RejectionCode.ACCOUNT_NOT_OPEN);
+}
+
+atomic calculate assembleCardNumber(Card, CardIssue, PanParts) {
+    panParts.body = cardIssue.bin * SerialLimit + cardIssue.cardSerial;
+}
+
+atomic calculate prepareCard(Card, CardIssue, CardAccount, PanParts) {
+    card.cardNumber = "" + (panParts.body * 10 + panParts.checkDigit);
+    card.status = CardStatus.ISSUED;
+    card.sequence = 1;
+    card.issuedOn = cardIssue.issuedOn;
+    card.expiresOn = cardIssue.issuedOn + 36 months;
+    if (card.expiresOn > cardAccount.expiresOn) {
+        card.expiresOn = cardAccount.expiresOn;
+    }
+}
+
+atomic check checkCardAbsent(Card) {
+    require(!card, RejectionCode.CARD_EXISTS);
+}
+
+atomic check checkActivation(Card) {
+    require(card.status == CardStatus.ISSUED || card.status == CardStatus.BLOCKED, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+}
+
+atomic check checkStatusReport(Card, CardStatusReport) {
+    require(cardStatusReport.target == CardStatus.BLOCKED || cardStatusReport.target == CardStatus.LOST || cardStatusReport.target == CardStatus.STOLEN, RejectionCode.CARD_NOT_REPORTABLE);
+    require(card.status == CardStatus.ISSUED || card.status == CardStatus.ACTIVE || card.status == CardStatus.BLOCKED, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+}
+
+atomic calculate activate(Card, Activation) {
+    card.status = CardStatus.ACTIVE;
+    card.activatedOn = activation.activatedOn;
+}
+
+atomic calculate recordStatusReport(Card, CardStatusReport) {
+    card.status = cardStatusReport.target;
+}
+
+atomic check checkHolderCorrection(Card, HolderCorrection) {
+    require(holderCorrection.holderName != BLANK, RejectionCode.HOLDER_REQUIRED);
+    require(holderCorrection.expiresOn > card.issuedOn, RejectionCode.EXPIRY_NOT_AFTER_ISSUE);
+    require(card.status != CardStatus.REPLACED && card.status != CardStatus.LOST && card.status != CardStatus.STOLEN, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+}
+
+atomic calculate applyHolderCorrection(Card, HolderCorrection) {
+    card.holderName = holderCorrection.holderName;
+    card.expiresOn = holderCorrection.expiresOn;
+}
+
+Scenario serial issueCard(Card, CardIssue, CardAccount, PanParts, LuhnState) {
+    findCardAccount;
+    identify(cardAccount);
+    checkIssueRequest;
+    assembleCardNumber;
+    computeCheckDigit;
+    prepareCard;
+    findCard;
+    checkCardAbsent;
+    transaction {
+        insertCard;
+    }
+}
+
+Scenario serial activateCard(Card, Activation) {
+    findCard;
+    identify(card);
+    checkActivation;
+    activate;
+    transaction {
+        updateCard;
+    }
+}
+
+Scenario serial reportCardStatus(Card, CardStatusReport) {
+    findCard;
+    identify(card);
+    checkStatusReport;
+    recordStatusReport;
+    transaction {
+        updateCard;
+    }
+}
+
+Scenario serial correctCard(Card, HolderCorrection) {
+    findCard;
+    identify(card);
+    checkHolderCorrection;
+    applyHolderCorrection;
+    transaction {
+        updateCard;
+    }
+}
+
+readonly Scenario serial viewCard(Card) {
+    findCard;
+    identify(card);
+}
+
+atomic query findCardsOfAccount(Card, Card[]);
+
+readonly Scenario serial listCards(Card, Card[]) {
+    findCardsOfAccount;
+}

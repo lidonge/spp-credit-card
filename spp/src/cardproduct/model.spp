@@ -1,0 +1,79 @@
+domain cardproduct;
+
+Enum RejectionCode {
+    PRODUCT_CODE_REQUIRED,
+    PRODUCT_NAME_REQUIRED,
+    PRODUCT_EXISTS,
+    APR_OUT_OF_RANGE,
+    GRACE_DAYS_INVALID,
+    LIMIT_NOT_POSITIVE
+}
+
+Enum BalanceSegment { PURCHASE, CASH }
+
+Entity CardProduct {
+    business("Card product code, the key of the product directory") String productCode;
+    String name;
+    business("Purchase APR in basis points, 1999 means 19.99 percent") int purchaseAprBp;
+    business("Cash advance APR in basis points") int cashAprBp;
+    business("Days between statement date and payment due date with no interest on new purchases") int graceDays;
+    business("Annual fee in minor units") long annualFee;
+    business("Credit limit offered when no other limit is requested") long defaultCreditLimit;
+    business("Date the terms take effect") Date effectiveFrom;
+}
+
+Contract ProductRegistration {
+    business("Date the product terms take effect") Date effectiveFrom;
+}
+
+Contract PricingRequest {
+    BalanceSegment segment;
+}
+
+Contract PricingTerms {
+    business("APR that applies to the requested balance segment, in basis points") int aprBp;
+    int graceDays;
+}
+
+atomic check checkProductTerms(CardProduct) {
+    require(cardProduct.productCode != BLANK, RejectionCode.PRODUCT_CODE_REQUIRED);
+    require(cardProduct.name != BLANK, RejectionCode.PRODUCT_NAME_REQUIRED);
+    require(cardProduct.purchaseAprBp >= 0 && cardProduct.purchaseAprBp <= 10000, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.cashAprBp >= 0 && cardProduct.cashAprBp <= 10000, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.graceDays >= 0 && cardProduct.graceDays <= 90, RejectionCode.GRACE_DAYS_INVALID);
+    require(cardProduct.defaultCreditLimit > 0, RejectionCode.LIMIT_NOT_POSITIVE);
+}
+
+atomic calculate stampRegistration(CardProduct, ProductRegistration) {
+    cardProduct.effectiveFrom = productRegistration.effectiveFrom;
+}
+
+atomic check checkProductAbsent(CardProduct) {
+    require(!cardProduct, RejectionCode.PRODUCT_EXISTS);
+}
+
+atomic calculate resolvePricing(CardProduct, PricingRequest, PricingTerms) {
+    pricingTerms.graceDays = cardProduct.graceDays;
+    if (pricingRequest.segment == BalanceSegment.CASH) {
+        pricingTerms.aprBp = cardProduct.cashAprBp;
+        pricingTerms.graceDays = 0;
+    } else {
+        pricingTerms.aprBp = cardProduct.purchaseAprBp;
+    }
+}
+
+Scenario serial registerCardProduct(CardProduct, ProductRegistration) {
+    checkProductTerms;
+    stampRegistration;
+    findCardProduct;
+    checkProductAbsent;
+    transaction {
+        insertCardProduct;
+    }
+}
+
+readonly Scenario serial priceCardProduct(CardProduct, PricingRequest, PricingTerms) {
+    findCardProduct;
+    identify(cardProduct);
+    resolvePricing;
+}

@@ -1,0 +1,440 @@
+domain cardledger;
+
+Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
+Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT }
+Enum TxnStatus { POSTED, REVERSED, REJECTED }
+Enum VerificationOutcome { VERIFIED, MISSING_CARD, MISSING_ACCOUNT }
+
+Enum RejectReason {
+    NONE,
+    INVALID_CARD,
+    MISSING_ACCOUNT,
+    CARD_EXPIRED,
+    OVER_LIMIT
+}
+
+Enum RejectionCode {
+    TXN_ID_REQUIRED,
+    AMOUNT_NOT_POSITIVE,
+    TRANSACTION_EXISTS,
+    TRANSACTION_NOT_POSTED,
+    CREDIT_NOT_REVERSIBLE,
+    TYPE_CODE_INVALID,
+    TYPE_DESCRIPTION_REQUIRED,
+    POSITION_EXISTS
+}
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    quantum long available;
+    quantum long held;
+    quantum long used;
+}
+
+Reference LineMove from cardaccount.LineMove {
+    long amount;
+}
+
+Reference Card from carddevice.Card {
+    business("Card number") String cardNumber;
+    business("Account the card belongs to") String accountId;
+    Date expiresOn;
+}
+
+Reference PendingAuthorization from cardauth.PendingAuthorization {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Account the authorization was requested against") String accountId;
+    long heldAmount;
+    HoldStatus holdStatus;
+}
+
+Entity CardTransaction {
+    business("Transaction identifier, 16 characters") String txnId;
+    business("Account the transaction is posted to") String accountId;
+    business("Card used for the transaction") String cardNumber;
+    business("Transaction type, two digits") String typeCode;
+    business("Transaction category, four digits") String categoryCode;
+    business("Origin of the record, for example POS TERM, OPERATOR, CLEARING") String source;
+    String description;
+    business("Merchant name as presented by the network") String merchantName;
+    business("Authorization the posting is matched to, blank when none") String authId;
+    TxnKind kind;
+    business("Amount in minor units, always positive; the kind gives the direction") long amount;
+    Date postedOn;
+    TxnStatus status;
+    RejectReason reason;
+    business("Part of the amount taken from the matched hold") long fromHold;
+    business("Part of the matched hold given back to open to buy") long releasedHold;
+    business("Part of the amount taken from open to buy") long fromAvailable;
+}
+
+Entity CardBalance {
+    business("Card account number") String accountId;
+    business("Principal posted in the open cycle") quantum long cyclePrincipal;
+    Date openedOn;
+}
+
+Entity NetworkSettlement {
+    business("Card network the issuer settles with") String networkId;
+    business("Net amount owed by (positive) or to (negative) the network") quantum long position;
+    Date openedOn;
+}
+
+Entity TransactionType {
+    business("Transaction type code, two digits, not zero") String typeCode;
+    String description;
+    Date changedOn;
+}
+
+Contract PositionOpening {
+    business("Date the position is opened") Date openedOn;
+}
+
+Contract TypeChange {
+    business("Description to store for the type") String description;
+    business("Date of the maintenance") Date changedOn;
+}
+
+Contract PostingPlan {
+    long fromHold;
+    long releasedHold;
+    long fromAvailable;
+    boolean matched;
+}
+
+Contract VerificationResult {
+    VerificationOutcome outcome;
+}
+
+atomic update placeHold(CardAccount, LineMove);
+
+atomic update settleHold(CardAccount, LineMove);
+
+atomic update releaseHold(CardAccount, LineMove);
+
+atomic update chargeLine(CardAccount, LineMove);
+
+atomic update refundLine(CardAccount, LineMove);
+
+atomic update unsettleHold(CardAccount, LineMove);
+
+atomic update updatePendingAuthorization(PendingAuthorization);
+
+atomic check checkPostingInput(CardTransaction) {
+    require(cardTransaction.txnId != BLANK, RejectionCode.TXN_ID_REQUIRED);
+    require(cardTransaction.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkTransactionAbsent(CardTransaction) {
+    require(!cardTransaction, RejectionCode.TRANSACTION_EXISTS);
+}
+
+atomic calculate planPosting(CardTransaction, Card, CardAccount, PendingAuthorization, PostingPlan) {
+    postingPlan.fromHold = 0;
+    postingPlan.releasedHold = 0;
+    postingPlan.fromAvailable = 0;
+    postingPlan.matched = false;
+    cardTransaction.kind = TxnKind.PURCHASE;
+    cardTransaction.reason = RejectReason.NONE;
+    if (!card) {
+        cardTransaction.reason = RejectReason.INVALID_CARD;
+    } else if (!cardAccount || card.accountId != cardAccount.accountId) {
+        cardTransaction.reason = RejectReason.MISSING_ACCOUNT;
+    } else if (card.expiresOn < cardTransaction.postedOn) {
+        cardTransaction.reason = RejectReason.CARD_EXPIRED;
+    } else {
+        long hold = 0;
+        if (pendingAuthorization && pendingAuthorization.holdStatus == HoldStatus.OPEN
+            && pendingAuthorization.accountId == cardTransaction.accountId) {
+            hold = pendingAuthorization.heldAmount;
+            postingPlan.matched = true;
+        }
+        if (cardTransaction.amount <= hold) {
+            postingPlan.fromHold = cardTransaction.amount;
+            postingPlan.releasedHold = hold - cardTransaction.amount;
+        } else {
+            postingPlan.fromHold = hold;
+            postingPlan.fromAvailable = cardTransaction.amount - hold;
+        }
+        if (postingPlan.fromAvailable > cardAccount.available) {
+            cardTransaction.reason = RejectReason.OVER_LIMIT;
+        }
+    }
+    if (cardTransaction.reason == RejectReason.NONE) {
+        cardTransaction.status = TxnStatus.POSTED;
+        cardTransaction.fromHold = postingPlan.fromHold;
+        cardTransaction.releasedHold = postingPlan.releasedHold;
+        cardTransaction.fromAvailable = postingPlan.fromAvailable;
+    } else {
+        cardTransaction.status = TxnStatus.REJECTED;
+        postingPlan.matched = false;
+    }
+}
+
+atomic calculate prepareSettleLine(PostingPlan, LineMove) {
+    lineMove.amount = postingPlan.fromHold;
+}
+
+atomic calculate prepareReleaseLine(PostingPlan, LineMove) {
+    lineMove.amount = postingPlan.releasedHold;
+}
+
+atomic calculate prepareChargeLine(PostingPlan, LineMove) {
+    lineMove.amount = postingPlan.fromAvailable;
+}
+
+atomic calculate markHoldMatched(PendingAuthorization) {
+    pendingAuthorization.holdStatus = HoldStatus.MATCHED;
+}
+
+atomic calculate markHoldOpen(PendingAuthorization) {
+    pendingAuthorization.holdStatus = HoldStatus.OPEN;
+}
+
+atomic check checkReversible(CardTransaction) {
+    require(cardTransaction.status == TxnStatus.POSTED, RejectionCode.TRANSACTION_NOT_POSTED);
+    require(cardTransaction.kind == TxnKind.PURCHASE, RejectionCode.CREDIT_NOT_REVERSIBLE);
+}
+
+atomic calculate planReversal(CardTransaction, PostingPlan) {
+    postingPlan.fromHold = cardTransaction.fromHold;
+    postingPlan.releasedHold = cardTransaction.releasedHold;
+    postingPlan.fromAvailable = cardTransaction.fromAvailable;
+    postingPlan.matched = cardTransaction.authId != BLANK;
+    cardTransaction.status = TxnStatus.REVERSED;
+}
+
+atomic calculate prepareMerchantCredit(CardTransaction, LineMove) {
+    cardTransaction.kind = TxnKind.MERCHANT_CREDIT;
+    cardTransaction.status = TxnStatus.POSTED;
+    cardTransaction.reason = RejectReason.NONE;
+    cardTransaction.fromHold = 0;
+    cardTransaction.releasedHold = 0;
+    cardTransaction.fromAvailable = 0;
+    lineMove.amount = cardTransaction.amount;
+}
+
+atomic calculate verifyLinks(CardTransaction, Card, CardAccount, VerificationResult) {
+    if (!card) {
+        verificationResult.outcome = VerificationOutcome.MISSING_CARD;
+    } else if (!cardAccount || card.accountId != cardAccount.accountId) {
+        verificationResult.outcome = VerificationOutcome.MISSING_ACCOUNT;
+    } else {
+        verificationResult.outcome = VerificationOutcome.VERIFIED;
+    }
+}
+
+atomic check checkTypeCode(TransactionType, TypeChange) {
+    require(transactionType.typeCode != BLANK && transactionType.typeCode != "00", RejectionCode.TYPE_CODE_INVALID);
+    require(typeChange.description != BLANK, RejectionCode.TYPE_DESCRIPTION_REQUIRED);
+}
+
+atomic calculate stampBalance(CardBalance, PositionOpening) {
+    cardBalance.openedOn = positionOpening.openedOn;
+}
+
+atomic calculate stampNetwork(NetworkSettlement, PositionOpening) {
+    networkSettlement.openedOn = positionOpening.openedOn;
+}
+
+atomic calculate applyTypeChange(TransactionType, TypeChange) {
+    transactionType.description = typeChange.description;
+    transactionType.changedOn = typeChange.changedOn;
+}
+
+atomic check checkPositionAbsentBalance(CardBalance) {
+    require(!cardBalance, RejectionCode.POSITION_EXISTS);
+}
+
+atomic check checkPositionAbsentNetwork(NetworkSettlement) {
+    require(!networkSettlement, RejectionCode.POSITION_EXISTS);
+}
+
+quantum update bookPurchase(NetworkSettlement, CardBalance, CardTransaction) {
+    networkSettlement.position -> cardBalance.cyclePrincipal : cardTransaction.amount;
+}
+
+quantum update bookRefund(NetworkSettlement, CardBalance, CardTransaction) {
+    cardBalance.cyclePrincipal -> networkSettlement.position : cardTransaction.amount;
+}
+
+atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
+
+atomic query findAllTransactionTypes(TransactionType[]);
+
+Scenario serial postTransaction(CardTransaction, Card, CardAccount, CardBalance, NetworkSettlement,
+        PendingAuthorization, PostingPlan, LineMove) {
+    checkPostingInput;
+    findCardTransaction;
+    checkTransactionAbsent;
+    findCard;
+    findCardAccount;
+    findCardBalance;
+    identify(cardBalance);
+    findNetworkSettlement;
+    identify(networkSettlement);
+    if (cardTransaction.authId != BLANK) {
+        findPendingAuthorization;
+    }
+    planPosting;
+    if (cardTransaction.status == TxnStatus.REJECTED) {
+        transaction {
+            insertCardTransaction;
+        }
+    } else if (postingPlan.matched) {
+        markHoldMatched;
+        transaction {
+            insertCardTransaction;
+            updatePendingAuthorization;
+            prepareSettleLine;
+            settleHold bounds {
+                cardAccount.held: [0, null];
+            };
+            prepareReleaseLine;
+            releaseHold bounds {
+                cardAccount.held: [0, null];
+            };
+            prepareChargeLine;
+            chargeLine bounds {
+                cardAccount.available: [0, null];
+            };
+            bookPurchase bounds {
+                networkSettlement.position: [null, null];
+            };
+        }
+    } else {
+        transaction {
+            insertCardTransaction;
+            prepareChargeLine;
+            chargeLine bounds {
+                cardAccount.available: [0, null];
+            };
+            bookPurchase bounds {
+                networkSettlement.position: [null, null];
+            };
+        }
+    }
+}
+
+Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardBalance, NetworkSettlement, LineMove) {
+    checkPostingInput;
+    findCardTransaction;
+    checkTransactionAbsent;
+    findCardAccount;
+    identify(cardAccount);
+    findCardBalance;
+    identify(cardBalance);
+    findNetworkSettlement;
+    identify(networkSettlement);
+    prepareMerchantCredit;
+    transaction {
+        insertCardTransaction;
+        refundLine bounds {
+            cardAccount.used: [0, null];
+        };
+        bookRefund bounds {
+            cardBalance.cyclePrincipal: [0, null];
+        };
+    }
+}
+
+Scenario serial reverseTransaction(CardTransaction, CardAccount, CardBalance, NetworkSettlement,
+        PendingAuthorization, PostingPlan, LineMove) {
+    findCardTransaction;
+    identify(cardTransaction);
+    checkReversible;
+    findCardAccount;
+    identify(cardAccount);
+    findCardBalance;
+    identify(cardBalance);
+    findNetworkSettlement;
+    identify(networkSettlement);
+    planReversal;
+    if (postingPlan.matched) {
+        findPendingAuthorization;
+        markHoldOpen;
+        transaction {
+            updateCardTransaction;
+            updatePendingAuthorization;
+            prepareSettleLine;
+            unsettleHold bounds {
+                cardAccount.used: [0, null];
+            };
+            prepareReleaseLine;
+            placeHold bounds {
+                cardAccount.available: [0, null];
+            };
+            prepareChargeLine;
+            refundLine bounds {
+                cardAccount.used: [0, null];
+            };
+            bookRefund bounds {
+                cardBalance.cyclePrincipal: [0, null];
+            };
+        }
+    } else {
+        transaction {
+            updateCardTransaction;
+            prepareChargeLine;
+            refundLine bounds {
+                cardAccount.used: [0, null];
+            };
+            bookRefund bounds {
+                cardBalance.cyclePrincipal: [0, null];
+            };
+        }
+    }
+}
+
+readonly Scenario serial verifyDailyTransaction(CardTransaction, Card, CardAccount, VerificationResult) {
+    findCard;
+    findCardAccount;
+    verifyLinks;
+}
+
+readonly Scenario serial browseTransactions(CardTransaction, CardTransaction[]) {
+    findTransactionsOfAccount;
+}
+
+readonly Scenario serial viewTransaction(CardTransaction) {
+    findCardTransaction;
+    identify(cardTransaction);
+}
+
+Scenario serial openLedgerPosition(CardBalance, PositionOpening) {
+    findCardBalance;
+    checkPositionAbsentBalance;
+    stampBalance;
+    transaction {
+        insertCardBalance;
+    }
+}
+
+Scenario serial openNetworkPosition(NetworkSettlement, PositionOpening) {
+    findNetworkSettlement;
+    checkPositionAbsentNetwork;
+    stampNetwork;
+    transaction {
+        insertNetworkSettlement;
+    }
+}
+
+Scenario serial maintainTransactionType(TransactionType, TypeChange) {
+    checkTypeCode;
+    findTransactionType;
+    applyTypeChange;
+    if (transactionType) {
+        transaction {
+            updateTransactionType;
+        }
+    } else {
+        transaction {
+            insertTransactionType;
+        }
+    }
+}
+
+readonly Scenario serial listTransactionTypes(TransactionType[]) {
+    findAllTransactionTypes;
+}

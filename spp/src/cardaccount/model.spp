@@ -1,0 +1,240 @@
+domain cardaccount;
+
+Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
+
+Enum RejectionCode {
+    ACCOUNT_ID_REQUIRED,
+    CUSTOMER_REQUIRED,
+    PRODUCT_REQUIRED,
+    LIMIT_NOT_POSITIVE,
+    CASH_LIMIT_ABOVE_LIMIT,
+    EXPIRY_NOT_AFTER_OPENING,
+    ACCOUNT_EXISTS,
+    POOL_REQUIRED,
+    STATUS_CHANGE_NOT_ALLOWED,
+    BALANCE_OUTSTANDING,
+    ACCOUNT_CLOSED,
+    LIMIT_UNCHANGED,
+    POOL_EXISTS
+}
+
+Entity CardAccount {
+    business("Card account number") String accountId;
+    business("Customer who owns the account") String customerId;
+    business("Card product that prices the account") String productCode;
+    business("Disclosure group, selects the interest rates that apply") String groupId;
+    AccountStatus status;
+    Date openedOn;
+    Date expiresOn;
+    business("Credit limit in minor units") long creditLimit;
+    business("Cash advance sub-limit in minor units") long cashLimit;
+    business("Open to buy: limit minus held minus used") quantum long available;
+    business("Reserved by approved, not yet posted authorizations") quantum long held;
+    business("Posted and unpaid balance") quantum long used;
+}
+
+Entity IssuerPool {
+    business("Issuer credit pool the lines are drawn from") String poolId;
+    business("Name of the pool, for the credit committee") String poolName;
+    Date openedOn;
+    business("Minus the credit the issuer has extended") quantum long unassigned;
+}
+
+Contract PoolOpening {
+    business("Date the pool is opened") Date openedOn;
+}
+
+Contract LineMove {
+    business("Amount moved between two credit-line quanta, minor units") long amount;
+}
+
+Contract StatusChange {
+    AccountStatus target;
+}
+
+Contract LimitChange {
+    long newCreditLimit;
+    long newCashLimit;
+    long raise;
+    long lower;
+}
+
+atomic check checkAccountOpening(CardAccount) {
+    require(cardAccount.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
+    require(cardAccount.customerId != BLANK, RejectionCode.CUSTOMER_REQUIRED);
+    require(cardAccount.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(cardAccount.creditLimit > 0, RejectionCode.LIMIT_NOT_POSITIVE);
+    require(cardAccount.cashLimit >= 0 && cardAccount.cashLimit <= cardAccount.creditLimit, RejectionCode.CASH_LIMIT_ABOVE_LIMIT);
+    require(cardAccount.expiresOn > cardAccount.openedOn, RejectionCode.EXPIRY_NOT_AFTER_OPENING);
+}
+
+atomic check checkPoolAbsent(IssuerPool) {
+    require(!issuerPool, RejectionCode.POOL_EXISTS);
+}
+
+atomic calculate stampPool(IssuerPool, PoolOpening) {
+    issuerPool.openedOn = poolOpening.openedOn;
+}
+
+atomic check checkAccountAbsent(CardAccount) {
+    require(!cardAccount, RejectionCode.ACCOUNT_EXISTS);
+}
+
+atomic calculate prepareOpening(CardAccount, LineMove) {
+    cardAccount.status = AccountStatus.PENDING;
+    lineMove.amount = cardAccount.creditLimit;
+}
+
+atomic calculate planLimitChange(CardAccount, LimitChange) {
+    limitChange.raise = 0;
+    limitChange.lower = 0;
+    if (limitChange.newCreditLimit > cardAccount.creditLimit) {
+        limitChange.raise = limitChange.newCreditLimit - cardAccount.creditLimit;
+    } else {
+        limitChange.lower = cardAccount.creditLimit - limitChange.newCreditLimit;
+    }
+}
+
+atomic check checkLimitChange(CardAccount, LimitChange) {
+    require(cardAccount.status != AccountStatus.CLOSED, RejectionCode.ACCOUNT_CLOSED);
+    require(limitChange.newCreditLimit > 0, RejectionCode.LIMIT_NOT_POSITIVE);
+    require(limitChange.newCashLimit >= 0 && limitChange.newCashLimit <= limitChange.newCreditLimit, RejectionCode.CASH_LIMIT_ABOVE_LIMIT);
+    require(limitChange.newCreditLimit != cardAccount.creditLimit || limitChange.newCashLimit != cardAccount.cashLimit, RejectionCode.LIMIT_UNCHANGED);
+}
+
+atomic calculate applyLimitChange(CardAccount, LimitChange) {
+    cardAccount.creditLimit = limitChange.newCreditLimit;
+    cardAccount.cashLimit = limitChange.newCashLimit;
+}
+
+atomic check checkStatusChange(CardAccount, StatusChange) {
+    boolean allowed = false;
+    if (cardAccount.status == AccountStatus.PENDING) {
+        allowed = statusChange.target == AccountStatus.ACTIVE || statusChange.target == AccountStatus.CLOSED;
+    } else if (cardAccount.status == AccountStatus.ACTIVE) {
+        allowed = statusChange.target == AccountStatus.FROZEN || statusChange.target == AccountStatus.CLOSED;
+    } else if (cardAccount.status == AccountStatus.FROZEN) {
+        allowed = statusChange.target == AccountStatus.ACTIVE || statusChange.target == AccountStatus.CLOSED;
+    }
+    require(allowed, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+    if (statusChange.target == AccountStatus.CLOSED) {
+        require(cardAccount.held == 0 && cardAccount.used == 0, RejectionCode.BALANCE_OUTSTANDING);
+    }
+}
+
+atomic calculate applyStatusChange(CardAccount, StatusChange) {
+    cardAccount.status = statusChange.target;
+    if (statusChange.target == AccountStatus.CLOSED) {
+        cardAccount.creditLimit = 0;
+        cardAccount.cashLimit = 0;
+    }
+}
+
+quantum update raiseLine(IssuerPool, CardAccount, LineMove) {
+    issuerPool.unassigned -> cardAccount.available : lineMove.amount;
+}
+
+quantum update raiseToLimit(IssuerPool, CardAccount, LimitChange) {
+    issuerPool.unassigned -> cardAccount.available : limitChange.raise;
+}
+
+quantum update lowerToLimit(IssuerPool, CardAccount, LimitChange) {
+    cardAccount.available -> issuerPool.unassigned : limitChange.lower;
+}
+
+quantum update closeLine(IssuerPool, CardAccount) {
+    cardAccount.available -> issuerPool.unassigned : cardAccount.available;
+}
+
+quantum update placeHold(CardAccount, LineMove) {
+    cardAccount.available -> cardAccount.held : lineMove.amount;
+}
+
+quantum update releaseHold(CardAccount, LineMove) {
+    cardAccount.held -> cardAccount.available : lineMove.amount;
+}
+
+quantum update settleHold(CardAccount, LineMove) {
+    cardAccount.held -> cardAccount.used : lineMove.amount;
+}
+
+quantum update chargeLine(CardAccount, LineMove) {
+    cardAccount.available -> cardAccount.used : lineMove.amount;
+}
+
+quantum update refundLine(CardAccount, LineMove) {
+    cardAccount.used -> cardAccount.available : lineMove.amount;
+}
+
+quantum update unsettleHold(CardAccount, LineMove) {
+    cardAccount.used -> cardAccount.held : lineMove.amount;
+}
+
+Scenario serial openIssuerPool(IssuerPool, PoolOpening) {
+    findIssuerPool;
+    checkPoolAbsent;
+    stampPool;
+    transaction {
+        insertIssuerPool;
+    }
+}
+
+Scenario serial openCardAccount(CardAccount, IssuerPool, LineMove) {
+    checkAccountOpening;
+    findCardAccount;
+    checkAccountAbsent;
+    findIssuerPool;
+    identify(issuerPool);
+    prepareOpening;
+    transaction {
+        insertCardAccount;
+        raiseLine bounds {
+            issuerPool.unassigned: [null, null];
+        };
+    }
+}
+
+readonly Scenario serial viewCardAccount(CardAccount) {
+    findCardAccount;
+    identify(cardAccount);
+}
+
+Scenario serial changeCreditLimit(CardAccount, IssuerPool, LimitChange) {
+    findCardAccount;
+    identify(cardAccount);
+    findIssuerPool;
+    identify(issuerPool);
+    checkLimitChange;
+    planLimitChange;
+    applyLimitChange;
+    transaction {
+        raiseToLimit bounds {
+            issuerPool.unassigned: [null, null];
+        };
+        lowerToLimit bounds {
+            cardAccount.available: [0, null];
+        };
+        updateCardAccount;
+    }
+}
+
+Scenario serial changeAccountStatus(CardAccount, IssuerPool, StatusChange) {
+    findCardAccount;
+    identify(cardAccount);
+    findIssuerPool;
+    identify(issuerPool);
+    checkStatusChange;
+    applyStatusChange;
+    if (statusChange.target == AccountStatus.CLOSED) {
+        transaction {
+            closeLine bounds {
+                cardAccount.available: [0, null];
+            };
+            updateCardAccount;
+        }
+    } else {
+        transaction {
+            updateCardAccount;
+        }
+    }
+}
