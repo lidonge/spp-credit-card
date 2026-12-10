@@ -28,6 +28,7 @@ the 13.0 file of its predecessor, Credit Card Position Keeping (control record
 | --- | --- |
 | translated | S++ exists in [spp-examples/demos/carddemo](https://github.com/lidonge/spp-examples/tree/main/demos/carddemo) with 0 differences against the COBOL; it is recomposed into the platform domains with modern names |
 | spec | A business-rule specification exists for the CardDemo program; S++ not written yet |
+| built | S++ written in this repository with passing functional tests on the Basic SDK (see the linked notes for scope) |
 | design | To be designed in S++ from the cited source |
 | port | Algorithm to re-express in S++ from the cited Fineract code |
 | out | Out of scope (acquirer side, network operation, or a bank-specific external system); at most an adapter interface |
@@ -116,10 +117,10 @@ charge-off, fraud and stand-in adapters.
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Clearing / Capture, Matching | Issuer intake of presentments and their match to authorizations | SD; ISO 8583 field semantics (reference only) | design | P4 |
+| Clearing / Capture, Matching | Issuer intake of presentments, credits and reversals as neutral records; match to open holds with a tolerance, else forced posting; posting requests returned to the front end ([notes](p2-rewards-gl-clearing.md)) | SD; ISO 8583 field semantics (reference only) | built | P4 |
 | Clearing / FXConversion | Cardholder billing amount and foreign-transaction fee | SD | design | P4 |
-| Clearing / Reconciliation | Daily reconciliation of postings to the network settlement position | SD | design | P4 |
-| Settlement / Payment, Consolidation | Issuer net settlement with the network | SD | design | P4 |
+| Clearing / Reconciliation | Reconciliation of the cleared total to the ledger network position; clearing file summary by outcome (SQL query) ([notes](p2-rewards-gl-clearing.md)) | SD | built | P4 |
+| Settlement / Payment, Consolidation | Issuer net settlement with the network, paid in steps or received, never above what is due ([notes](p2-rewards-gl-clearing.md)) | SD | built | P4 |
 | Clearing / Routing, Addressing | Network routing | network | out | - |
 
 ### Delinquent Account Handling (CR `DelinquentAccountProcedure`) and Card Collections (CR `CardCollectionsProcedure`)
@@ -137,9 +138,9 @@ charge-off, fraud and stand-in adapters.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Award | Earn points on eligible postings, reverse on refund | LR; SD | design | P4 |
-| Redemption | Redeem points as statement credit or catalogue item | LR; SD | design | P4 |
-| Expiration | Points expiry | LR; SD | design | P4 |
+| Award | Earn points by merchant category and product, lots with expiry date, take back on refund or dispute lost ([notes](p2-rewards-gl-clearing.md)) | LR; SD | built | P4 |
+| Redemption | Redeem points as statement credit (oldest lots first); catalogue items are not built | LR; SD | built (statement credit) | P4 |
+| Expiration | Points expiry by lot | LR; SD | built | P4 |
 
 ### Supporting service domains
 
@@ -150,7 +151,7 @@ charge-off, fraud and stand-in adapters.
 | Sales Product Agreement (`SalesProductAgreement`) | Cardholder agreement terms and account-opening disclosures | RZ §1026.6, §1026.58, §1026.60 | design | P3 |
 | Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Customer master referenced by the card account | CD CBCUS01C, COACTUPC (customer part) | translated | P1 |
 | Correspondence (`CorrespondenceOperatingSession`) | Statement and notice rendering (Outbound) | CD CBSTM03A, CBSTM03B; RZ §1026.9 | translated (statement) / design (notices) | P2 / P3 |
-| Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | General-ledger postings for card events (accrual, cash) | FN `fineract-accounting` (journal-entry rules); SD | port | P4 |
+| Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | General-ledger postings for card events (accrual basis), daily summary and trial balance as SQL queries, balancing check; cash basis not built ([notes](p2-rewards-gl-clearing.md)) | FN `fineract-accounting` (journal-entry rules); SD | built (accrual) | P4 |
 | Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account | SD | design | P3 |
 | Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (hook only) | P5 |
 | Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (adapter) | P5 |
