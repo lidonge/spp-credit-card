@@ -9,9 +9,6 @@ application cardplatform {
         deploy cardledger;
         deploy cardbilling;
         deploy cardpayment;
-        deploy carddispute;
-        deploy carddelinquency;
-        deploy cardrewards;
         deploy cardgl;
         deploy cardclearing;
         transactions {
