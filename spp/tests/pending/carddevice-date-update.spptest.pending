@@ -1,0 +1,32 @@
+// Blocked by the Basic SDK Date-update defect, see docs/sdk-notes.md. Rename to .spptest to run.
+domain carddevice;
+application cardplatform;
+
+fixture openAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = ACTIVE; expiresOn = "2030-12-01" }
+}
+
+fixture issuedCard {
+    use openAccount;
+    request issueCard {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+}
+
+test "Activating an issued card" scenario activateCard {
+    use issuedCard;
+    request { card = { cardNumber = "4111110000000013" }; activation = { activatedOn = "2026-12-05" } }
+    expect accepted;
+    expect Card "4111110000000013".status == ACTIVE;
+}
+
+test "A lost card cannot be reported blocked again" scenario reportCardStatus {
+    use issuedCard;
+    request { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = LOST } }
+    expect accepted;
+    request { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = BLOCKED } }
+    expect rejected STATUS_CHANGE_NOT_ALLOWED;
+}

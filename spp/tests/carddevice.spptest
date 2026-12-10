@@ -1,0 +1,97 @@
+domain carddevice;
+application cardplatform;
+
+// The account lives in the cardaccount domain: its read is faked here (cross-domain calls are faked per domain).
+fixture openAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = ACTIVE; expiresOn = "2030-12-01" }
+}
+
+fixture shortAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = PENDING; expiresOn = "2028-06-01" }
+}
+
+fixture closedAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = CLOSED; expiresOn = "2030-12-01" }
+}
+
+fixture issuedCard {
+    use openAccount;
+    request issueCard {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+}
+
+test "Issuing a card builds a Luhn-valid number and a 36 month expiry" scenario issueCard {
+    use openAccount;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect Card "4111110000000013".status == ISSUED;
+    expect Card "4111110000000013".sequence == 1;
+    expect reply.card.expiresOn == "2029-12-01";
+    expect Card "4111110000000013".accountId == "A1";
+}
+
+test "The card expiry is capped at the account expiry" scenario issueCard {
+    use shortAccount;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.card.expiresOn == "2028-06-01";
+}
+
+test "A card cannot be issued on a closed account" scenario issueCard {
+    use closedAccount;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect rejected ACCOUNT_NOT_OPEN;
+}
+
+test "A BIN that is not six digits is rejected" scenario issueCard {
+    use openAccount;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 41111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect rejected BIN_INVALID;
+}
+
+test "A holder name is required" scenario issueCard {
+    use openAccount;
+    request {
+        card = { accountId = "A1"; holderName = "" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect rejected HOLDER_REQUIRED;
+}
+
+test "The same card number cannot be issued twice" scenario issueCard {
+    use issuedCard;
+    request {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect rejected CARD_EXISTS;
+}
+
+test "An issued card can be read back" scenario viewCard {
+    use issuedCard;
+    request { card = { cardNumber = "4111110000000013" } }
+    expect accepted;
+    expect reply.card.holderName == "A HOLDER";
+}
