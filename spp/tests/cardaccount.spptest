@@ -155,30 +155,3 @@ unit test "Unsettling a hold reverses the settle" for unsettleHold {
     expect accepted;
     expect transfer CardLine "A1".used -> CardLine "A1".held : 300;
 }
-
-// ---- Card lifecycle journey, account A1 (limit 500000), money in minor units ----
-// A native functional test can only request scenarios of its own domain (docs/sdk-notes.md), so the journey is a chain
-// of tests, one per domain, each seeded with exactly the state the previous step ends in. Steps:
-//  1 cardaccount open + activate (limit 500000)      6 cardbilling close cycle: statement S1, balance 95000, minimum 30650
-//  2 carddevice issue + activate card                7 cardautopay plan 10000, cardpayment applies it (below the minimum)
-//  3 cardbilling annual fee 30000                    8 cardbilling due date: late fee 3000
-//  4 cardauth authorize 40000 (hold)                 9 carddevice replace the lost card, cardauth declines the old one
-//  5 cardledger post T1 (40000, from the hold) and   10 carddispute dispute of T2 (25000)
-//    T2 (25000, unauthorized)
-// Credit line invariant after every step: available + held + used = 500000. Money space: the balance buckets
-// (what the cardholder owes) = network position + fee income, less clearing and suspense.
-
-test "Journey step 1: open the account and activate it" scenario openCardAccount {
-    use issuerPool;
-    request {
-        cardAccount = { accountId = "A1"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
-            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 500000; cashLimit = 100000 };
-        issuerPool = { poolId = "POOL" }
-    }
-    expect accepted;
-    request changeAccountStatus { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
-    expect accepted;
-    expect CardAccount "A1".status == ACTIVE;
-    expect CardLine "A1".available == 500000;
-    expect IssuerPool "POOL".unassigned == -500000;
-}

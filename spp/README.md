@@ -111,4 +111,4 @@ of the initial limit in the first year), `CASH_ADVANCE` (share with a least fee)
 `feeRequest.baseAmount`). `carddevice.replaceCard` issues the successor (next sequence, `replacesCard`); the front end retires the
 old card with `reportCardStatus` to `REPLACED`. `cardautopay` keeps the standing instruction (minimum, statement balance or fixed
 amount): `planAutopay` returns the amount for `cardpayment.applyPayment`, `recordAutopayOutcome` suspends the instruction after two
-returned payments. The journey tests ("Journey step N") are described in `tests/cardaccount.spptest`.
+returned payments. The lifecycle journey is one real cross-domain test, `tests/cardjourney.spptest` (ten steps, no fakes).

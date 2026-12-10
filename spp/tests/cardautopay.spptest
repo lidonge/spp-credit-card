@@ -101,17 +101,3 @@ test "A cancel before the set-up day is rejected" scenario cancelAutopay {
     request { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2026-11-01" } }
     expect rejected CANCEL_BEFORE_SETUP;
 }
-
-// Journey step 7 (chain in cardaccount.spptest): a fixed autopay of 10000 on statement S1 (balance 95000, minimum 30650).
-test "Journey step 7: the fixed autopay plans 10000, below the minimum" scenario planAutopay {
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; lastStatementId = "S1"; lastStatementBalance = 95000; lastMinimumDue = 30650 }
-    request setupAutopay {
-        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 10000 };
-        autopayChange = { effectiveOn = "2027-01-02" }
-    }
-    expect accepted;
-    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
-    expect accepted;
-    expect reply.autopayRun.amount == 10000;
-    expect reply.autopayRun.statementId == "S1";
-}

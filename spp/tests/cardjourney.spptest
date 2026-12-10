@@ -1,0 +1,223 @@
+domain cardaccount;
+application cardplatform;
+
+// ONE cross-domain journey of account A1 (limit 500000, minor units) through the whole platform, in the order of
+// a real life: every step requests the real scenario of its own domain and every cross-domain read or move runs for
+// real (no fake, no seeded row; the test is run in the cardplatform deployment). Steps:
+//  1 cardaccount open + activate                    6 cardbilling close cycle: statement S1, balance 95000, minimum 30650
+//  2 carddevice issue + activate card               7 cardautopay plan 10000, cardpayment applies it (below the minimum)
+//  3 cardbilling annual fee 30000                   8 cardbilling due date: late fee 3000
+//  4 cardauth authorize 40000 (hold)                9 carddevice replace the lost card, cardauth declines the old one
+//  5 cardledger post T1 (from the hold), T2         10 carddispute dispute of T2 (25000)
+// Credit line invariant after every step: available + held + used = 500000.
+test "Card lifecycle journey across the platform domains" scenario openIssuerPool {
+    // ---- books and positions the platform needs before the first customer ----
+    request { issuerPool = { poolId = "POOL"; poolName = "Consumer cards" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request cardbilling.configureRegulatoryLimits {
+        regulatoryLimits = { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500; effectiveFrom = "2026-12-01" };
+        bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request cardbilling.configureBillingTerms {
+        regulatoryLimits = { regimeCode = "US-REGZ" };
+        billingTerms = {
+            productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+            minInterest = 100; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+            lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+            annualFee = 30000; cashFeeBp = 300; cashFeeMin = 500; transferFeeBp = 400; foreignFeeBp = 300; effectiveFrom = "2026-12-01"
+        };
+        bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request cardbilling.openIncomeBooks { interestIncome = { bookId = "INT" }; feeIncome = { bookId = "FEE" }; bookOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request cardledger.openNetworkPosition { networkSettlement = { networkId = "NET1" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request cardpayment.openPaymentClearing { paymentClearing = { clearingId = "MAIN" }; opening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request carddispute.openDisputeSuspense { disputeSuspense = { suspenseId = "SUSP" }; opening = { openedOn = "2026-12-01" } }
+    expect accepted;
+
+    // ---- step 1: the account ----
+    request openCardAccount {
+        cardAccount = { accountId = "A1"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 500000; cashLimit = 100000 };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+    request changeAccountStatus { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    expect CardAccount "A1".status == ACTIVE;
+    expect CardLine "A1".available == 500000;
+    expect IssuerPool "POOL".unassigned == -500000;
+    // the account's other books: balance buckets, billing account, payment tally
+    request cardledger.openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request cardbilling.openBillingAccount {
+        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 500000 }; billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request cardpayment.openPaymentAccount { paymentAccount = { accountId = "A1" }; opening = { openedOn = "2026-12-01" } }
+    expect accepted;
+
+    // ---- step 2: the card ----
+    request carddevice.issueCard {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    request carddevice.activateCard { card = { cardNumber = "4111110000000013" }; activation = { activatedOn = "2026-12-02" } }
+    expect accepted;
+    expect Card "4111110000000013".status == ACTIVE;
+
+    // ---- step 3: the annual fee ----
+    request cardbilling.assessFee {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = ANNUAL; assessedOn = "2026-12-02" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 30000;
+    expect CardLine "A1".used == 30000;
+    expect CardLine "A1".available == 470000;
+    expect FeeIncome "FEE".total == -30000;
+
+    // ---- step 4: a 40000 purchase is authorized and held ----
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU1"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 40000; cash = false; authorizedOn = "2026-12-03" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == APPROVED;
+    expect CardLine "A1".held == 40000;
+    expect CardLine "A1".available == 430000;
+
+    // ---- step 5: T1 settles the hold, T2 has no authorization ----
+    request cardledger.postTransaction {
+        cardTransaction = { txnId = "T1"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5411"; amount = 40000; postedOn = "2026-12-04"; authId = "AU1" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" }; pendingAuthorization = { authId = "AU1" }
+    }
+    expect accepted;
+    expect CardLine "A1".held == 0;
+    request cardledger.postTransaction {
+        cardTransaction = { txnId = "T2"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5732"; amount = 25000; postedOn = "2026-12-05" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" }; pendingAuthorization = { authId = "" }
+    }
+    expect accepted;
+    expect CardBalance "A1".cyclePurchase == 65000;
+    expect CardLine "A1".used == 95000;
+    expect CardLine "A1".available == 405000;
+    expect NetworkSettlement "NET1".position == -65000;
+
+    // ---- step 6: the cycle closes into statement S1 ----
+    // three daily captures of the 65000 of purchases (grace period on, so no interest)
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261205" }; dailyCapture = { asOf = "2026-12-05" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261206" }; dailyCapture = { asOf = "2026-12-06" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261207" }; dailyCapture = { asOf = "2026-12-07" } }
+    expect accepted;
+    expect BillingAccount "A1".days == 3;
+    expect BillingAccount "A1".sumCyclePurchase == 195000;
+
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S1" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 65000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S1".newBalance == 95000;
+    expect Statement "S1".minimumDue == 30650;
+    expect Statement "S1".dueOn == "2027-01-25";
+    expect CardBalance "A1".billedPurchase == 65000;
+    expect CardBalance "A1".cyclePurchase == 0;
+
+    // ---- step 7: a fixed autopay of 10000 is planned and received (below the minimum) ----
+    request cardautopay.setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 10000 };
+        autopayChange = { effectiveOn = "2027-01-02" }
+    }
+    expect accepted;
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 10000;
+    expect reply.autopayRun.statementId == "S1";
+    request cardpayment.applyPayment {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 10000; receivedOn = "2027-01-10"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "P1".minimumApplied == 10000;
+    expect CardBalance "A1".fees == 20000;
+    expect CardLine "A1".used == 85000;
+    expect CardLine "A1".available == 415000;
+    expect PaymentClearing "MAIN".position == 10000;
+
+    // ---- step 8: the due date passes with 10000 of 30650 paid: the late fee ----
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S1" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-01-26" }
+    }
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 3000;
+    expect CardBalance "A1".fees == 23000;
+    expect CardLine "A1".used == 88000;
+    expect CardLine "A1".available == 412000;
+    expect BillingAccount "A1".lastLateCycle == 2;
+
+    // ---- step 9: the card is lost and replaced; the old number is declined, the new one buys ----
+    request carddevice.reportCardStatus { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = LOST } }
+    expect accepted;
+    request carddevice.replaceCard {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 2; issuedOn = "2027-01-27" };
+        cardAccount = { accountId = "A1" }; cardReplacement = { oldCardNumber = "4111110000000013" }
+    }
+    expect accepted;
+    request carddevice.activateCard { card = { cardNumber = "4111110000000021" }; activation = { activatedOn = "2027-01-29" } }
+    expect accepted;
+    request carddevice.reportCardStatus { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = REPLACED } }
+    expect accepted;
+    expect Card "4111110000000013".status == REPLACED;
+    expect Card "4111110000000021".status == ACTIVE;
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU2"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 1000; cash = false; authorizedOn = "2027-01-30" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == DECLINED;
+    expect reply.pendingAuthorization.reason == CARD_NOT_ACTIVE;
+    expect CardLine "A1".held == 0;
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU3"; accountId = "A1"; cardNumber = "4111110000000021"; merchantCategory = "5411"; amount = 1000; cash = false; authorizedOn = "2027-01-30" };
+        card = { cardNumber = "4111110000000021" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == APPROVED;
+    expect CardLine "A1".held == 1000;
+
+    // ---- step 10: T2, never authorized, is disputed: it moves to the suspense and the line is given back ----
+    request carddispute.openDispute {
+        disputeCase = {
+            disputeId = "D1"; accountId = "A1"; txnId = "T2"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 25000; statementOn = "2026-12-31"; noticeReceivedOn = "2027-01-30";
+            nextStatementOn = "2027-01-31"; relatedInterest = 0; relatedFees = 0
+        };
+        cardTransaction = { txnId = "T2" }; disputeSuspense = { suspenseId = "SUSP" }
+    }
+    expect accepted;
+    expect DisputeSuspense "SUSP".position == 25000;
+    expect CardBalance "A1".billedPurchase == 40000;
+    expect CardBalance "A1".fees == 23000;
+    expect CardLine "A1".used == 63000;
+    expect CardLine "A1".available == 436000;
+    expect CardLine "A1".held == 1000;
+}

@@ -53,6 +53,8 @@ on H2. A fix is coming in Basic. Avoid such names for now. Names avoided here: `
 
 ### G1 A role played by a same-domain entity is read-only
 
+OPEN, language decision pending (analysis and recommendation: decisions/pending/cc-g1-same-domain-role-update-zh.md; not changed in Basic).
+
 `Role OldCard {..}` played by `carddevice.Card` (`play OldCard by carddevice.Card {..}`) is hydrated for reads, but
 `updateOldCard` is refused at check time: `Built-in CRUD updateOldCard requires an APP table or an explicit provider binding for OldCard.`
 
@@ -67,6 +69,9 @@ second call instead of one atomic step.
 
 ### G2 A role played by an entity with an uncoded enum needs a code table
 
+FIXED in Basic 1bfcc666 (branch fix/cc-sdk-gaps): a field-less role no longer inherits the player's uncoded enum members that the
+play does not map, so only mapped fields need codes. Original finding:
+
 `play OldCard by carddevice.Card { cardNumber = cardNumber; accountId = accountId; }` fails deployment validation with
 `code table required for uncoded enum member: status=status` even when `status` is not mapped, because the unmapped player
 fields are mapped by name. A field-less `Role OldCard;` hits it whenever the player has an enum. Coding the enum
@@ -75,6 +80,10 @@ Expected: only mapped fields (or the role's own declared fields) take part. Work
 reads (`Role OldCard { cardNumber; accountId; sequence; }`), so the rule "the old card is not already replaced" is not checked.
 
 ### G3 A native functional test cannot request another domain's scenario
+
+FIXED in Basic 1bfcc666: a test in a deployment may `request <domain>.<scenario>` for any domain deployed in its application
+(cross-domain calls then run for real unless faked). The lifecycle journey is now one real test, `spp/tests/cardjourney.spptest`
+(branch p3-journey). Plain domain tests keep the restriction. Original finding:
 
 `request cardbilling.configureRegulatoryLimits { .. }` in a test of domain `cardaccount` fails with
 `Service cardbilling.configureRegulatoryLimits is outside the test domain` (a same-domain qualified name is accepted). All
@@ -87,6 +96,9 @@ Expected: `request <domain>.<scenario>` for any domain deployed in the test's ap
 `fake`. Workaround in P3: the lifecycle journey is a chain of per-domain tests, each seeded with the previous step's end state.
 
 ### G4 An unset numeric column makes a check fail
+
+FIXED in Basic 1bfcc666: a numeric fact with no value is 0 (requests and stored rows; Spring and TypeScript targets read null as 0 too).
+Original finding:
 
 Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing requests that do not set it fail in the check
 that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads

@@ -14,10 +14,10 @@ step with the code.
 
 Phases P1 to P3: thirteen domains (core account, card, authorization and posting; billing, payment,
 dispute, delinquency, rewards, clearing and general ledger; fees, card replacement and autopay) with 82
-scenarios and 229 native S++ tests, built and run in CI against the public
+scenarios and 218 native S++ tests, built and run in CI against the public
 [S++ Basic SDK](https://github.com/lidonge/spp-basic) (`scripts/build-test.sh`). Cross-domain reads are
-faked per domain in the tests; the card lifecycle journey is a chain of per-domain tests (see the
-[coverage matrix](docs/coverage-matrix.md)). Deliberate departures
+faked per domain in the tests; the card lifecycle journey is ONE real cross-domain test across the
+deployment (`spp/tests/cardjourney.spptest`, see the [coverage matrix](docs/coverage-matrix.md)). Deliberate departures
 from the CardDemo behaviour are in [departures](docs/departures.md).
 
 | Document | What it answers |

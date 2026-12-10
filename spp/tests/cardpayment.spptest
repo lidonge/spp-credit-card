@@ -345,33 +345,3 @@ test "Without a credit balance there is nothing to refund" scenario refundCredit
     }
     expect rejected NO_CREDIT_BALANCE;
 }
-
-// Journey step 7 (chain in cardaccount.spptest): the autopay plan of 10000 is received after statement S1 (balance 95000,
-// minimum 30650). It is below the minimum, so it all goes to the minimum portion; fees come first at the purchase APR.
-test "Journey step 7: a payment of 10000 against a minimum of 30650" scenario applyPayment {
-    request openPaymentClearing { paymentClearing = { clearingId = "MAIN" }; opening = { openedOn = "2026-12-01" } }
-    expect accepted;
-    request openPaymentAccount { paymentAccount = { accountId = "A1" }; opening = { openedOn = "2026-12-01" } }
-    expect accepted;
-    fake cardbilling.findBillingTerms returns { productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000 }
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 30650 }
-    given CardLine "A1" { accountId = "A1"; available = 405000; held = 0; used = 95000 };
-    fake cardaccount.findCardLine returns { accountId = "A1"; available = 405000; held = 0; used = 95000 }
-    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-12-01"; fees = 30000; interest = 0; billedPurchase = 65000; cyclePurchase = 0;
-        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 };
-    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 30000; interest = 0; billedPurchase = 65000; cyclePurchase = 0;
-        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 }
-    request {
-        payment = { paymentId = "P1"; accountId = "A1"; amount = 10000; receivedOn = "2027-01-10"; channel = "AUTOPAY" };
-        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
-    }
-    expect accepted;
-    expect Payment "P1".minimumApplied == 10000;
-    expect Payment "P1".toFees == 10000;
-    expect CardBalance "A1".fees == 20000;
-    expect CardBalance "A1".billedPurchase == 65000;
-    expect CardLine "A1".used == 85000;
-    expect CardLine "A1".available == 415000;
-    expect PaymentClearing "MAIN".position == 10000;
-    expect PaymentAccount "A1".paidOnStatement == 10000;
-}

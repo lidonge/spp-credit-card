@@ -50,12 +50,13 @@ to dispute, chosen by value for that journey:
 | 1 | Fees from the product terms: annual fee with the first-year cap, cash-advance, balance-transfer and foreign-transaction fees | `cardbilling` | built |
 | 2 | Card renewal and replacement, retiring the old number | `carddevice` | built |
 | 3 | Autopay (standing payment instruction) | `cardautopay` (new) | built |
-| 4 | Lifecycle journey: open, activate, issue, annual fee, purchases, statement, short payment, late fee, replacement, dispute | one step per domain | built |
+| 4 | Lifecycle journey: open, activate, issue, annual fee, purchases, statement, short payment, late fee, replacement, dispute | `spp/tests/cardjourney.spptest` (one test, all domains) | built |
 | later | Over-limit authorization opt-in, delinquency contact schedule and notices, cardholder agreement and product versioning, credit-limit decrease notice | `cardauth`, `carddelinquency`, `cardproduct` | design |
 
-The journey is a chain of native tests (account A1, limit 500000), one per domain, each seeded with the state the
-previous step ends in; the chain and its numbers are described in `spp/tests/cardaccount.spptest`. A single
-cross-domain test is not possible with the current test runner (sdk-notes G3). The runner checks quantum
+The journey is ONE native test of the `cardplatform` deployment (account A1, limit 500000): every step requests the real scenario of
+its own domain and every cross-domain read and move runs for real, with no `fake` and no seeded row (Basic fix for sdk-notes G3).
+Finding: `openBillingAccount` leaves `initialLimit` to the caller, so the front end passes the credit limit (the first-year
+fee cap is a share of it); deriving it from the credit line would be a model change. The runner checks quantum
 conservation after every request; the steps assert the credit line invariant (available + held + used = limit)
 and that no bounded position went negative.
 

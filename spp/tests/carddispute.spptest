@@ -464,30 +464,3 @@ test "The suspense book is opened once" scenario openDisputeSuspense {
     request { disputeSuspense = { suspenseId = "S2" }; opening = { openedOn = "2026-12-02" } }
     expect rejected SUSPENSE_EXISTS;
 }
-
-// Journey step 10 (chain in cardaccount.spptest): T2 (25000, never authorized) is disputed after the late fee. Before the case:
-// billed purchases 65000, fees 23000 (owed 88000 in all), open to buy 412000.
-test "Journey step 10: the disputed purchase moves to the suspense and the line is given back" scenario openDispute {
-    use reads;
-    fake cardledger.findCardTransaction returns { txnId = "T2"; accountId = "A1"; amount = 25000; status = POSTED }
-    given CardBalance "A1" { accountId = "A1"; billedPurchase = 65000; interest = 0; fees = 23000 };
-    given CardLine "A1" { accountId = "A1"; available = 412000; held = 0; used = 88000 };
-    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; openedOn = "2026-12-01" };
-    request {
-        disputeCase = {
-            disputeId = "D1"; accountId = "A1"; txnId = "T2"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
-            disputedAmount = 25000; statementOn = "2026-12-31"; noticeReceivedOn = "2027-01-30";
-            nextStatementOn = "2027-01-31"; relatedInterest = 0; relatedFees = 0
-        };
-        disputeSuspense = { suspenseId = "SUSP" }
-    }
-    expect accepted;
-    expect DisputeSuspense "SUSP".position == 25000;
-    expect CardBalance "A1".billedPurchase == 40000;
-    expect CardBalance "A1".fees == 23000;
-    expect CardLine "A1".used == 63000;
-    expect CardLine "A1".available == 437000;
-    // nothing bounded went negative; the line still adds up to the limit
-    expect CardLine "A1".available >= 0;
-    expect CardLine "A1".held == 0;
-}
