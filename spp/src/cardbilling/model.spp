@@ -28,6 +28,19 @@ Enum FeeType { LATE, RETURNED_PAYMENT, OVER_LIMIT }
 const int BASIS_POINT_DIVISOR = 10000;
 const int DAILY_RATE_DIVISOR = 3650000;
 
+// Credit-line space (provider: cardaccount). Interest and fees take open to buy
+// and add to used credit, Reg Z 1026.56 lets the account go over the limit.
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    quantum long available;
+    quantum long held;
+    quantum long used;
+}
+
+Reference LineMove from cardaccount.LineMove {
+    long amount;
+}
+
 Entity RegulatoryLimits {
     business("Regime the limits belong to, for example US-REGZ") String regimeCode;
     business("Safe-harbour late fee for a first violation, minor units, Reg Z 1026.52(b)(1)(ii)(A)") long firstFeeCap;
@@ -522,6 +535,16 @@ atomic calculate evaluateDueDate(BillingAccount, BillingBalance, FeeRequest) {
     }
 }
 
+atomic update chargeLine(CardAccount, LineMove);
+
+atomic calculate prepareInterestLine(InterestResult, LineMove) {
+    lineMove.amount = interestResult.interestTotal;
+}
+
+atomic calculate prepareFeeLine(FeeRequest, LineMove) {
+    lineMove.amount = feeRequest.feeAmount;
+}
+
 quantum update postInterest(InterestIncome, BillingBalance, InterestResult) {
     interestIncome.total -> billingBalance.interest : interestResult.interestTotal;
 }
@@ -603,7 +626,7 @@ Scenario serial captureDailyBalance(BillingAccount, BillingBalance, DayCapture, 
 }
 
 Scenario serial closeCycle(BillingAccount, BillingBalance, BillingTerms, InterestIncome, Statement, CycleClose,
-        InterestResult, MinimumPayment) {
+        InterestResult, MinimumPayment, CardAccount, LineMove) {
     findBillingAccount;
     identify(billingAccount);
     findBillingBalance;
@@ -612,6 +635,8 @@ Scenario serial closeCycle(BillingAccount, BillingBalance, BillingTerms, Interes
     identify(billingTerms);
     findInterestIncome;
     identify(interestIncome);
+    findCardAccount;
+    identify(cardAccount);
     checkAccountTerms;
     checkCycleEnded;
     checkStatementAbsent;
@@ -620,9 +645,13 @@ Scenario serial closeCycle(BillingAccount, BillingBalance, BillingTerms, Interes
     checkActivityReconciles;
     buildStatement;
     rollCycle;
+    prepareInterestLine;
     transaction {
         postInterest bounds {
             interestIncome.total: [null, null];
+        };
+        chargeLine bounds {
+            cardAccount.available: [null, null];
         };
         rollPurchase bounds {
             billingBalance.cyclePurchase: [0, null];
@@ -638,7 +667,7 @@ Scenario serial closeCycle(BillingAccount, BillingBalance, BillingTerms, Interes
     }
 }
 
-Scenario serial assessFee(BillingAccount, BillingBalance, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest) {
+Scenario serial assessFee(BillingAccount, BillingBalance, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest, CardAccount, LineMove) {
     findBillingAccount;
     identify(billingAccount);
     findBillingBalance;
@@ -649,20 +678,27 @@ Scenario serial assessFee(BillingAccount, BillingBalance, BillingTerms, Regulato
     identify(regulatoryLimits);
     findFeeIncome;
     identify(feeIncome);
+    findCardAccount;
+    identify(cardAccount);
     checkAccountTerms;
     checkFeeAllowed;
     computeFee;
     checkFeeDue;
     recordFee;
+    prepareFeeLine;
     transaction {
         postFee bounds {
             feeIncome.total: [null, null];
+        };
+        chargeLine bounds {
+            cardAccount.available: [null, null];
         };
         updateBillingAccount;
     }
 }
 
-Scenario serial settleDueDate(BillingAccount, BillingBalance, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest, Statement, DueDateRun) {
+Scenario serial settleDueDate(BillingAccount, BillingBalance, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest, Statement, DueDateRun,
+        CardAccount, LineMove) {
     findBillingAccount;
     identify(billingAccount);
     findStatement;
@@ -675,15 +711,21 @@ Scenario serial settleDueDate(BillingAccount, BillingBalance, BillingTerms, Regu
     identify(regulatoryLimits);
     findFeeIncome;
     identify(feeIncome);
+    findCardAccount;
+    identify(cardAccount);
     checkAccountTerms;
     checkDueReached;
     evaluateDueDate;
     computeFee;
     if (feeRequest.feeAmount > 0) {
         recordFee;
+        prepareFeeLine;
         transaction {
             postFee bounds {
                 feeIncome.total: [null, null];
+            };
+            chargeLine bounds {
+                cardAccount.available: [null, null];
             };
             updateBillingAccount;
         }

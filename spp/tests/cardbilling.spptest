@@ -16,6 +16,7 @@ fixture books {
     };
     given InterestIncome "INT" { bookId = "INT"; openedOn = "2026-01-01" };
     given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-01-01" };
+    fake cardaccount.findCardAccount returns { accountId = "A1"; available = 0; held = 0; used = 0 }
 }
 
 // ---- configuration against the safe-harbour limits (Reg Z 1026.52(b), 1026.5(b)(2)(ii)(A)) ----
@@ -126,6 +127,7 @@ test "Daily capture adds each bucket balance into the cycle sums once per day" s
 
 test "Without a grace period interest runs on billed and new purchases for the days of the cycle" scenario closeCycle {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 1918 }] }
     // 30-day cycle. Billed purchases 100000 all 30 days: sum 3,000,000.
     // New purchases 50000 for the last 10 days: sum 500,000. Base 3,500,000.
     // Purchase interest = 3,500,000 * 2000 / 3,650,000 = 1917.8 -> 1918.
@@ -140,13 +142,14 @@ test "Without a grace period interest runs on billed and new purchases for the d
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 100000; cyclePurchase = 50000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-2" };
         cycleClose = { statementOn = "2026-12-31"; purchases = 50000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
     }
     expect accepted;
     expect transfer InterestIncome "INT".total -> BillingBalance "A1".interest : 1918;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 1918;
     expect transfer BillingBalance "A1".cyclePurchase -> BillingBalance "A1".billedPurchase : 50000;
     expect BillingBalance "A1".billedPurchase == 150000;
     expect BillingBalance "A1".cyclePurchase == 0;
@@ -168,22 +171,25 @@ test "Without a grace period interest runs on billed and new purchases for the d
     // rejected, the run on that day finds the statement unpaid and charges the late fee
     // min(configured 3000, safe harbour 3200, minimum due 3418) = 3000.
     request settleDueDate {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-24" }
     }
     expect rejected DUE_DATE_NOT_REACHED;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 3000 }] }
     request settleDueDate {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-25" }
     }
     expect accepted;
     expect transfer FeeIncome "FEE".total -> BillingBalance "A1".fees : 3000;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 3000;
 }
 
 test "With a grace period new purchases bear no interest, but cash advances and transfers always do" scenario closeCycle {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 1151 }] }
     // Last statement was paid in full. Purchases: daily sums 2,000,000, no interest.
     // Cash 20000 for 30 days: sum 600,000; interest = 600,000 * 3000 / 3,650,000 = 493.15 -> 493.
     // Transfer 80000 for 30 days: sum 2,400,000; interest = 2,400,000 * 1000 / 3,650,000 = 657.5 -> 658.
@@ -197,12 +203,13 @@ test "With a grace period new purchases bear no interest, but cash advances and 
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 70000; cycleCash = 20000; cycleTransfer = 80000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-4" };
         cycleClose = { statementOn = "2026-12-31"; purchases = 70000; cashAdvances = 20000; balanceTransfers = 80000; paymentsAndCredits = 0; newYear = false }
     }
     expect accepted;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 1151;
     expect Statement "S-A1-4".interestPurchase == 0;
     expect Statement "S-A1-4".interestCash == 493;
     expect Statement "S-A1-4".interestTransfer == 658;
@@ -216,6 +223,7 @@ test "With a grace period new purchases bear no interest, but cash advances and 
 
 test "Trailing interest: a balance paid in full after a revolving cycle still bears interest until it is paid" scenario closeCycle {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 219 }] }
     // The last statement (100000, revolving) was paid on day 4 of this cycle, so the
     // billed purchase balance was 100000 for 4 days: sum 400,000.
     // Trailing interest = 400,000 * 2000 / 3,650,000 = 219.18 -> 219.
@@ -229,12 +237,13 @@ test "Trailing interest: a balance paid in full after a revolving cycle still be
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 20000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-3" };
         cycleClose = { statementOn = "2026-12-31"; purchases = 20000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 100000; newYear = false }
     }
     expect accepted;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 219;
     expect Statement "S-A1-3".interestPurchase == 219;
     expect Statement "S-A1-3".graceApplied == true;
     expect Statement "S-A1-3".newBalance == 20219;
@@ -243,6 +252,7 @@ test "Trailing interest: a balance paid in full after a revolving cycle still be
 
 test "A total interest below the minimum charge is raised to it" scenario closeCycle {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 100 }] }
     // Cash 3333 for 30 days: sum 99,990; interest = 99,990 * 3000 / 3,650,000 = 82.19 -> 82.
     // 82 < minimum 100, so the charge is 100 (top-up 18).
     given BillingAccount "A1" {
@@ -253,7 +263,7 @@ test "A total interest below the minimum charge is raised to it" scenario closeC
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cycleCash = 3333 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-2" };
         cycleClose = { statementOn = "2026-12-31"; purchases = 0; cashAdvances = 3333; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
@@ -263,6 +273,7 @@ test "A total interest below the minimum charge is raised to it" scenario closeC
     expect Statement "S-A1-2".interestTopUp == 18;
     expect Statement "S-A1-2".interestTotal == 100;
     expect transfer InterestIncome "INT".total -> BillingBalance "A1".interest : 100;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 100;
     expect Statement "S-A1-2".newBalance == 3433;
 }
 
@@ -275,7 +286,7 @@ test "A close whose activity feed does not reconcile with the balances is reject
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 5000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-2" };
         cycleClose = { statementOn = "2026-12-31"; purchases = 4000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
@@ -290,7 +301,7 @@ test "A cycle with no captured days cannot close" scenario closeCycle {
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01" };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-1" };
         cycleClose = { statementOn = "2026-12-31"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
@@ -300,6 +311,7 @@ test "A cycle with no captured days cannot close" scenario closeCycle {
 
 test "A statement closing in a new calendar year restarts the year-to-date totals" scenario closeCycle {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 2548 }] }
     // Cash 100000 for 31 days: sum 3,100,000; interest = 3,100,000 * 3000 / 3,650,000 = 2547.9 -> 2548.
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 31;
@@ -309,12 +321,13 @@ test "A statement closing in a new calendar year restarts the year-to-date total
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cycleCash = 100000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" };
         billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
         statement = { statementId = "S-A1-2" };
         cycleClose = { statementOn = "2027-01-31"; purchases = 0; cashAdvances = 100000; balanceTransfers = 0; paymentsAndCredits = 0; newYear = true }
     }
     expect accepted;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 2548;
     expect Statement "S-A1-2".interestTotal == 2548;
     expect Statement "S-A1-2".ytdInterest == 2548;
     expect Statement "S-A1-2".ytdFees == 0;
@@ -338,7 +351,7 @@ test "A statement paid in full by the due date restores the grace period" scenar
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01" };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-26" }
     }
@@ -364,7 +377,7 @@ test "A partial payment that meets the minimum keeps interest running but charge
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 140000; interest = 1918 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-25" }
     }
@@ -375,6 +388,7 @@ test "A partial payment that meets the minimum keeps interest running but charge
 
 test "Missing the minimum payment charges the first late fee, capped by the safe harbour" scenario settleDueDate {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 3000 }] }
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
         lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true;
@@ -389,13 +403,14 @@ test "Missing the minimum payment charges the first late fee, capped by the safe
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 150000; interest = 1918 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-26" }
     }
     // Late fee = min(configured 3000, safe harbour 3200, minimum due 3418) = 3000.
     expect accepted;
     expect transfer FeeIncome "FEE".total -> BillingBalance "A1".fees : 3000;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 3000;
     expect FeeIncome "FEE".total == -3000;
     expect BillingBalance "A1".fees == 3000;
     expect BillingAccount "A1".graceRestored == false;
@@ -405,6 +420,7 @@ test "Missing the minimum payment charges the first late fee, capped by the safe
 
 test "A repeat late fee within six cycles uses the repeat amount" scenario settleDueDate {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 3418 }] }
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 6;
         lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true; lastLateCycle = 3;
@@ -419,17 +435,19 @@ test "A repeat late fee within six cycles uses the repeat amount" scenario settl
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 150000; interest = 1918 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-26" }
     }
     // Late fee = min(repeat 4000, repeat safe harbour 4300, minimum due 3418) = 3418.
     expect accepted;
     expect transfer FeeIncome "FEE".total -> BillingBalance "A1".fees : 3418;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 3418;
 }
 
 test "The late fee never exceeds the minimum payment that was missed" scenario settleDueDate {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 2000 }] }
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
         lastStatementBalance = 2000; lastMinimumDue = 2000; lastStatementId = "S-A1-2"; graceRestored = true;
@@ -444,12 +462,13 @@ test "The late fee never exceeds the minimum payment that was missed" scenario s
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 2000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-26" }
     }
     expect accepted;
     expect transfer FeeIncome "FEE".total -> BillingBalance "A1".fees : 2000;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 2000;
 }
 
 test "The due date run before the due date is rejected" scenario settleDueDate {
@@ -468,7 +487,7 @@ test "The due date run before the due date is rejected" scenario settleDueDate {
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 2000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
         dueDateRun = { processedOn = "2027-01-24" }
     }
@@ -479,18 +498,20 @@ test "The due date run before the due date is rejected" scenario settleDueDate {
 
 test "A returned payment fee is capped by the minimum payment due before the return" scenario assessFee {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 2500 }] }
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 10000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
         feeRequest = { feeType = RETURNED_PAYMENT; minimumDue = 2500; overLimitAmount = 0; sameEventFeeCharged = false; assessedOn = "2027-01-10" }
     }
     // min(configured 2800, safe harbour 3200, minimum due 2500) = 2500.
     expect accepted;
     expect transfer FeeIncome "FEE".total -> BillingBalance "A1".fees : 2500;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 2500;
     expect BillingAccount "A1".lastReturnedCycle == 4;
 }
 
@@ -501,7 +522,7 @@ test "Two penalty fees for the same event are rejected" scenario assessFee {
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 10000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
         feeRequest = { feeType = RETURNED_PAYMENT; minimumDue = 2500; overLimitAmount = 0; sameEventFeeCharged = true; assessedOn = "2027-01-10" }
     }
@@ -510,20 +531,22 @@ test "Two penalty fees for the same event are rejected" scenario assessFee {
 
 test "An over-limit fee needs the opt-in and is capped by the amount over the limit" scenario assessFee {
     use books;
+    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 1500 }] }
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; graceRestored = true; overLimitOptIn = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; lastCycleRevolved = false
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 10000 };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
         feeRequest = { feeType = OVER_LIMIT; minimumDue = 0; overLimitAmount = 1500; sameEventFeeCharged = false; assessedOn = "2027-01-10" }
     }
     // min(configured 2500, safe harbour 3200, amount over the limit 1500) = 1500.
     expect accepted;
     expect transfer FeeIncome "FEE".total -> BillingBalance "A1".fees : 1500;
+    expect transfer CardAccount "A1".available -> CardAccount "A1".used : 1500;
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
         feeRequest = { feeType = OVER_LIMIT; minimumDue = 0; overLimitAmount = 900; sameEventFeeCharged = false; assessedOn = "2027-01-11" }
     }
@@ -537,7 +560,7 @@ test "An over-limit fee without the opt-in is rejected" scenario assessFee {
     };
     given BillingBalance "A1" { accountId = "A1"; openedOn = "2026-01-01" };
     request {
-        billingAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        billingAccount = { accountId = "A1" }; cardAccount = { accountId = "A1" }; billingBalance = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
         regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
         feeRequest = { feeType = OVER_LIMIT; minimumDue = 0; overLimitAmount = 1500; sameEventFeeCharged = false; assessedOn = "2027-01-10" }
     }

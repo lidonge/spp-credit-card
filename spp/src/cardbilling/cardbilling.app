@@ -9,6 +9,8 @@ header responseContext {
     String status(Default = "OK");
 }
 
+bind chargeLine to cardaccount.chargeLine;
+
 tables entities {
     table REGULATORY_LIMITS(RegulatoryLimits) {
         primarykey(RegulatoryLimits.regimeCode);
