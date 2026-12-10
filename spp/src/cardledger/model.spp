@@ -73,9 +73,19 @@ Entity CardTransaction {
     business("Part of the amount taken from open to buy") long fromAvailable;
 }
 
+// The balance buckets of a card account (money space), the one definition: cardbilling
+// and cardpayment play this entity in their APP. Positive = owed by the cardholder.
 Entity CardBalance {
     business("Card account number") String accountId;
-    business("Principal posted in the open cycle") quantum long cyclePrincipal;
+    business("Purchases posted in the open cycle") quantum long cyclePurchase;
+    business("Cash advances posted in the open cycle") quantum long cycleCash;
+    business("Balance transfers posted in the open cycle") quantum long cycleTransfer;
+    business("Purchases on the last statement") quantum long billedPurchase;
+    business("Cash advances on the last statement") quantum long billedCash;
+    business("Balance transfers on the last statement") quantum long billedTransfer;
+    business("Interest charged and not yet paid") quantum long interest;
+    business("Fees charged and not yet paid") quantum long fees;
+    business("Overpayment owed to the cardholder, zero or negative") quantum long creditBalance;
     Date openedOn;
 }
 
@@ -260,11 +270,11 @@ atomic check checkPositionAbsentNetwork(NetworkSettlement) {
 }
 
 quantum update bookPurchase(NetworkSettlement, CardBalance, CardTransaction) {
-    networkSettlement.position -> cardBalance.cyclePrincipal : cardTransaction.amount;
+    networkSettlement.position -> cardBalance.cyclePurchase : cardTransaction.amount;
 }
 
 quantum update bookRefund(NetworkSettlement, CardBalance, CardTransaction) {
-    cardBalance.cyclePrincipal -> networkSettlement.position : cardTransaction.amount;
+    cardBalance.cyclePurchase -> networkSettlement.position : cardTransaction.amount;
 }
 
 atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
@@ -346,7 +356,7 @@ Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardLine, CardB
             cardLine.used: [0, null];
         };
         bookRefund bounds {
-            cardBalance.cyclePrincipal: [0, null];
+            cardBalance.cyclePurchase: [0, null];
         };
     }
 }
@@ -384,7 +394,7 @@ Scenario serial reverseTransaction(CardTransaction, CardAccount, CardLine, CardB
                 cardLine.used: [0, null];
             };
             bookRefund bounds {
-                cardBalance.cyclePrincipal: [0, null];
+                cardBalance.cyclePurchase: [0, null];
             };
         }
     } else {
@@ -395,7 +405,7 @@ Scenario serial reverseTransaction(CardTransaction, CardAccount, CardLine, CardB
                 cardLine.used: [0, null];
             };
             bookRefund bounds {
-                cardBalance.cyclePrincipal: [0, null];
+                cardBalance.cyclePurchase: [0, null];
             };
         }
     }

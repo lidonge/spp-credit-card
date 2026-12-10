@@ -27,7 +27,7 @@ test "Reversing a purchase gives the balance back" scenario reverseTransaction {
     fake cardaccount.refundLine returns { transfers = [{ from = "cardLine.used"; to = "cardLine.available"; amount = 700 }] }
     request { cardTransaction = { txnId = "T1" }; cardAccount = { accountId = "A1" }; cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" } }
     expect accepted;
-    expect CardBalance "A1".cyclePrincipal == 0;
+    expect CardBalance "A1".cyclePurchase == 0;
     expect reply.cardTransaction.status == REVERSED;
 }
 

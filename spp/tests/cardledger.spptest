@@ -45,8 +45,8 @@ test "An unmatched purchase is charged to open to buy and booked on the balance"
         networkSettlement = { networkId = "NET1" }
     }
     expect accepted;
-    expect transfer NetworkSettlement "NET1".position -> CardBalance "A1".cyclePrincipal : 700;
-    expect CardBalance "A1".cyclePrincipal == 700;
+    expect transfer NetworkSettlement "NET1".position -> CardBalance "A1".cyclePurchase : 700;
+    expect CardBalance "A1".cyclePurchase == 700;
     expect NetworkSettlement "NET1".position == -700;
     expect reply.cardTransaction.status == POSTED;
     expect reply.cardTransaction.fromAvailable == 700;
@@ -64,7 +64,7 @@ test "A purchase above open to buy is rejected and books nothing" scenario postT
     expect accepted;
     expect reply.cardTransaction.status == REJECTED;
     expect reply.cardTransaction.reason == OVER_LIMIT;
-    expect CardBalance "A1".cyclePrincipal == 0;
+    expect CardBalance "A1".cyclePurchase == 0;
 }
 
 test "A card of another account is rejected" scenario postTransaction {
@@ -129,8 +129,8 @@ test "A merchant credit refunds used credit and reduces the balance" scenario po
         networkSettlement = { networkId = "NET1" }
     }
     expect accepted;
-    expect transfer CardBalance "A1".cyclePrincipal -> NetworkSettlement "NET1".position : 300;
-    expect CardBalance "A1".cyclePrincipal == 400;
+    expect transfer CardBalance "A1".cyclePurchase -> NetworkSettlement "NET1".position : 300;
+    expect CardBalance "A1".cyclePurchase == 400;
 }
 
 test "A purchase matched to a hold settles the hold and releases the rest" scenario postTransaction {
@@ -154,7 +154,7 @@ test "A purchase matched to a hold settles the hold and releases the rest" scena
     expect accepted;
     expect reply.cardTransaction.fromHold == 2000;
     expect reply.cardTransaction.releasedHold == 500;
-    expect CardBalance "A1".cyclePrincipal == 2000;
+    expect CardBalance "A1".cyclePurchase == 2000;
 }
 
 test "A daily transaction with a known card and account verifies" scenario verifyDailyTransaction {

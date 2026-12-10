@@ -9,7 +9,24 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind chargeLine to cardaccount.chargeLine;
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    cyclePurchase = cyclePurchase;
+    cycleCash = cycleCash;
+    cycleTransfer = cycleTransfer;
+    billedPurchase = billedPurchase;
+    billedCash = billedCash;
+    billedTransfer = billedTransfer;
+    interest = interest;
+    fees = fees;
+    creditBalance = creditBalance;
+}
+
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    available = available;
+    used = used;
+}
 
 tables entities {
     table REGULATORY_LIMITS(RegulatoryLimits) {
@@ -20,9 +37,6 @@ tables entities {
     }
     table BILLING_ACCOUNT(BillingAccount) {
         primarykey(BillingAccount.accountId);
-    }
-    table BILLING_BALANCE(BillingBalance) {
-        primarykey(BillingBalance.accountId);
     }
     table INTEREST_INCOME(InterestIncome) {
         primarykey(InterestIncome.bookId);
