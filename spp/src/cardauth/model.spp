@@ -29,6 +29,10 @@ Reference CardAccount from cardaccount.CardAccount {
     business("Card account number") String accountId;
     AccountStatus status;
     long cashLimit;
+}
+
+Reference CardLine from cardaccount.CardLine {
+    business("Card account number the line belongs to") String accountId;
     quantum long available;
     quantum long held;
     quantum long used;
@@ -76,9 +80,13 @@ Role HoldPolicy {
     business("Days an approved authorization stays on hold before it is released") int holdDays;
 }
 
-atomic update placeHold(CardAccount, LineMove);
+atomic calculate linkLine(CardAccount, CardLine) {
+    cardLine.accountId = cardAccount.accountId;
+}
 
-atomic update releaseHold(CardAccount, LineMove);
+atomic update placeHold(CardLine, LineMove);
+
+atomic update releaseHold(CardLine, LineMove);
 
 atomic check checkAuthorizationRequest(PendingAuthorization) {
     require(pendingAuthorization.authId != BLANK, RejectionCode.AUTH_ID_REQUIRED);
@@ -110,13 +118,13 @@ atomic calculate assessDevice(PendingAuthorization, Card, CardAccount) {
     }
 }
 
-atomic calculate assessCredit(PendingAuthorization, CardAccount) {
+atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine) {
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         if (cardAccount.status == AccountStatus.CLOSED) {
             pendingAuthorization.reason = DeclineReason.ACCOUNT_CLOSED;
         } else if (cardAccount.status != AccountStatus.ACTIVE) {
             pendingAuthorization.reason = DeclineReason.ACCOUNT_NOT_ACTIVE;
-        } else if (pendingAuthorization.amount > cardAccount.available) {
+        } else if (pendingAuthorization.amount > cardLine.available) {
             pendingAuthorization.reason = DeclineReason.INSUFFICIENT_FUNDS;
         } else if (pendingAuthorization.cash && pendingAuthorization.amount > cardAccount.cashLimit) {
             pendingAuthorization.reason = DeclineReason.CASH_LIMIT_EXCEEDED;
@@ -169,12 +177,14 @@ atomic query findHoldsOfAccount(PendingAuthorization, PendingAuthorization[]);
 
 atomic query findDueHolds(ExpiryRun, PendingAuthorization[]);
 
-Scenario serial authorize(PendingAuthorization, Card, CardAccount, HoldPolicy, LineMove) {
+Scenario serial authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove) {
     checkAuthorizationRequest;
     findPendingAuthorization;
     checkAuthorizationAbsent;
     findCard;
     findCardAccount;
+    linkLine;
+    findCardLine;
     assessDevice;
     assessCredit;
     resolveHoldPolicy;
@@ -183,7 +193,7 @@ Scenario serial authorize(PendingAuthorization, Card, CardAccount, HoldPolicy, L
         transaction {
             insertPendingAuthorization;
             placeHold bounds {
-                cardAccount.available: [0, null];
+                cardLine.available: [0, null];
             };
         }
     } else {
@@ -193,17 +203,19 @@ Scenario serial authorize(PendingAuthorization, Card, CardAccount, HoldPolicy, L
     }
 }
 
-Scenario serial expireHold(PendingAuthorization, CardAccount, LineMove, ExpiryRun) {
+Scenario serial expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, ExpiryRun) {
     findPendingAuthorization;
     identify(pendingAuthorization);
     checkHoldDue;
     findCardAccount;
+    linkLine;
+    findCardLine;
     identify(cardAccount);
     prepareHoldExpiry;
     transaction {
         updatePendingAuthorization;
         releaseHold bounds {
-            cardAccount.held: [0, null];
+            cardLine.held: [0, null];
         };
     }
 }

@@ -1,0 +1,72 @@
+// Blocked by the Basic SDK Date-update defect, see docs/sdk-notes.md. Rename to .spptest to run.
+domain cardaccount;
+application cardplatform;
+
+fixture issuerPool {
+    given IssuerPool "POOL" { poolId = "POOL"; poolName = "Consumer cards" };
+}
+
+fixture goldAccount {
+    use issuerPool;
+    request openCardAccount {
+        cardAccount = {
+            accountId = "A1"; customerId = "C1"; productCode = "GOLD"; groupId = "G1";
+            openedOn = "2026-12-01"; expiresOn = "2030-12-01"; creditLimit = 500000; cashLimit = 100000
+        };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+}
+
+test "Raising and lowering the limit moves the difference with the pool" scenario changeCreditLimit {
+    use goldAccount;
+    request {
+        cardAccount = { accountId = "A1" };
+        issuerPool = { poolId = "POOL" };
+        limitChange = { newCreditLimit = 800000; newCashLimit = 150000 }
+    }
+    expect accepted;
+    expect transfer IssuerPool "POOL".unassigned -> CardLine "A1".available : 300000;
+    expect CardAccount "A1".creditLimit == 800000;
+    expect CardLine "A1".available == 800000;
+    request {
+        cardAccount = { accountId = "A1" };
+        issuerPool = { poolId = "POOL" };
+        limitChange = { newCreditLimit = 200000; newCashLimit = 0 }
+    }
+    expect accepted;
+    expect transfer CardLine "A1".available -> IssuerPool "POOL".unassigned : 600000;
+    expect CardLine "A1".available == 200000;
+    expect IssuerPool "POOL".unassigned == -200000;
+}
+
+test "Activate, freeze, unfreeze and close an account" scenario changeAccountStatus {
+    use goldAccount;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    expect CardAccount "A1".status == ACTIVE;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = FROZEN } }
+    expect accepted;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
+    expect accepted;
+    expect transfer CardLine "A1".available -> IssuerPool "POOL".unassigned : 500000;
+    expect CardAccount "A1".status == CLOSED;
+    expect CardLine "A1".available == 0;
+    expect IssuerPool "POOL".unassigned == 0;
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect rejected STATUS_CHANGE_NOT_ALLOWED;
+}
+
+test "Activating a seeded account" scenario changeAccountStatus {
+    use issuerPool;
+    given CardAccount "A8" {
+        accountId = "A8"; customerId = "C9"; productCode = "GOLD"; groupId = "G1"; status = PENDING;
+        openedOn = "2026-01-01"; expiresOn = "2030-01-01"; creditLimit = 1000; cashLimit = 0
+    };
+    given CardLine "A8" { accountId = "A8"; available = 1000; held = 0; used = 0 };
+    request { cardAccount = { accountId = "A8" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    expect CardAccount "A8".status == ACTIVE;
+}

@@ -14,6 +14,9 @@ tables entities {
         primarykey(CardAccount.accountId);
         index byCustomer(CardAccount.customerId);
     }
+    table CARD_LINE(CardLine) {
+        primarykey(CardLine.accountId);
+    }
     table ISSUER_POOL(IssuerPool) {
         primarykey(IssuerPool.poolId);
     }
