@@ -8,23 +8,23 @@ application cardrewardsapp;
 
 fixture program {
     request maintainRewardProgram {
-        rewardProgram = { productCode = "GOLD"; minorPer100Points = 100; expiryMonths = 12; minRedeem = 500 };
-        maintenance = { maintainedBy = "ops" }
+        rewardProgram = { productCode = "GOLD" };
+        programChange = { minorPer100Points = 100; expiryMonths = 12; minRedeem = 500; maintainedBy = "ops" }
     }
     expect accepted;
     request maintainRewardRule {
-        rewardRule = { productCode = "GOLD"; categoryCode = "ALL"; multiplierPct = 100 };
-        maintenance = { maintainedBy = "ops" }
+        rewardRule = { productCode = "GOLD"; categoryCode = "ALL" };
+        ruleChange = { multiplierPct = 100; maintainedBy = "ops" }
     }
     expect accepted;
     request maintainRewardRule {
-        rewardRule = { productCode = "GOLD"; categoryCode = "5812"; multiplierPct = 300 };
-        maintenance = { maintainedBy = "ops" }
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812" };
+        ruleChange = { multiplierPct = 300; maintainedBy = "ops" }
     }
     expect accepted;
     request maintainRewardRule {
-        rewardRule = { productCode = "GOLD"; categoryCode = "5411"; multiplierPct = 200 };
-        maintenance = { maintainedBy = "ops" }
+        rewardRule = { productCode = "GOLD"; categoryCode = "5411" };
+        ruleChange = { multiplierPct = 200; maintainedBy = "ops" }
     }
     expect accepted;
 }
@@ -51,15 +51,26 @@ fixture earnedDining {
 }
 
 test "A rule can be changed and a negative multiplier is rejected" scenario maintainRewardRule {
-    use program;
+    use pointsAccount;
     request {
-        rewardRule = { productCode = "GOLD"; categoryCode = "5812"; multiplierPct = 400 };
-        maintenance = { maintainedBy = "ops" }
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812" };
+        ruleChange = { multiplierPct = 400; maintainedBy = "ops" }
     }
     expect accepted;
-    request {
-        rewardRule = { productCode = "GOLD"; categoryCode = "5812"; multiplierPct = -1 };
-        maintenance = { maintainedBy = "ops" }
+    // the changed rule now earns 4x: 1000 * 400 / 10000 = 40 points
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T7"; categoryCode = "5812"; amount = 1000 };
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 40;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812" };
+        ruleChange = { multiplierPct = -1; maintainedBy = "ops" }
     }
     expect rejected MULTIPLIER_NEGATIVE;
 }

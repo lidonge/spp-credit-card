@@ -112,8 +112,16 @@ Entity RewardRedemption {
     Date redeemedOn;
 }
 
-Contract Maintenance {
-    business("User who last maintained it") String maintainedBy;
+Contract ProgramChange {
+    business("Value of 100 points as a statement credit, minor units") long minorPer100Points;
+    long expiryMonths;
+    long minRedeem;
+    business("User maintaining the program") String maintainedBy;
+}
+
+Contract RuleChange {
+    business("Earn multiplier in percent") long multiplierPct;
+    business("User maintaining the rule") String maintainedBy;
 }
 
 Contract PoolOpening {
@@ -158,24 +166,29 @@ atomic update refundLine(CardAccount, LineMove);
 
 atomic update bookRefund(NetworkSettlement, CardBalance, CardTransaction);
 
-atomic check checkProgram(RewardProgram) {
+atomic check checkProgram(RewardProgram, ProgramChange) {
     require(rewardProgram.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
-    require(rewardProgram.minorPer100Points > 0 && rewardProgram.expiryMonths > 0 && rewardProgram.minRedeem > 0,
+    require(programChange.minorPer100Points > 0 && programChange.expiryMonths > 0 && programChange.minRedeem > 0,
         RejectionCode.PROGRAM_VALUE_INVALID);
 }
 
-atomic calculate stampProgram(RewardProgram, Maintenance) {
-    rewardProgram.maintainedBy = maintenance.maintainedBy;
+// A change is applied after the read: a read replaces the request's own values.
+atomic calculate applyProgramChange(RewardProgram, ProgramChange) {
+    rewardProgram.minorPer100Points = programChange.minorPer100Points;
+    rewardProgram.expiryMonths = programChange.expiryMonths;
+    rewardProgram.minRedeem = programChange.minRedeem;
+    rewardProgram.maintainedBy = programChange.maintainedBy;
 }
 
-atomic calculate stampRule(RewardRule, Maintenance) {
-    rewardRule.maintainedBy = maintenance.maintainedBy;
-}
-
-atomic check checkRule(RewardRule) {
+atomic check checkRule(RewardRule, RuleChange) {
     require(rewardRule.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
     require(rewardRule.categoryCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
-    require(rewardRule.multiplierPct >= 0, RejectionCode.MULTIPLIER_NEGATIVE);
+    require(ruleChange.multiplierPct >= 0, RejectionCode.MULTIPLIER_NEGATIVE);
+}
+
+atomic calculate applyRuleChange(RewardRule, RuleChange) {
+    rewardRule.multiplierPct = ruleChange.multiplierPct;
+    rewardRule.maintainedBy = ruleChange.maintainedBy;
 }
 
 atomic check checkPointsAccountNew(PointsBalance) {
@@ -360,10 +373,10 @@ quantum update returnPoints(PointsPool, PointsBalance, PointsMove) {
     pointsBalance.points -> pointsPool.issued : pointsMove.points;
 }
 
-Scenario serial maintainRewardProgram(RewardProgram, Maintenance) {
+Scenario serial maintainRewardProgram(RewardProgram, ProgramChange) {
     checkProgram;
-    stampProgram;
     findRewardProgram;
+    applyProgramChange;
     if (!rewardProgram) {
         transaction {
             insertRewardProgram;
@@ -375,10 +388,10 @@ Scenario serial maintainRewardProgram(RewardProgram, Maintenance) {
     }
 }
 
-Scenario serial maintainRewardRule(RewardRule, Maintenance) {
+Scenario serial maintainRewardRule(RewardRule, RuleChange) {
     checkRule;
-    stampRule;
     findRewardRule;
+    applyRuleChange;
     if (!rewardRule) {
         transaction {
             insertRewardRule;

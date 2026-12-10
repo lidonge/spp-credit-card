@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- Read-side aggregates of the general ledger (query services mapped to SQL in APP).
+     Every journal entry has a debit leg and a credit leg of the same amount; the two
+     legs are unpivoted so that one GROUP BY gives the debit and credit totals per GL code. -->
+<mapper namespace="cardgl">
+
+  <!-- Debit and credit totals per GL account for one business day. -->
+  <select id="daySummary" resultType="result">
+    select #{bookingDay.businessDay} as businessDay, glCode,
+           sum(debitAmount) as debitTotal, sum(creditAmount) as creditTotal
+    from (
+      select debitCode as glCode, amount as debitAmount, 0 as creditAmount
+        from GL_JOURNAL where businessDay = #{bookingDay.businessDay}
+      union all
+      select creditCode as glCode, 0 as debitAmount, amount as creditAmount
+        from GL_JOURNAL where businessDay = #{bookingDay.businessDay}
+    ) legs
+    group by glCode
+    order by glCode
+  </select>
+
+  <!-- Balance per GL account (debits minus credits) over all days up to and including the given day. -->
+  <select id="trialBalance" resultType="result">
+    select glCode, sum(debitAmount) - sum(creditAmount) as balance
+    from (
+      select debitCode as glCode, amount as debitAmount, 0 as creditAmount
+        from GL_JOURNAL where businessDay &lt;= #{bookingDay.businessDay}
+      union all
+      select creditCode as glCode, 0 as debitAmount, amount as creditAmount
+        from GL_JOURNAL where businessDay &lt;= #{bookingDay.businessDay}
+    ) legs
+    group by glCode
+    order by glCode
+  </select>
+
+  <!-- Number of accounts with activity and the sum of all their balances (zero when the book balances). -->
+  <select id="trialTotal" resultType="result">
+    select count(*) as accountCount, coalesce(sum(balance), 0) as totalBalance
+    from (
+      select glCode, sum(debitAmount) - sum(creditAmount) as balance
+      from (
+        select debitCode as glCode, amount as debitAmount, 0 as creditAmount
+          from GL_JOURNAL where businessDay &lt;= #{bookingDay.businessDay}
+        union all
+        select creditCode as glCode, 0 as debitAmount, amount as creditAmount
+          from GL_JOURNAL where businessDay &lt;= #{bookingDay.businessDay}
+      ) legs
+      group by glCode
+    ) accounts
+  </select>
+
+</mapper>
