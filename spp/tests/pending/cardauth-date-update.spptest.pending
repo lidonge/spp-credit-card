@@ -1,0 +1,37 @@
+// Blocked by the Basic SDK Date-update defect, see docs/sdk-notes.md. Rename to .spptest to run.
+domain cardauth;
+application cardplatform;
+
+fixture heldAuthorization {
+    fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A1"; status = ACTIVE; expiresOn = "2029-12-01" }
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = ACTIVE; cashLimit = 1000 }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 5000; held = 0; used = 0 }
+    fake cardaccount.placeHold returns { transfers = [{ from = "cardLine.available"; to = "cardLine.held"; amount = 2500 }] }
+    given CardLine "A1" { accountId = "A1"; available = 5000 }
+    request authorize {
+        pendingAuthorization = { authId = "AU1"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 2500; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+}
+
+test "Flagging fraud toggles the flag" scenario flagFraud {
+    use heldAuthorization;
+    request { pendingAuthorization = { authId = "AU1" } }
+    expect accepted;
+    expect reply.fraudResult.outcome == REPORTED;
+}
+
+test "A hold that is not yet due cannot be expired" scenario expireHold {
+    use heldAuthorization;
+    request { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-02" } }
+    expect rejected HOLD_NOT_DUE;
+}
+
+test "A due hold is released back to open to buy" scenario expireHold {
+    use heldAuthorization;
+    fake cardaccount.releaseHold returns { transfers = [{ from = "cardLine.held"; to = "cardLine.available"; amount = 2500 }] }
+    request { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+}

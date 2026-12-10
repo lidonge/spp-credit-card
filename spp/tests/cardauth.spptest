@@ -1,0 +1,152 @@
+domain cardauth;
+application cardplatform;
+
+// Account, card and credit line belong to other domains: their reads and the hold transfer are faked here.
+fixture goodCard {
+    fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A1"; status = ACTIVE; expiresOn = "2029-12-01" }
+}
+
+fixture activeAccount {
+    use goodCard;
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = ACTIVE; cashLimit = 1000 }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 5000; held = 0; used = 0 }
+    given CardLine "A1" { accountId = "A1"; available = 5000 }
+    fake cardaccount.placeHold returns { transfers = [{ from = "cardLine.available"; to = "cardLine.held"; amount = 2500 }] }
+}
+
+test "An authorization within open to buy is approved and held" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AU1"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 2500; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == APPROVED;
+    expect reply.pendingAuthorization.responseCode == "00";
+    expect reply.pendingAuthorization.heldAmount == 2500;
+    expect reply.pendingAuthorization.expiresOn == "2026-12-08";
+}
+
+test "A hotel authorization stays on hold for 30 days" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AU2"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "7011"; amount = 2500; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.expiresOn == "2026-12-31";
+}
+
+test "An amount above open to buy is declined and nothing is held" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AU3"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 6000; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == DECLINED;
+    expect reply.pendingAuthorization.reason == INSUFFICIENT_FUNDS;
+    expect reply.pendingAuthorization.responseCode == "05";
+    expect reply.pendingAuthorization.heldAmount == 0;
+}
+
+test "A cash advance above the cash limit is declined" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AU4"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "6011"; amount = 2000; cash = true; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == CASH_LIMIT_EXCEEDED;
+}
+
+test "An expired card is declined" scenario authorize {
+    use activeAccount;
+    fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A1"; status = ACTIVE; expiresOn = "2026-11-30" }
+    request {
+        pendingAuthorization = { authId = "AU5"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == CARD_EXPIRED;
+}
+
+test "A blocked card is declined" scenario authorize {
+    use activeAccount;
+    fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A1"; status = BLOCKED; expiresOn = "2029-12-01" }
+    request {
+        pendingAuthorization = { authId = "AU6"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == CARD_NOT_ACTIVE;
+}
+
+test "A frozen account is declined" scenario authorize {
+    use activeAccount;
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = FROZEN; cashLimit = 1000 }
+    request {
+        pendingAuthorization = { authId = "AU7"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == ACCOUNT_NOT_ACTIVE;
+}
+
+test "A card of another account is declined as invalid" scenario authorize {
+    use activeAccount;
+    fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A2"; status = ACTIVE; expiresOn = "2029-12-01" }
+    request {
+        pendingAuthorization = { authId = "AU8"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == INVALID_CARD;
+}
+
+test "A non-positive amount is rejected" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AU9"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 0; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect rejected AMOUNT_NOT_POSITIVE;
+}
+
+test "The same authorization id cannot be sent twice" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AU10"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    request {
+        pendingAuthorization = { authId = "AU10"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect rejected AUTHORIZATION_EXISTS;
+}
+
+test "An authorization can be read back" scenario viewAuthorization {
+    use activeAccount;
+    request authorize {
+        pendingAuthorization = { authId = "AU11"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "5411"; amount = 100; cash = false; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    request { pendingAuthorization = { authId = "AU11" } }
+    expect accepted;
+    expect reply.pendingAuthorization.amount == 100;
+}
