@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- Read-side aggregate of a clearing file (query service mapped to SQL in APP). -->
+<mapper namespace="cardclearing">
+
+  <!-- Record count and amount per outcome for one clearing file. -->
+  <select id="fileSummary" resultType="result">
+    select outcome, count(*) as recordCount, sum(amount) as amountTotal
+    from CLEARING_RECORD
+    where fileId = #{fileQuery.fileId}
+    group by outcome
+    order by outcome
+  </select>
+
+</mapper>

@@ -15,6 +15,11 @@ java -Djava.io.tmpdir="${TMPDIR:-/tmp}" -jar "$BASIC_CLI_JAR" check --source src
 java -Djava.io.tmpdir="${TMPDIR:-$work}" -jar "$BASIC_CLI_JAR" generate --source src --output "$work/project" \
     --package com.servpp.cardplatform --environment testing
 python3 ../scripts/stage-tests.py "$work/project" tests
+# Mapper XML and other runtime resources of the APP layer (query services mapped to SQL)
+if [ -d resources ]; then
+    mkdir -p "$work/project/src/main/resources"
+    cp -R resources/. "$work/project/src/main/resources/"
+fi
 cd "$work/project"
 java -Djdk.xml.maxGeneralEntitySizeLimit=67108864 -Djdk.xml.totalEntitySizeLimit=67108864 \
     -jar "$BASIC_CLI_JAR" test "$@"

@@ -1,0 +1,302 @@
+domain cardgl;
+
+// General ledger of the card platform. The ledger is its own zero-sum quantum space
+// (unit: minor units of currency): a journal entry moves the amount from the credit account
+// to the debit account, so GlAccount.balance is debits minus credits and the balances of all
+// accounts always sum to zero. Card events (purchase, interest, fee, payment, redemption)
+// are mapped to a debit and a credit account by PostingRule; accounting rules follow the
+// event-to-account mapping idea of Apache Fineract's accounting module (Apache-2.0, pin de0e825),
+// re-expressed here.
+//
+// Read side: the daily summary, the trial balance and the balancing check are query services
+// mapped to SQL in APP (resources/mappers/cardgl.xml).
+
+Enum GlKind { ASSET, LIABILITY, INCOME, EXPENSE }
+
+Enum RejectionCode {
+    GL_CODE_REQUIRED,
+    GL_NAME_REQUIRED,
+    GL_ACCOUNT_EXISTS,
+    EVENT_TYPE_REQUIRED,
+    RULE_ACCOUNTS_REQUIRED,
+    RULE_ACCOUNTS_EQUAL,
+    EVENT_ID_REQUIRED,
+    AMOUNT_NOT_POSITIVE,
+    EVENT_EXISTS,
+    RULE_NOT_FOUND,
+    ACCOUNT_NOT_FOUND,
+    PERIOD_CLOSED,
+    NO_ACTIVITY,
+    DAY_NOT_BALANCED,
+    BOOK_NOT_BALANCED,
+    ACCOUNT_OUT_OF_SYNC
+}
+
+Entity GlAccount short glAccount, glAccounts {
+    business("General ledger account code") String glCode;
+    String name;
+    business("Normal side: assets and expenses are debit accounts, liabilities and income credit accounts") GlKind kind;
+    business("Debits minus credits, minor units") quantum long balance;
+}
+
+Entity PostingRule {
+    business("Card event type, for example PURCHASE_POSTED") String eventType;
+    business("Account debited when the event is booked") String debitCode;
+    business("Account credited when the event is booked") String creditCode;
+    String description;
+    business("User who last maintained the rule") String maintainedBy;
+}
+
+Entity GlJournal {
+    business("Identifier of the card event, assigned by the source system; booked at most once") String eventId;
+    business("Business day as YYYYMMDD") long businessDay;
+    String eventType;
+    String debitCode;
+    String creditCode;
+    business("Amount in minor units, always positive") long amount;
+    business("Reference of the source record, for example a transaction number") String sourceRef;
+}
+
+Entity GlDayClose {
+    business("Business day as YYYYMMDD") long businessDay;
+    long accountCount;
+    business("Sum of all debits of the day") long totalDebit;
+    business("Sum of all credits of the day") long totalCredit;
+}
+
+Entity GlDailyBalance short glDailyBalance, glDailyBalances {
+    business("Business day as YYYYMMDD") long businessDay;
+    String glCode;
+    business("Debits of the day on the account") long debitTotal;
+    business("Credits of the day on the account") long creditTotal;
+}
+
+Contract Maintenance {
+    business("User maintaining the account") String maintainedBy;
+}
+
+Contract RuleChange {
+    business("Account to debit") String debitCode;
+    business("Account to credit") String creditCode;
+    String description;
+    business("User maintaining the rule") String maintainedBy;
+}
+
+Contract BookingDay {
+    business("Business date") Date businessDate;
+    business("The same day as YYYYMMDD") long businessDay;
+}
+
+Contract TrialLine short trialLine, trialLines {
+    String glCode;
+    business("Debits minus credits up to the day") long balance;
+}
+
+Contract TrialTotal {
+    business("Accounts with activity") long accountCount;
+    business("Sum of all balances, zero when the book balances") long totalBalance;
+}
+
+atomic query findAllGlAccounts(GlAccount[]);
+
+atomic query summarizeDay(BookingDay, GlDailyBalance[]);
+
+atomic query trialBalanceLines(BookingDay, TrialLine[]);
+
+atomic query trialBalanceTotal(BookingDay, TrialTotal);
+
+atomic calculate computeDay(BookingDay) {
+    bookingDay.businessDay = bookingDay.businessDate.year * 10000 + bookingDay.businessDate.month * 100
+        + bookingDay.businessDate.day;
+}
+
+atomic calculate stampJournalDay(GlJournal, BookingDay, GlDayClose) {
+    glJournal.businessDay = bookingDay.businessDay;
+    glDayClose.businessDay = bookingDay.businessDay;
+}
+
+atomic calculate stampCloseDay(GlDayClose, BookingDay) {
+    glDayClose.businessDay = bookingDay.businessDay;
+}
+
+atomic check checkAccountNew(GlAccount) {
+    require(glAccount.glCode != BLANK, RejectionCode.GL_CODE_REQUIRED);
+    require(glAccount.name != BLANK, RejectionCode.GL_NAME_REQUIRED);
+}
+
+atomic check checkAccountAbsent(GlAccount) {
+    require(!glAccount, RejectionCode.GL_ACCOUNT_EXISTS);
+}
+
+atomic check checkRule(PostingRule, RuleChange) {
+    require(postingRule.eventType != BLANK, RejectionCode.EVENT_TYPE_REQUIRED);
+    require(ruleChange.debitCode != BLANK && ruleChange.creditCode != BLANK, RejectionCode.RULE_ACCOUNTS_REQUIRED);
+    require(ruleChange.debitCode != ruleChange.creditCode, RejectionCode.RULE_ACCOUNTS_EQUAL);
+}
+
+// The change is applied after the read: a read replaces the request's own values.
+atomic calculate applyRuleChange(PostingRule, RuleChange) {
+    postingRule.debitCode = ruleChange.debitCode;
+    postingRule.creditCode = ruleChange.creditCode;
+    postingRule.description = ruleChange.description;
+    postingRule.maintainedBy = ruleChange.maintainedBy;
+}
+
+atomic check checkEvent(GlJournal) {
+    require(glJournal.eventId != BLANK, RejectionCode.EVENT_ID_REQUIRED);
+    require(glJournal.eventType != BLANK, RejectionCode.EVENT_TYPE_REQUIRED);
+    require(glJournal.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkEventAbsent(GlJournal) {
+    require(!glJournal, RejectionCode.EVENT_EXISTS);
+}
+
+atomic check checkDayOpen(GlDayClose) {
+    require(!glDayClose, RejectionCode.PERIOD_CLOSED);
+}
+
+atomic calculate selectRule(GlJournal, PostingRule) {
+    postingRule.eventType = glJournal.eventType;
+}
+
+atomic calculate applyRule(GlJournal, PostingRule) {
+    glJournal.debitCode = postingRule.debitCode;
+    glJournal.creditCode = postingRule.creditCode;
+}
+
+atomic check checkAccountsExist(GlJournal, GlAccount[]) {
+    boolean debitFound = false;
+    boolean creditFound = false;
+    for (GlAccount item : glAccounts) {
+        if (item.glCode == glJournal.debitCode) {
+            debitFound = true;
+        }
+        if (item.glCode == glJournal.creditCode) {
+            creditFound = true;
+        }
+    }
+    require(debitFound && creditFound, RejectionCode.ACCOUNT_NOT_FOUND);
+}
+
+// The credit account gives, the debit account receives: the sum of the space stays zero.
+quantum update postJournal(GlJournal, GlAccount[]) {
+    GlAccount debit = pick glAccounts by glCode = glJournal.debitCode;
+    GlAccount credit = pick glAccounts by glCode = glJournal.creditCode;
+    credit.balance -> debit.balance : glJournal.amount;
+}
+
+atomic check checkDayHasActivity(GlDayClose) {
+    require(glDayClose.accountCount > 0, RejectionCode.NO_ACTIVITY);
+}
+
+atomic calculate totalDay(GlDayClose, GlDailyBalance[]) {
+    glDayClose.totalDebit = 0;
+    glDayClose.totalCredit = 0;
+    glDayClose.accountCount = 0;
+    for (GlDailyBalance item : glDailyBalances) {
+        glDayClose.totalDebit = glDayClose.totalDebit + item.debitTotal;
+        glDayClose.totalCredit = glDayClose.totalCredit + item.creditTotal;
+        glDayClose.accountCount = glDayClose.accountCount + 1;
+    }
+}
+
+atomic check checkDayBalanced(GlDayClose) {
+    require(glDayClose.totalDebit == glDayClose.totalCredit, RejectionCode.DAY_NOT_BALANCED);
+}
+
+atomic check checkBookBalanced(TrialTotal) {
+    require(trialTotal.totalBalance == 0, RejectionCode.BOOK_NOT_BALANCED);
+}
+
+// Every GL account's quantum balance must equal the balance the journal gives it.
+atomic check checkAccountsInSync(GlAccount[], TrialLine[]) {
+    boolean inSync = true;
+    for (GlAccount item : glAccounts) {
+        long expected = 0;
+        for (TrialLine line : trialLines) {
+            if (line.glCode == item.glCode) {
+                expected = line.balance;
+            }
+        }
+        if (item.balance != expected) {
+            inSync = false;
+        }
+    }
+    require(inSync, RejectionCode.ACCOUNT_OUT_OF_SYNC);
+}
+
+Scenario serial openGlAccount(GlAccount, Maintenance) {
+    checkAccountNew;
+    findGlAccount;
+    checkAccountAbsent;
+    transaction {
+        insertGlAccount;
+    }
+}
+
+Scenario serial maintainPostingRule(PostingRule, RuleChange) {
+    checkRule;
+    findPostingRule;
+    applyRuleChange;
+    if (!postingRule) {
+        transaction {
+            insertPostingRule;
+        }
+    } else {
+        transaction {
+            updatePostingRule;
+        }
+    }
+}
+
+Scenario serial bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount[]) {
+    checkEvent;
+    computeDay;
+    stampJournalDay;
+    findGlJournal;
+    checkEventAbsent;
+    findGlDayClose;
+    checkDayOpen;
+    selectRule;
+    findPostingRule;
+    identify(postingRule);
+    applyRule;
+    findAllGlAccounts;
+    checkAccountsExist;
+    transaction {
+        insertGlJournal;
+        postJournal bounds {
+            glAccounts.balance: [null, null];
+        };
+    }
+}
+
+Scenario serial closeGlDay(GlDayClose, BookingDay, GlDailyBalance[]) {
+    computeDay;
+    stampCloseDay;
+    findGlDayClose;
+    checkDayOpen;
+    summarizeDay;
+    totalDay;
+    checkDayHasActivity;
+    checkDayBalanced;
+    transaction {
+        insertGlDailyBalance(glDailyBalances);
+        insertGlDayClose;
+    }
+}
+
+readonly Scenario serial viewTrialBalance(BookingDay, TrialLine[]) {
+    computeDay;
+    trialBalanceLines;
+}
+
+readonly Scenario serial verifyGlBalanced(BookingDay, TrialTotal, TrialLine[], GlAccount[]) {
+    computeDay;
+    trialBalanceTotal;
+    checkBookBalanced;
+    trialBalanceLines;
+    findAllGlAccounts;
+    checkAccountsInSync;
+}

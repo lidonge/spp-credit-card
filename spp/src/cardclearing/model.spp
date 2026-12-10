@@ -1,0 +1,414 @@
+domain cardclearing;
+
+// Inbound clearing. The network's clearing file is read by an adapter into neutral records
+// (CSV or JSON; ISO 8583 and card network file layouts are reference-only per the licence
+// register and live only behind a bank-supplied adapter). One record per call of
+// ingestPresentment; a batch driver (a front end) loops over the file.
+//
+// For every record this domain decides how it is to be posted and returns a PostingRequest
+// that the front end hands to cardledger (postTransaction, postMerchantCredit or
+// reverseTransaction); only front ends call scenarios. The clearing side keeps its own
+// zero-sum money-space book of what was cleared:
+//   NetworkDue.amount (negative: issuer owes the network) <-> ClearingSuspense.position
+//   IssuerFunding.position <-> NetworkDue.amount (settlement in cash)
+// Reconciliation compares ClearingSuspense with cardledger's NetworkSettlement.position,
+// which the postings move.
+
+Enum RecordType { PRESENTMENT, CREDIT, REVERSAL }
+Enum Outcome { MATCHED, FORCED, CREDITED, REVERSED, REJECTED }
+Enum PostingKind { POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE, NONE }
+Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
+Enum SettlementDirection { PAY_NETWORK, RECEIVE_FROM_NETWORK }
+
+Enum RejectReason {
+    NONE,
+    UNKNOWN_CARD,
+    ORIGINAL_NOT_FOUND,
+    ORIGINAL_NOT_CLEARED,
+    AMOUNT_MISMATCH
+}
+
+Enum RejectionCode {
+    NETWORK_REQUIRED,
+    RECORD_REF_REQUIRED,
+    AMOUNT_NOT_POSITIVE,
+    TOLERANCE_NEGATIVE,
+    NETWORK_EXISTS,
+    FUND_EXISTS,
+    RECORD_EXISTS,
+    SETTLEMENT_ID_REQUIRED,
+    SETTLEMENT_EXISTS,
+    NOTHING_DUE,
+    AMOUNT_ABOVE_DUE,
+    WRONG_DIRECTION,
+    UNRECONCILED
+}
+
+Reference Card from carddevice.Card {
+    business("Card number") String cardNumber;
+    business("Account the card belongs to") String accountId;
+}
+
+Reference PendingAuthorization from cardauth.PendingAuthorization {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Account the authorization was requested against") String accountId;
+    long heldAmount;
+    HoldStatus holdStatus;
+}
+
+Reference NetworkSettlement from cardledger.NetworkSettlement {
+    business("Card network the issuer settles with") String networkId;
+    business("Net amount owed by (positive) or to (negative) the network") quantum long position;
+}
+
+Entity NetworkDue {
+    business("Card network") String networkId;
+    business("Percent by which a presentment may exceed its authorization hold and still match it") long tolerancePct;
+    Date openedOn;
+    business("Minus what the issuer owes the network for cleared records") quantum long amount;
+}
+
+Entity ClearingSuspense {
+    business("Card network") String networkId;
+    Date openedOn;
+    business("What was cleared and is to be posted to cardholder accounts") quantum long position;
+}
+
+Entity IssuerFunding {
+    business("Issuer funding account used to settle with networks") String fundId;
+    Date openedOn;
+    business("Cash position of the funding account, minor units") quantum long position;
+}
+
+Entity ClearingRecord {
+    business("Card network") String networkId;
+    business("Network reference of the record, unique per network") String recordRef;
+    business("Clearing file the record came in") String fileId;
+    RecordType recordType;
+    business("Card number as presented") String cardNumber;
+    business("Authorization the presentment refers to, blank when none") String authId;
+    business("Merchant category code") String categoryCode;
+    String merchantName;
+    business("Amount in minor units, always positive") long amount;
+    business("Network reference of the record a reversal cancels") String originalRef;
+    business("Account the record is posted to") String accountId;
+    Outcome outcome;
+    RejectReason reason;
+}
+
+Entity SettlementRecord {
+    business("Settlement identifier") String settlementId;
+    business("Card network") String networkId;
+    SettlementDirection direction;
+    long amount;
+}
+
+Contract NetworkOpening {
+    Date openedOn;
+    business("Tolerance for new networks, percent") long tolerancePct;
+}
+
+Contract ReversalOf {
+    business("Card network") String networkId;
+    business("Network reference of the cancelled record") String recordRef;
+}
+
+Contract PostingRequest {
+    business("Transaction identifier to post; the network reference of the record") String txnId;
+    business("Account to post to") String accountId;
+    business("Card number") String cardNumber;
+    business("Merchant category") String categoryCode;
+    business("Merchant") String merchantName;
+    business("Authorization to match, blank for a forced posting") String authId;
+    long amount;
+    business("What the front end is to call on cardledger") PostingKind kind;
+    business("Transaction to reverse, for a reversal") String originalTxnId;
+    business("Origin of the posting") String source;
+}
+
+Contract SettlementMove {
+    long amount;
+}
+
+Contract FileQuery {
+    business("Clearing file identifier") String fileId;
+}
+
+Contract FileSummary short fileSummary, fileSummaries {
+    Outcome outcome;
+    long recordCount;
+    long amountTotal;
+}
+
+Contract ClearingMove {
+    long amount;
+    boolean toNetwork;
+}
+
+atomic query findOriginalRecord(ReversalOf, ClearingRecord[]);
+
+atomic query summarizeFile(FileQuery, FileSummary[]);
+
+atomic check checkOpening(NetworkDue, NetworkOpening) {
+    require(networkDue.networkId != BLANK, RejectionCode.NETWORK_REQUIRED);
+    require(networkOpening.tolerancePct >= 0, RejectionCode.TOLERANCE_NEGATIVE);
+}
+
+atomic check checkNetworkAbsent(NetworkDue) {
+    require(!networkDue, RejectionCode.NETWORK_EXISTS);
+}
+
+atomic check checkFundAbsent(IssuerFunding) {
+    require(!issuerFunding, RejectionCode.FUND_EXISTS);
+}
+
+atomic calculate stampNetworkDue(NetworkDue, NetworkOpening) {
+    networkDue.openedOn = networkOpening.openedOn;
+    networkDue.tolerancePct = networkOpening.tolerancePct;
+}
+
+atomic calculate stampSuspense(ClearingSuspense, NetworkDue, NetworkOpening) {
+    clearingSuspense.networkId = networkDue.networkId;
+    clearingSuspense.openedOn = networkOpening.openedOn;
+}
+
+atomic calculate stampFunding(IssuerFunding, NetworkOpening) {
+    issuerFunding.openedOn = networkOpening.openedOn;
+}
+
+atomic check checkRecordInput(ClearingRecord) {
+    require(clearingRecord.networkId != BLANK, RejectionCode.NETWORK_REQUIRED);
+    require(clearingRecord.recordRef != BLANK, RejectionCode.RECORD_REF_REQUIRED);
+    require(clearingRecord.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkRecordAbsent(ClearingRecord) {
+    require(!clearingRecord, RejectionCode.RECORD_EXISTS);
+}
+
+// The record names the network, the card and the authorization; the other participants are
+// found by those keys.
+atomic calculate selectKeys(ClearingRecord, Card, PendingAuthorization, NetworkDue, ClearingSuspense) {
+    card.cardNumber = clearingRecord.cardNumber;
+    pendingAuthorization.authId = clearingRecord.authId;
+    networkDue.networkId = clearingRecord.networkId;
+    clearingSuspense.networkId = clearingRecord.networkId;
+}
+
+atomic calculate selectOriginal(ClearingRecord, ReversalOf) {
+    reversalOf.networkId = clearingRecord.networkId;
+    reversalOf.recordRef = clearingRecord.originalRef;
+}
+
+// A presentment matches its authorization when the hold is open, belongs to the card's account
+// and the amount is at most the hold plus the network tolerance: P <= H + H * tolerance / 100.
+// Anything else is a forced posting without a hold. A credit is posted as a merchant credit.
+// A reversal cancels an earlier cleared presentment of the same amount.
+atomic calculate decide(ClearingRecord, Card, PendingAuthorization, NetworkDue, ClearingRecord[], PostingRequest, ClearingMove) {
+    clearingRecord.reason = RejectReason.NONE;
+    clearingRecord.accountId = "";
+    postingRequest.kind = PostingKind.NONE;
+    postingRequest.originalTxnId = "";
+    postingRequest.authId = "";
+    clearingMove.amount = clearingRecord.amount;
+    clearingMove.toNetwork = false;
+    if (!card || card.accountId == BLANK) {
+        clearingRecord.outcome = Outcome.REJECTED;
+        clearingRecord.reason = RejectReason.UNKNOWN_CARD;
+    } else {
+        clearingRecord.accountId = card.accountId;
+        if (clearingRecord.recordType == RecordType.PRESENTMENT) {
+            clearingMove.toNetwork = true;
+            postingRequest.kind = PostingKind.POST_FORCED;
+            clearingRecord.outcome = Outcome.FORCED;
+            if (clearingRecord.authId != BLANK && pendingAuthorization
+                    && pendingAuthorization.holdStatus == HoldStatus.OPEN
+                    && pendingAuthorization.accountId == card.accountId
+                    && clearingRecord.amount * 100
+                        <= pendingAuthorization.heldAmount * (100 + networkDue.tolerancePct)) {
+                clearingRecord.outcome = Outcome.MATCHED;
+                postingRequest.kind = PostingKind.POST_MATCHED;
+                postingRequest.authId = clearingRecord.authId;
+            }
+        } else if (clearingRecord.recordType == RecordType.CREDIT) {
+            clearingRecord.outcome = Outcome.CREDITED;
+            postingRequest.kind = PostingKind.POST_CREDIT;
+        } else {
+            clearingRecord.outcome = Outcome.REVERSED;
+            postingRequest.kind = PostingKind.REVERSE;
+            postingRequest.originalTxnId = clearingRecord.originalRef;
+            boolean found = false;
+            for (ClearingRecord item : clearingRecords) {
+                if (item.recordType == RecordType.PRESENTMENT
+                        && (item.outcome == Outcome.MATCHED || item.outcome == Outcome.FORCED)) {
+                    found = true;
+                    if (item.amount != clearingRecord.amount) {
+                        clearingRecord.outcome = Outcome.REJECTED;
+                        clearingRecord.reason = RejectReason.AMOUNT_MISMATCH;
+                    }
+                }
+            }
+            if (!found) {
+                clearingRecord.outcome = Outcome.REJECTED;
+                clearingRecord.reason = RejectReason.ORIGINAL_NOT_FOUND;
+            }
+        }
+    }
+    if (clearingRecord.outcome == Outcome.REJECTED) {
+        postingRequest.kind = PostingKind.NONE;
+        postingRequest.originalTxnId = "";
+        postingRequest.authId = "";
+    }
+    postingRequest.txnId = clearingRecord.recordRef;
+    postingRequest.accountId = clearingRecord.accountId;
+    postingRequest.cardNumber = clearingRecord.cardNumber;
+    postingRequest.categoryCode = clearingRecord.categoryCode;
+    postingRequest.merchantName = clearingRecord.merchantName;
+    postingRequest.amount = clearingRecord.amount;
+    postingRequest.source = "CLEARING";
+}
+
+atomic check checkSettlementInput(SettlementRecord) {
+    require(settlementRecord.settlementId != BLANK, RejectionCode.SETTLEMENT_ID_REQUIRED);
+    require(settlementRecord.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkSettlementAbsent(SettlementRecord) {
+    require(!settlementRecord, RejectionCode.SETTLEMENT_EXISTS);
+}
+
+// Paying the network settles what the issuer owes (amount at most minus NetworkDue.amount);
+// receiving settles what the network owes the issuer (NetworkDue.amount above zero).
+atomic check checkSettlementDue(SettlementRecord, NetworkDue) {
+    if (settlementRecord.direction == SettlementDirection.PAY_NETWORK) {
+        require(networkDue.amount < 0, RejectionCode.NOTHING_DUE);
+        require(settlementRecord.amount <= 0 - networkDue.amount, RejectionCode.AMOUNT_ABOVE_DUE);
+    } else {
+        require(networkDue.amount > 0, RejectionCode.NOTHING_DUE);
+        require(settlementRecord.amount <= networkDue.amount, RejectionCode.AMOUNT_ABOVE_DUE);
+    }
+}
+
+atomic calculate prepareSettlement(SettlementRecord, SettlementMove) {
+    settlementMove.amount = settlementRecord.amount;
+}
+
+atomic check checkReconciled(NetworkDue, ClearingSuspense, NetworkSettlement) {
+    require(clearingSuspense.position + networkSettlement.position == 0, RejectionCode.UNRECONCILED);
+}
+
+quantum update clearToNetwork(NetworkDue, ClearingSuspense, ClearingMove) {
+    networkDue.amount -> clearingSuspense.position : clearingMove.amount;
+}
+
+quantum update clearFromNetwork(NetworkDue, ClearingSuspense, ClearingMove) {
+    clearingSuspense.position -> networkDue.amount : clearingMove.amount;
+}
+
+quantum update payNetwork(IssuerFunding, NetworkDue, SettlementMove) {
+    issuerFunding.position -> networkDue.amount : settlementMove.amount;
+}
+
+quantum update receiveFromNetwork(NetworkDue, IssuerFunding, SettlementMove) {
+    networkDue.amount -> issuerFunding.position : settlementMove.amount;
+}
+
+Scenario serial openClearingNetwork(NetworkDue, ClearingSuspense, NetworkOpening) {
+    checkOpening;
+    findNetworkDue;
+    checkNetworkAbsent;
+    stampNetworkDue;
+    stampSuspense;
+    transaction {
+        insertNetworkDue;
+        insertClearingSuspense;
+    }
+}
+
+Scenario serial openIssuerFunding(IssuerFunding, NetworkOpening) {
+    findIssuerFunding;
+    checkFundAbsent;
+    stampFunding;
+    transaction {
+        insertIssuerFunding;
+    }
+}
+
+Scenario serial ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkDue,
+        ClearingSuspense, PostingRequest, ClearingMove) {
+    checkRecordInput;
+    findClearingRecord(clearingRecord);
+    checkRecordAbsent;
+    selectKeys;
+    findNetworkDue;
+    identify(networkDue);
+    findClearingSuspense;
+    identify(clearingSuspense);
+    findCard;
+    if (clearingRecord.authId != BLANK) {
+        findPendingAuthorization;
+    }
+    selectOriginal;
+    findOriginalRecord;
+    decide;
+    if (clearingRecord.outcome == Outcome.REJECTED) {
+        transaction {
+            insertClearingRecord(clearingRecord);
+        }
+    } else if (clearingMove.toNetwork) {
+        transaction {
+            insertClearingRecord(clearingRecord);
+            clearToNetwork bounds {
+                networkDue.amount: [null, null];
+            };
+        }
+    } else {
+        transaction {
+            insertClearingRecord(clearingRecord);
+            clearFromNetwork bounds {
+                clearingSuspense.position: [null, null];
+            };
+        }
+    }
+}
+
+Scenario serial settleWithNetwork(SettlementRecord, NetworkDue, IssuerFunding, SettlementMove) {
+    checkSettlementInput;
+    findSettlementRecord;
+    checkSettlementAbsent;
+    findNetworkDue;
+    identify(networkDue);
+    findIssuerFunding;
+    identify(issuerFunding);
+    checkSettlementDue;
+    prepareSettlement;
+    if (settlementRecord.direction == SettlementDirection.PAY_NETWORK) {
+        transaction {
+            insertSettlementRecord;
+            payNetwork bounds {
+                issuerFunding.position: [null, null];
+            };
+        }
+    } else {
+        transaction {
+            insertSettlementRecord;
+            receiveFromNetwork bounds {
+                networkDue.amount: [0, null];
+            };
+        }
+    }
+}
+
+readonly Scenario serial reconcileNetwork(NetworkDue, ClearingSuspense, NetworkSettlement) {
+    findNetworkDue;
+    identify(networkDue);
+    findClearingSuspense;
+    identify(clearingSuspense);
+    findNetworkSettlement;
+    identify(networkSettlement);
+    checkReconciled;
+}
+
+readonly Scenario serial viewClearingFileSummary(FileQuery, FileSummary[]) {
+    summarizeFile;
+}

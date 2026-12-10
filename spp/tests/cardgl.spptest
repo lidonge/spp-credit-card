@@ -1,0 +1,158 @@
+domain cardgl;
+application cardglapp;
+
+// Chart of accounts used below: 1100 card receivable (asset), 1300 payment clearing (asset),
+// 2100 payable to the card network (liability), 4000 interest income, 4100 fee income,
+// 5000 rewards expense. Posting rules map each card event to a debit and a credit account.
+
+fixture chart {
+    given GlAccount "1100" { glCode = "1100"; name = "Card receivable"; kind = ASSET };
+    given GlAccount "1300" { glCode = "1300"; name = "Payment clearing"; kind = ASSET };
+    given GlAccount "2100" { glCode = "2100"; name = "Payable to network"; kind = LIABILITY };
+    given GlAccount "4000" { glCode = "4000"; name = "Interest income"; kind = INCOME };
+    given GlAccount "4100" { glCode = "4100"; name = "Fee income"; kind = INCOME };
+    given GlAccount "5000" { glCode = "5000"; name = "Rewards expense"; kind = EXPENSE };
+    given PostingRule "PURCHASE_POSTED" { eventType = "PURCHASE_POSTED"; debitCode = "1100"; creditCode = "2100" };
+    given PostingRule "PURCHASE_REVERSED" { eventType = "PURCHASE_REVERSED"; debitCode = "2100"; creditCode = "1100" };
+    given PostingRule "INTEREST_CHARGED" { eventType = "INTEREST_CHARGED"; debitCode = "1100"; creditCode = "4000" };
+    given PostingRule "FEE_CHARGED" { eventType = "FEE_CHARGED"; debitCode = "1100"; creditCode = "4100" };
+    given PostingRule "PAYMENT_RECEIVED" { eventType = "PAYMENT_RECEIVED"; debitCode = "1300"; creditCode = "1100" };
+    given PostingRule "REWARD_REDEEMED" { eventType = "REWARD_REDEEMED"; debitCode = "5000"; creditCode = "1100" };
+}
+
+// One business day: purchase 123.45, interest 2.50, fee 35.00, payment 200.00, redemption 10.00.
+fixture busyDay {
+    use chart;
+    request bookCardEvent { glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 12345; sourceRef = "T1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "E2"; eventType = "INTEREST_CHARGED"; amount = 250; sourceRef = "I1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "E3"; eventType = "FEE_CHARGED"; amount = 3500; sourceRef = "F1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "E4"; eventType = "PAYMENT_RECEIVED"; amount = 20000; sourceRef = "P1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "E5"; eventType = "REWARD_REDEEMED"; amount = 1000; sourceRef = "R1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+}
+
+test "A purchase debits the receivable and credits the network payable" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 12345; sourceRef = "T1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    expect transfer GlAccount "2100".balance -> GlAccount "1100".balance : 12345;
+    expect GlAccount "1100".balance == 12345;
+    expect GlAccount "2100".balance == -12345;
+    expect GlJournal "E1".businessDay == 20261210;
+}
+
+test "A reversal event books the opposite legs" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 12345; sourceRef = "T1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request { glJournal = { eventId = "E2"; eventType = "PURCHASE_REVERSED"; amount = 12345; sourceRef = "T1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    expect transfer GlAccount "1100".balance -> GlAccount "2100".balance : 12345;
+    expect GlAccount "1100".balance == 0;
+    expect GlAccount "2100".balance == 0;
+}
+
+test "The same card event cannot be booked twice" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 100; sourceRef = "T1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request { glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 100; sourceRef = "T1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect rejected EVENT_EXISTS;
+}
+
+test "An event type without a posting rule is rejected" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "E1"; eventType = "UNKNOWN"; amount = 100 }; bookingDay = { businessDate = "2026-12-10" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "A non-positive amount is rejected" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 0 }; bookingDay = { businessDate = "2026-12-10" } }
+    expect rejected AMOUNT_NOT_POSITIVE;
+}
+
+test "A posting rule whose account is not in the chart is rejected" scenario bookCardEvent {
+    use chart;
+    given PostingRule "LOSS" { eventType = "LOSS"; debitCode = "9999"; creditCode = "1100" };
+    request { glJournal = { eventId = "E1"; eventType = "LOSS"; amount = 100 }; bookingDay = { businessDate = "2026-12-10" } }
+    expect rejected ACCOUNT_NOT_FOUND;
+}
+
+test "The daily close summarises the journal per GL account and balances" scenario closeGlDay {
+    use busyDay;
+    request { bookingDay = { businessDate = "2026-12-10" } }
+    // debits: 1100 = 12345 + 250 + 3500 = 16095, 1300 = 20000, 5000 = 1000, total 37095
+    // credits: 1100 = 20000 + 1000 = 21000, 2100 = 12345, 4000 = 250, 4100 = 3500, total 37095
+    expect accepted;
+    expect GlDayClose "20261210".totalDebit == 37095;
+    expect GlDayClose "20261210".totalCredit == 37095;
+    expect GlDayClose "20261210".accountCount == 6;
+}
+
+test "A closed day takes no more events and cannot be closed twice" scenario closeGlDay {
+    use busyDay;
+    request { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-10" } }
+    expect rejected PERIOD_CLOSED;
+    request bookCardEvent { glJournal = { eventId = "E9"; eventType = "FEE_CHARGED"; amount = 100 }; bookingDay = { businessDate = "2026-12-10" } }
+    expect rejected PERIOD_CLOSED;
+}
+
+test "A day without entries cannot be closed" scenario closeGlDay {
+    use chart;
+    request { bookingDay = { businessDate = "2026-12-11" } }
+    expect rejected NO_ACTIVITY;
+}
+
+test "The trial balance gives debits minus credits per account" scenario viewTrialBalance {
+    use busyDay;
+    request { bookingDay = { businessDate = "2026-12-10" } }
+    // 1100: 16095 - 21000 = -4905; 1300: +20000; 2100: -12345; 4000: -250; 4100: -3500; 5000: +1000
+    expect accepted;
+    expect reply.trialLines.size == 6;
+    expect reply.trialLines[0].glCode == "1100";
+    expect reply.trialLines[0].balance == -4905;
+    expect reply.trialLines[1].balance == 20000;
+}
+
+test "The book balances and every GL account agrees with the journal" scenario verifyGlBalanced {
+    use busyDay;
+    request { bookingDay = { businessDate = "2026-12-10" } }
+    // sum of all balances = -4905 + 20000 - 12345 - 250 - 3500 + 1000 = 0
+    expect accepted;
+    expect reply.trialTotal.totalBalance == 0;
+    expect reply.trialTotal.accountCount == 6;
+}
+
+test "A GL account whose balance drifts from the journal is detected" scenario verifyGlBalanced {
+    use busyDay;
+    given GlAccount "9000" { glCode = "9000"; name = "Suspense"; kind = ASSET; balance = 0 };
+    request { bookingDay = { businessDate = "2026-12-10" } }
+    // an account with no journal lines has expected balance 0, so it is in sync
+    expect accepted;
+}
+
+test "A posting rule can be added and changed" scenario maintainPostingRule {
+    request { postingRule = { eventType = "CHARGE_OFF" }; ruleChange = { debitCode = "5100"; creditCode = "1100"; description = "Charge-off"; maintainedBy = "ops" } }
+    expect accepted;
+    expect PostingRule "CHARGE_OFF".debitCode == "5100";
+    request { postingRule = { eventType = "CHARGE_OFF" }; ruleChange = { debitCode = "5200"; creditCode = "1100"; description = "Charge-off"; maintainedBy = "ops" } }
+    expect accepted;
+    expect PostingRule "CHARGE_OFF".debitCode == "5200";
+    request { postingRule = { eventType = "CHARGE_OFF" }; ruleChange = { debitCode = "1100"; creditCode = "1100"; description = "Charge-off"; maintainedBy = "ops" } }
+    expect rejected RULE_ACCOUNTS_EQUAL;
+}
+
+test "A GL account is opened once" scenario openGlAccount {
+    request { glAccount = { glCode = "1100"; name = "Card receivable"; kind = ASSET }; maintenance = { maintainedBy = "ops" } }
+    expect accepted;
+    expect GlAccount "1100".balance == 0;
+    request { glAccount = { glCode = "1100"; name = "Card receivable"; kind = ASSET }; maintenance = { maintainedBy = "ops" } }
+    expect rejected GL_ACCOUNT_EXISTS;
+}

@@ -1,0 +1,282 @@
+domain cardclearing;
+application cardclearingapp;
+
+// Neutral clearing records (not an ISO 8583 or network layout). Network VISA has a 20 percent
+// tolerance: a presentment matches its hold when amount * 100 <= hold * (100 + 20).
+
+fixture networkOnly {
+    request openClearingNetwork { networkDue = { networkId = "VISA" }; clearingSuspense = { networkId = "VISA" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 20 } }
+    expect accepted;
+    request openIssuerFunding { issuerFunding = { fundId = "F1" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 0 } }
+    expect accepted;
+}
+
+// Reads of other domains are faked: the card, and an open hold of 10000 on account A1.
+fixture network {
+    use networkOnly;
+    fake carddevice.findCard returns { card = { cardNumber = "4000"; accountId = "A1" } }
+    fake cardauth.findPendingAuthorization returns { pendingAuthorization = { authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; holdStatus = OPEN } }
+}
+
+test "A presentment that matches its open hold is posted against it" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect transfer NetworkDue "VISA".amount -> ClearingSuspense "VISA".position : 10000;
+    expect reply.postingRequest.kind == POST_MATCHED;
+    expect reply.postingRequest.authId == "AUTH1";
+    expect reply.postingRequest.accountId == "A1";
+    expect reply.postingRequest.txnId == "R1";
+}
+
+test "A presentment up to the tolerance above the hold still matches" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 12000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    // 12000 * 100 = 1200000 <= 10000 * 120 = 1200000
+    expect accepted;
+    expect reply.postingRequest.kind == POST_MATCHED;
+}
+
+test "A presentment above the tolerance is forced without the hold" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 12001; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    // 12001 * 100 = 1200100 > 1200000
+    expect accepted;
+    expect reply.postingRequest.kind == POST_FORCED;
+    expect reply.postingRequest.authId == "";
+    expect transfer NetworkDue "VISA".amount -> ClearingSuspense "VISA".position : 12001;
+}
+
+test "A presentment without an authorization is forced" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == POST_FORCED;
+    expect reply.postingRequest.accountId == "A1";
+}
+
+test "An expired hold does not match" scenario ingestPresentment {
+    use networkOnly;
+    fake carddevice.findCard returns { card = { cardNumber = "4000"; accountId = "A1" } }
+    fake cardauth.findPendingAuthorization returns { pendingAuthorization = { authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; holdStatus = EXPIRED } }
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == POST_FORCED;
+    expect reply.postingRequest.authId == "";
+}
+
+test "A hold of another account does not match" scenario ingestPresentment {
+    use networkOnly;
+    fake carddevice.findCard returns { card = { cardNumber = "4000"; accountId = "A1" } }
+    fake cardauth.findPendingAuthorization returns { pendingAuthorization = { authId = "AUTH1"; accountId = "A9"; heldAmount = 10000; holdStatus = OPEN } }
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == POST_FORCED;
+    expect NetworkDue "VISA".amount == -10000;
+}
+
+test "A record of an unknown card is rejected and moves nothing" scenario ingestPresentment {
+    use networkOnly;
+    fake carddevice.findCard returns {}
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "9999"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == NONE;
+    expect NetworkDue "VISA".amount == 0;
+    expect ClearingSuspense "VISA".position == 0;
+}
+
+test "A merchant credit is posted as a credit and reduces what is due" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = CREDIT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 4000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect transfer ClearingSuspense "VISA".position -> NetworkDue "VISA".amount : 4000;
+    expect reply.postingRequest.kind == POST_CREDIT;
+    expect NetworkDue "VISA".amount == -6000;
+}
+
+test "A reversal cancels a cleared presentment of the same amount" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = REVERSAL; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "R1" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == REVERSE;
+    expect reply.postingRequest.originalTxnId == "R1";
+    expect NetworkDue "VISA".amount == 0;
+}
+
+test "A reversal of an unknown record or with another amount is rejected" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = REVERSAL; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "R7" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == NONE;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R3"; fileId = "F1"; recordType = REVERSAL; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 9000; originalRef = "R1" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == NONE;
+    expect NetworkDue "VISA".amount == -10000;
+}
+
+test "The same network reference cannot be cleared twice" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect rejected RECORD_EXISTS;
+}
+
+test "A non-positive amount is rejected" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 0; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect rejected AMOUNT_NOT_POSITIVE;
+}
+
+test "Settlement pays the network what is due, in steps, never more" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 12000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    // due: -(10000 + 12000) = -22000
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = PAY_NETWORK; amount = 20000 };
+        networkDue = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    expect transfer IssuerFunding "F1".position -> NetworkDue "VISA".amount : 20000;
+    expect NetworkDue "VISA".amount == -2000;
+    expect IssuerFunding "F1".position == -20000;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S2"; networkId = "VISA"; direction = PAY_NETWORK; amount = 2001 };
+        networkDue = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect rejected AMOUNT_ABOVE_DUE;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S3"; networkId = "VISA"; direction = PAY_NETWORK; amount = 2000 };
+        networkDue = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    expect NetworkDue "VISA".amount == 0;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S4"; networkId = "VISA"; direction = PAY_NETWORK; amount = 1 };
+        networkDue = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect rejected NOTHING_DUE;
+}
+
+test "When credits exceed purchases the network pays the issuer" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = CREDIT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 5000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    // the network owes the issuer 5000
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = RECEIVE_FROM_NETWORK; amount = 5000 };
+        networkDue = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    expect transfer NetworkDue "VISA".amount -> IssuerFunding "F1".position : 5000;
+    expect NetworkDue "VISA".amount == 0;
+    expect IssuerFunding "F1".position == 5000;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = RECEIVE_FROM_NETWORK; amount = 1 };
+        networkDue = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect rejected SETTLEMENT_EXISTS;
+}
+
+test "Reconciliation compares the cleared total with the ledger's network position" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "VISA"; position = -10000 } }
+    request reconcileNetwork { networkDue = { networkId = "VISA" }; clearingSuspense = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    // cleared 10000 here, ledger posted -10000 on the network position
+    expect accepted;
+}
+
+test "A ledger position that differs from the cleared total is reported" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "VISA"; position = -9000 } }
+    request reconcileNetwork { networkDue = { networkId = "VISA" }; clearingSuspense = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    expect rejected UNRECONCILED;
+}
+
+test "The file summary counts records and amounts per outcome" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 2500; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R3"; fileId = "F1"; recordType = CREDIT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 700; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R4"; fileId = "F2"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request viewClearingFileSummary { fileQuery = { fileId = "F1" } }
+    // F1: two forced presentments of 10000 and 2500, one credit of 700
+    expect accepted;
+    expect reply.fileSummaries.size == 2;
+}
+
