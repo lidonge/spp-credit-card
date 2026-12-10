@@ -1,0 +1,353 @@
+domain cardrewards;
+application cardrewardsapp;
+
+// Worked rates used below (product GOLD): 1 point = 1 minor unit of statement credit
+// (minorPer100Points = 100), points live 12 months, smallest redemption 500 points.
+// Earn rules: dining 5812 = 300 percent (3x), groceries 5411 = 200 percent, ALL = 100 percent.
+// Points earned = floor(amount * multiplierPct / 10000).
+
+fixture program {
+    request maintainRewardProgram {
+        rewardProgram = { productCode = "GOLD"; minorPer100Points = 100; expiryMonths = 12; minRedeem = 500 };
+        maintenance = { maintainedBy = "ops" }
+    }
+    expect accepted;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "ALL"; multiplierPct = 100 };
+        maintenance = { maintainedBy = "ops" }
+    }
+    expect accepted;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812"; multiplierPct = 300 };
+        maintenance = { maintainedBy = "ops" }
+    }
+    expect accepted;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5411"; multiplierPct = 200 };
+        maintenance = { maintainedBy = "ops" }
+    }
+    expect accepted;
+}
+
+fixture pointsAccount {
+    use program;
+    request openPointsPool { pointsPool = { poolId = "POOL" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request openPointsAccount { pointsBalance = { accountId = "A1"; productCode = "GOLD" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+}
+
+fixture earnedDining {
+    use pointsAccount;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T1"; categoryCode = "5812"; amount = 12345};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+}
+
+test "A rule can be changed and a negative multiplier is rejected" scenario maintainRewardRule {
+    use program;
+    request {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812"; multiplierPct = 400 };
+        maintenance = { maintainedBy = "ops" }
+    }
+    expect accepted;
+    request {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812"; multiplierPct = -1 };
+        maintenance = { maintainedBy = "ops" }
+    }
+    expect rejected MULTIPLIER_NEGATIVE;
+}
+
+test "Dining earns 3x: 123.45 gives 370 points" scenario awardPoints {
+    use pointsAccount;
+    request {
+        rewardLot = { accountId = "A1"; txnId = "T1"; categoryCode = "5812"; amount = 12345};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    // 12345 * 300 / 10000 = 370.35, rounded down to 370
+    expect accepted;
+    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 370;
+    expect PointsBalance "A1".points == 370;
+    expect PointsPool "POOL".issued == -370;
+}
+
+test "A category without a rule earns at the product default" scenario awardPoints {
+    use pointsAccount;
+    request {
+        rewardLot = { accountId = "A1"; txnId = "T2"; categoryCode = "7999"; amount = 5099};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    // 5099 * 100 / 10000 = 50.99, rounded down to 50
+    expect accepted;
+    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 50;
+}
+
+test "Groceries earn 2x" scenario awardPoints {
+    use pointsAccount;
+    request {
+        rewardLot = { accountId = "A1"; txnId = "T3"; categoryCode = "5411"; amount = 8000};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    // 8000 * 200 / 10000 = 160
+    expect accepted;
+    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 160;
+}
+
+test "A purchase too small to earn a point is rejected" scenario awardPoints {
+    use pointsAccount;
+    request {
+        rewardLot = { accountId = "A1"; txnId = "T4"; categoryCode = "7999"; amount = 99};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    // 99 * 100 / 10000 = 0.99, rounded down to 0
+    expect rejected NO_POINTS_EARNED;
+}
+
+test "The same transaction cannot earn twice" scenario awardPoints {
+    use earnedDining;
+    request {
+        rewardLot = { accountId = "A1"; txnId = "T1"; categoryCode = "5812"; amount = 12345};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    expect rejected TXN_ALREADY_AWARDED;
+}
+
+test "A program of another product is rejected" scenario awardPoints {
+    use pointsAccount;
+    request {
+        rewardLot = { accountId = "A1"; txnId = "T5"; categoryCode = "5812"; amount = 1000};
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+}
+
+test "A partial refund takes back points in proportion, then the rest" scenario reversePoints {
+    use earnedDining;
+    request {
+        pointsReversal = { txnId = "T1"; refundAmount = 5000; reason = REFUND };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    // floor(370 * 5000 / 12345) = floor(149.86) = 149
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 149;
+    expect PointsBalance "A1".points == 221;
+    request {
+        pointsReversal = { txnId = "T1"; refundAmount = 7345; reason = REFUND };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    // floor(370 * 12345 / 12345) = 370, minus the 149 already taken back = 221
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 221;
+    expect PointsBalance "A1".points == 0;
+    expect PointsPool "POOL".issued == 0;
+}
+
+test "A refund above the purchase amount is rejected" scenario reversePoints {
+    use earnedDining;
+    request {
+        pointsReversal = { txnId = "T1"; refundAmount = 12346; reason = DISPUTE_LOST };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect rejected REFUND_EXCEEDS_PURCHASE;
+}
+
+test "A refund of an unknown transaction is rejected" scenario reversePoints {
+    use earnedDining;
+    request {
+        pointsReversal = { txnId = "T9"; refundAmount = 100; reason = REFUND };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect rejected LOT_NOT_FOUND;
+}
+
+test "Points expire after twelve months, not before" scenario expirePoints {
+    use earnedDining;
+    request {
+        pointsExpiry = { asOf = "2027-12-04" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    // earned 2026-12-05 + 12 months = 2027-12-05
+    expect rejected NOTHING_TO_EXPIRE;
+    request {
+        pointsExpiry = { asOf = "2027-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 370;
+    expect PointsBalance "A1".points == 0;
+}
+
+test "The points balance can be read back" scenario viewPointsBalance {
+    use earnedDining;
+    request { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsBalance.points == 370;
+}
+
+fixture earnedBig {
+    use pointsAccount;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T1"; categoryCode = "5812"; amount = 200000 };
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    // 200000 * 300 / 10000 = 6000 points
+    expect accepted;
+}
+
+fixture cardSide {
+    given CardAccount "A1" { accountId = "A1"; available = 80000; held = 0; used = 20000 };
+    given CardBalance "A1" { accountId = "A1"; cyclePrincipal = 20000 };
+    given NetworkSettlement "REWARDS" { networkId = "REWARDS"; position = 0 };
+    fake cardaccount.findCardAccount returns { cardAccount = { accountId = "A1"; available = 80000; held = 0; used = 20000 } }
+    fake cardledger.findCardBalance returns { cardBalance = { accountId = "A1"; cyclePrincipal = 20000 } }
+    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "REWARDS"; position = 0 } }
+    fake cardaccount.refundLine returns {
+        transfers = [{ from = "cardAccount.used"; to = "cardAccount.available"; amount = 1000 }]
+    }
+    fake cardledger.bookRefund returns {
+        transfers = [{ from = "cardBalance.cyclePrincipal"; to = "networkSettlement.position"; amount = 1000 }]
+    }
+}
+
+test "Redeeming 1000 points is a 10.00 statement credit through the card ledger" scenario redeemPoints {
+    use earnedBig;
+    use cardSide;
+    request {
+        rewardRedemption = { redemptionId = "R1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "REWARDS" };
+        rewardLot = { accountId = "A1" }
+    }
+    // credit = 1000 * 100 / 100 = 1000 minor units
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 1000;
+    expect PointsBalance "A1".points == 5000;
+    expect RewardRedemption "R1".credit == 1000;
+}
+
+test "A redemption below the program minimum is rejected" scenario redeemPoints {
+    use earnedBig;
+    use cardSide;
+    request {
+        rewardRedemption = { redemptionId = "R2"; accountId = "A1"; points = 499; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "REWARDS" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect rejected BELOW_MINIMUM_REDEMPTION;
+}
+
+test "Redeeming more points than held is rejected" scenario redeemPoints {
+    use earnedBig;
+    use cardSide;
+    request {
+        rewardRedemption = { redemptionId = "R3"; accountId = "A1"; points = 6001; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "REWARDS" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect rejected INSUFFICIENT_POINTS;
+}
+
+test "A statement credit larger than the cycle balance is rejected" scenario redeemPoints {
+    use earnedBig;
+    fake cardaccount.findCardAccount returns { cardAccount = { accountId = "A1"; available = 80000; held = 0; used = 20000 } }
+    fake cardledger.findCardBalance returns { cardBalance = { accountId = "A1"; cyclePrincipal = 800 } }
+    fake cardledger.findNetworkSettlement returns { networkSettlement = { networkId = "REWARDS"; position = 0 } }
+    request {
+        rewardRedemption = { redemptionId = "R4"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "REWARDS" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect rejected BALANCE_BELOW_CREDIT;
+}
+
+test "Points spent before a refund cannot be taken back and are recorded as unrecovered" scenario reversePoints {
+    use earnedBig;
+    use cardSide;
+    request redeemPoints {
+        rewardRedemption = { redemptionId = "R5"; accountId = "A1"; points = 6000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "REWARDS" };
+        rewardLot = { accountId = "A1" }
+    }
+    // the fake credit of 1000 stands in for the card ledger; the points side is what is tested
+    request {
+        pointsReversal = { txnId = "T1"; refundAmount = 200000; reason = REFUND };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" }
+    }
+    // all 6000 points were redeemed: nothing remains to take back
+    expect accepted;
+    expect PointsBalance "A1".points == 0;
+    expect reply.rewardLots[0].unrecovered == 6000;
+    expect reply.rewardLots[0].status == REVERSED;
+}

@@ -1,0 +1,513 @@
+domain cardrewards;
+
+// Rewards for card spend. Points live in their own quantum space (unit: points):
+//   PointsPool.issued (issuer, runs negative) <-> PointsBalance.points (cardholder).
+// Earning and expiry move points between those two quanta; redemption also moves money
+// (money space): CardBalance.cyclePrincipal -> NetworkSettlement.position (counterparty REWARDS, via
+// cardledger.bookRefund), and the credit line
+// gets the same amount back (CardAccount.used -> available).
+
+const String ALL_CATEGORIES = "ALL";
+
+Enum LotStatus { OPEN, EXHAUSTED, EXPIRED, REVERSED }
+Enum ReversalReason { REFUND, DISPUTE_LOST }
+
+Enum RejectionCode {
+    ACCOUNT_ID_REQUIRED,
+    TXN_ID_REQUIRED,
+    AMOUNT_NOT_POSITIVE,
+    POINTS_NOT_POSITIVE,
+    PRODUCT_REQUIRED,
+    PRODUCT_MISMATCH,
+    MULTIPLIER_NEGATIVE,
+    PROGRAM_VALUE_INVALID,
+    POINTS_ACCOUNT_EXISTS,
+    POOL_EXISTS,
+    TXN_ALREADY_AWARDED,
+    NO_POINTS_EARNED,
+    LOT_NOT_FOUND,
+    LOT_NOT_REVERSIBLE,
+    REFUND_EXCEEDS_PURCHASE,
+    BELOW_MINIMUM_REDEMPTION,
+    INSUFFICIENT_POINTS,
+    BALANCE_BELOW_CREDIT,
+    REDEMPTION_EXISTS,
+    NOTHING_TO_EXPIRE
+}
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    quantum long available;
+    quantum long held;
+    quantum long used;
+}
+
+Reference LineMove from cardaccount.LineMove {
+    long amount;
+}
+
+Reference CardBalance from cardledger.CardBalance {
+    business("Card account number") String accountId;
+    quantum long cyclePrincipal;
+}
+
+Reference NetworkSettlement from cardledger.NetworkSettlement {
+    business("Counterparty the issuer settles with; the program counterparty is REWARDS") String networkId;
+    quantum long position;
+}
+
+Reference CardTransaction from cardledger.CardTransaction {
+    long amount;
+}
+
+Entity RewardProgram {
+    business("Card product the program belongs to") String productCode;
+    business("Value of 100 points as a statement credit, minor units") long minorPer100Points;
+    business("Months a lot of points lives after it was earned") long expiryMonths;
+    business("Smallest redemption, points") long minRedeem;
+    business("User who last maintained it") String maintainedBy;
+}
+
+Entity RewardRule {
+    business("Card product") String productCode;
+    business("Merchant category code, four digits; the code ALL is the product default") String categoryCode;
+    business("Earn multiplier in percent of one point per currency unit: 100 is 1x, 500 is 5x") long multiplierPct;
+    business("User who last maintained it") String maintainedBy;
+}
+
+Entity PointsBalance {
+    business("Card account number") String accountId;
+    business("Card product, fixed when the points account is opened") String productCode;
+    Date openedOn;
+    business("Points the cardholder holds") quantum long points;
+}
+
+Entity PointsPool {
+    business("Issuer pool the points are issued from") String poolId;
+    Date openedOn;
+    business("Minus the points in circulation") quantum long issued;
+}
+
+Entity RewardLot {
+    business("Card account number") String accountId;
+    business("Day the points expire as YYYYMMDD; the lots of an account sort by it, oldest first") long expiryDay;
+    business("Posted transaction the points were earned on") String txnId;
+    business("Merchant category of the transaction") String categoryCode;
+    business("Posted amount, minor units") long amount;
+    business("Multiplier applied, percent") long multiplierPct;
+    business("Points earned") long earned;
+    business("Points still available") long remaining;
+    business("Purchase amount refunded so far") long refunded;
+    business("Points taken back for refunds so far") long clawed;
+    business("Points that could not be taken back because they were already spent") long unrecovered;
+    LotStatus status;
+    ReversalReason lastReason;
+}
+
+Entity RewardRedemption {
+    business("Redemption identifier") String redemptionId;
+    business("Card account number") String accountId;
+    long points;
+    business("Statement credit given, minor units") long credit;
+    Date redeemedOn;
+}
+
+Contract Maintenance {
+    business("User who last maintained it") String maintainedBy;
+}
+
+Contract PoolOpening {
+    Date openedOn;
+}
+
+Contract EarnEvent {
+    business("Day the points are earned") Date earnedOn;
+}
+
+Contract PointsMove {
+    business("Points moved between two points quanta") long points;
+}
+
+Contract CreditMove {
+    business("Statement credit moved in the money space, minor units") long amount;
+}
+
+Contract PointsReversal {
+    business("Transaction the points were earned on") String txnId;
+    business("Amount refunded or lost in dispute, minor units") long refundAmount;
+    ReversalReason reason;
+    long claw;
+}
+
+Contract PointsExpiry {
+    business("Points of lots expiring on or before this day are expired") Date asOf;
+    business("The same day as YYYYMMDD") long asOfDay;
+    long expired;
+}
+
+Contract EarnRate {
+    long multiplierPct;
+    boolean specific;
+}
+
+atomic query findRulesOfProduct(RewardRule, RewardRule[]);
+
+atomic query findLotsOfAccount(RewardLot, RewardLot[]);
+
+atomic update refundLine(CardAccount, LineMove);
+
+atomic update bookRefund(NetworkSettlement, CardBalance, CardTransaction);
+
+atomic check checkProgram(RewardProgram) {
+    require(rewardProgram.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(rewardProgram.minorPer100Points > 0 && rewardProgram.expiryMonths > 0 && rewardProgram.minRedeem > 0,
+        RejectionCode.PROGRAM_VALUE_INVALID);
+}
+
+atomic calculate stampProgram(RewardProgram, Maintenance) {
+    rewardProgram.maintainedBy = maintenance.maintainedBy;
+}
+
+atomic calculate stampRule(RewardRule, Maintenance) {
+    rewardRule.maintainedBy = maintenance.maintainedBy;
+}
+
+atomic check checkRule(RewardRule) {
+    require(rewardRule.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(rewardRule.categoryCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(rewardRule.multiplierPct >= 0, RejectionCode.MULTIPLIER_NEGATIVE);
+}
+
+atomic check checkPointsAccountNew(PointsBalance) {
+    require(pointsBalance.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
+    require(pointsBalance.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+}
+
+atomic check checkPointsAccountAbsent(PointsBalance) {
+    require(!pointsBalance, RejectionCode.POINTS_ACCOUNT_EXISTS);
+}
+
+atomic check checkPoolAbsent(PointsPool) {
+    require(!pointsPool, RejectionCode.POOL_EXISTS);
+}
+
+atomic calculate stampPointsBalance(PointsBalance, PoolOpening) {
+    pointsBalance.openedOn = poolOpening.openedOn;
+}
+
+atomic calculate stampPool(PointsPool, PoolOpening) {
+    pointsPool.openedOn = poolOpening.openedOn;
+}
+
+atomic check checkAward(RewardLot, PointsBalance, RewardProgram) {
+    require(rewardLot.txnId != BLANK, RejectionCode.TXN_ID_REQUIRED);
+    require(rewardLot.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+    require(pointsBalance.productCode == rewardProgram.productCode, RejectionCode.PRODUCT_MISMATCH);
+}
+
+atomic check checkNotAwarded(RewardLot, RewardLot[]) {
+    boolean seen = false;
+    for (RewardLot item : rewardLots) {
+        if (item.txnId == rewardLot.txnId) {
+            seen = true;
+        }
+    }
+    require(!seen, RejectionCode.TXN_ALREADY_AWARDED);
+}
+
+// Earn rule: the rule of the transaction's merchant category when there is one, else the
+// product default (category ALL), else nothing is earned.
+atomic calculate selectRate(RewardLot, RewardRule[], EarnRate) {
+    earnRate.multiplierPct = 0;
+    earnRate.specific = false;
+    for (RewardRule item : rewardRules) {
+        if (item.categoryCode == ALL_CATEGORIES && !earnRate.specific) {
+            earnRate.multiplierPct = item.multiplierPct;
+        }
+        if (item.categoryCode == rewardLot.categoryCode) {
+            earnRate.multiplierPct = item.multiplierPct;
+            earnRate.specific = true;
+        }
+    }
+}
+
+atomic calculate planAward(RewardLot, RewardProgram, EarnRate, EarnEvent, PointsMove) {
+    rewardLot.multiplierPct = earnRate.multiplierPct;
+    rewardLot.earned = roundDown(rewardLot.amount * earnRate.multiplierPct / 10000, 0);
+    rewardLot.remaining = rewardLot.earned;
+    rewardLot.refunded = 0;
+    rewardLot.clawed = 0;
+    rewardLot.unrecovered = 0;
+    Date expiry = earnEvent.earnedOn + rewardProgram.expiryMonths months;
+    rewardLot.expiryDay = expiry.year * 10000 + expiry.month * 100 + expiry.day;
+    rewardLot.status = LotStatus.OPEN;
+    pointsMove.points = rewardLot.earned;
+}
+
+atomic check checkEarned(PointsMove) {
+    require(pointsMove.points > 0, RejectionCode.NO_POINTS_EARNED);
+}
+
+atomic check checkReversalInput(PointsReversal) {
+    require(pointsReversal.txnId != BLANK, RejectionCode.TXN_ID_REQUIRED);
+    require(pointsReversal.refundAmount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+// Points to take back for a refund of R on a purchase of P that earned E points:
+// floor(E * (refunded + R) / P) minus what was already taken back, capped by the points
+// still in the lot. Points already redeemed or expired cannot be taken back and are
+// recorded as unrecovered.
+atomic calculate planReversal(RewardLot[], PointsReversal) {
+    pointsReversal.claw = -1;
+    for (RewardLot item : rewardLots) {
+        if (item.txnId == pointsReversal.txnId) {
+            if (item.status == LotStatus.REVERSED
+                    || item.refunded + pointsReversal.refundAmount > item.amount) {
+                pointsReversal.claw = -2;
+            } else {
+                long due = roundDown(item.earned * (item.refunded + pointsReversal.refundAmount) / item.amount, 0)
+                    - item.clawed - item.unrecovered;
+                long taken = min(due, item.remaining);
+                item.refunded = item.refunded + pointsReversal.refundAmount;
+                item.clawed = item.clawed + taken;
+                item.unrecovered = item.unrecovered + (due - taken);
+                item.remaining = item.remaining - taken;
+                item.lastReason = pointsReversal.reason;
+                if (item.refunded == item.amount) {
+                    item.status = LotStatus.REVERSED;
+                } else if (item.remaining == 0) {
+                    item.status = LotStatus.EXHAUSTED;
+                }
+                pointsReversal.claw = taken;
+            }
+        }
+    }
+}
+
+atomic check checkReversalFound(PointsReversal) {
+    require(pointsReversal.claw != -1, RejectionCode.LOT_NOT_FOUND);
+    require(pointsReversal.claw != -2, RejectionCode.REFUND_EXCEEDS_PURCHASE);
+}
+
+atomic calculate prepareClaw(PointsReversal, PointsMove) {
+    pointsMove.points = pointsReversal.claw;
+}
+
+atomic check checkRedemption(RewardRedemption, PointsBalance, RewardProgram, CardBalance) {
+    require(rewardRedemption.redemptionId != BLANK, RejectionCode.TXN_ID_REQUIRED);
+    require(rewardRedemption.points > 0, RejectionCode.POINTS_NOT_POSITIVE);
+    require(rewardRedemption.points >= rewardProgram.minRedeem, RejectionCode.BELOW_MINIMUM_REDEMPTION);
+    require(pointsBalance.points >= rewardRedemption.points, RejectionCode.INSUFFICIENT_POINTS);
+    require(pointsBalance.productCode == rewardProgram.productCode, RejectionCode.PRODUCT_MISMATCH);
+}
+
+atomic check checkRedemptionAbsent(RewardRedemption) {
+    require(!rewardRedemption, RejectionCode.REDEMPTION_EXISTS);
+}
+
+// Statement credit = floor(points * value of 100 points / 100). The oldest lots are used first.
+atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], PointsMove, CreditMove) {
+    rewardRedemption.credit = roundDown(rewardRedemption.points * rewardProgram.minorPer100Points / 100, 0);
+    pointsMove.points = rewardRedemption.points;
+    creditMove.amount = rewardRedemption.credit;
+    long need = rewardRedemption.points;
+    for (RewardLot item : rewardLots) {
+        if (item.status == LotStatus.OPEN && need > 0) {
+            long piece = min(item.remaining, need);
+            item.remaining = item.remaining - piece;
+            need = need - piece;
+            if (item.remaining == 0) {
+                item.status = LotStatus.EXHAUSTED;
+            }
+        }
+    }
+}
+
+atomic check checkCreditCovered(RewardRedemption, CardBalance) {
+    require(cardBalance.cyclePrincipal >= rewardRedemption.credit, RejectionCode.BALANCE_BELOW_CREDIT);
+}
+
+atomic calculate prepareCreditLine(CreditMove, LineMove) {
+    lineMove.amount = creditMove.amount;
+}
+
+atomic calculate prepareCreditBooking(CreditMove, CardTransaction) {
+    cardTransaction.amount = creditMove.amount;
+}
+
+atomic calculate planExpiry(RewardLot[], PointsExpiry, PointsMove) {
+    pointsExpiry.expired = 0;
+    pointsExpiry.asOfDay = pointsExpiry.asOf.year * 10000 + pointsExpiry.asOf.month * 100 + pointsExpiry.asOf.day;
+    for (RewardLot item : rewardLots) {
+        if (item.status == LotStatus.OPEN && item.expiryDay <= pointsExpiry.asOfDay) {
+            pointsExpiry.expired = pointsExpiry.expired + item.remaining;
+            item.remaining = 0;
+            item.status = LotStatus.EXPIRED;
+        }
+    }
+    pointsMove.points = pointsExpiry.expired;
+}
+
+atomic check checkSomethingExpired(PointsExpiry) {
+    require(pointsExpiry.expired > 0, RejectionCode.NOTHING_TO_EXPIRE);
+}
+
+quantum update earnPoints(PointsPool, PointsBalance, PointsMove) {
+    pointsPool.issued -> pointsBalance.points : pointsMove.points;
+}
+
+quantum update returnPoints(PointsPool, PointsBalance, PointsMove) {
+    pointsBalance.points -> pointsPool.issued : pointsMove.points;
+}
+
+Scenario serial maintainRewardProgram(RewardProgram, Maintenance) {
+    checkProgram;
+    stampProgram;
+    findRewardProgram;
+    if (!rewardProgram) {
+        transaction {
+            insertRewardProgram;
+        }
+    } else {
+        transaction {
+            updateRewardProgram;
+        }
+    }
+}
+
+Scenario serial maintainRewardRule(RewardRule, Maintenance) {
+    checkRule;
+    stampRule;
+    findRewardRule;
+    if (!rewardRule) {
+        transaction {
+            insertRewardRule;
+        }
+    } else {
+        transaction {
+            updateRewardRule;
+        }
+    }
+}
+
+Scenario serial openPointsPool(PointsPool, PoolOpening) {
+    findPointsPool;
+    checkPoolAbsent;
+    stampPool;
+    transaction {
+        insertPointsPool;
+    }
+}
+
+Scenario serial openPointsAccount(PointsBalance, PoolOpening) {
+    checkPointsAccountNew;
+    findPointsBalance;
+    checkPointsAccountAbsent;
+    stampPointsBalance;
+    transaction {
+        insertPointsBalance;
+    }
+}
+
+Scenario serial awardPoints(RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram, RewardRule,
+        RewardRule[], EarnRate, EarnEvent, PointsMove) {
+    findPointsBalance;
+    identify(pointsBalance);
+    findPointsPool;
+    identify(pointsPool);
+    findRewardProgram;
+    identify(rewardProgram);
+    checkAward;
+    findLotsOfAccount;
+    checkNotAwarded;
+    findRulesOfProduct;
+    selectRate;
+    planAward;
+    checkEarned;
+    transaction {
+        insertRewardLot(rewardLot);
+        earnPoints bounds {
+            pointsPool.issued: [null, null];
+        };
+    }
+}
+
+Scenario serial reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
+    checkReversalInput;
+    findPointsBalance;
+    identify(pointsBalance);
+    findPointsPool;
+    identify(pointsPool);
+    findLotsOfAccount;
+    planReversal;
+    checkReversalFound;
+    prepareClaw;
+    transaction {
+        updateRewardLot(rewardLots);
+        returnPoints bounds {
+            pointsBalance.points: [0, null];
+        };
+    }
+}
+
+Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram,
+        CardAccount, CardBalance, NetworkSettlement, CardTransaction, PointsMove, CreditMove, LineMove) {
+    findRewardRedemption;
+    checkRedemptionAbsent;
+    findPointsBalance;
+    identify(pointsBalance);
+    findPointsPool;
+    identify(pointsPool);
+    findRewardProgram;
+    identify(rewardProgram);
+    findCardAccount;
+    identify(cardAccount);
+    findCardBalance;
+    identify(cardBalance);
+    findNetworkSettlement;
+    identify(networkSettlement);
+    checkRedemption;
+    findLotsOfAccount;
+    planRedemption;
+    checkCreditCovered;
+    prepareCreditLine;
+    prepareCreditBooking;
+    transaction {
+        insertRewardRedemption;
+        updateRewardLot(rewardLots);
+        returnPoints bounds {
+            pointsBalance.points: [0, null];
+        };
+        bookRefund bounds {
+            cardBalance.cyclePrincipal: [0, null];
+        };
+        refundLine bounds {
+            cardAccount.used: [0, null];
+        };
+    }
+}
+
+Scenario serial expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
+    findPointsBalance;
+    identify(pointsBalance);
+    findPointsPool;
+    identify(pointsPool);
+    findLotsOfAccount;
+    planExpiry;
+    checkSomethingExpired;
+    transaction {
+        updateRewardLot(rewardLots);
+        returnPoints bounds {
+            pointsBalance.points: [0, null];
+        };
+    }
+}
+
+readonly Scenario serial viewPointsBalance(PointsBalance) {
+    findPointsBalance;
+    identify(pointsBalance);
+}
+
+readonly Scenario serial listRewardLots(RewardLot, RewardLot[]) {
+    findLotsOfAccount;
+}
