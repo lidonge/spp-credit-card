@@ -18,6 +18,7 @@ fixture books {
     given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-01-01" };
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 0; held = 0; used = 0 }
     given CardLine "A1" { accountId = "A1" };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 0 }
 }
 
 // ---- configuration against the safe-harbour limits (Reg Z 1026.52(b), 1026.5(b)(2)(ii)(A)) ----
@@ -106,7 +107,7 @@ test "An account on an unknown product is rejected" scenario openBillingAccount 
 test "Daily capture adds each bucket balance into the cycle sums once per day" scenario captureDailyBalance {
     use books;
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 1; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-12-01"; billedPurchase = 100000; cyclePurchase = 20000; cycleCash = 5000; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 100000; cyclePurchase = 20000; cycleCash = 5000; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
@@ -134,7 +135,7 @@ test "Without a grace period interest runs on billed and new purchases for the d
     // Minimum = max(2500, interest 1918 + 1 percent of principal 150000 = 1500) = 3418.
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30;
-        sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500; paidOnStatement = 0;
+        sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500;
         graceRestored = false; lastCycleRevolved = true; ytdInterest = 5000; ytdFees = 0;
         sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
     };
@@ -201,7 +202,7 @@ test "A product can set the minimum payment as a share of the whole balance" sce
     // 151918 * 300 / 10000 = 4557.54 -> 4558; above the floor 2500, so the minimum is 4558.
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "FLAT"; cycleNo = 2; days = 30;
-        sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500; paidOnStatement = 0;
+        sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500;
         graceRestored = false; lastCycleRevolved = true; ytdInterest = 5000; ytdFees = 0;
         sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
     };
@@ -227,7 +228,7 @@ test "With a grace period new purchases bear no interest, but cash advances and 
     // New balance = 70000 + 20000 + 80000 + 1151 = 171151.
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 4; days = 30;
-        sumCyclePurchase = 2000000; sumCycleCash = 600000; sumCycleTransfer = 2400000; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0;
+        sumCyclePurchase = 2000000; sumCycleCash = 600000; sumCycleTransfer = 2400000; lastStatementBalance = 0; lastMinimumDue = 0;
         graceRestored = true; lastCycleRevolved = false;
         sumBilledPurchase = 0; sumBilledCash = 0; sumBilledTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false
     };
@@ -261,7 +262,7 @@ test "Trailing interest: a balance paid in full after a revolving cycle still be
     // New balance = previous 100000 + purchases 20000 + interest 219 - payment 100000 = 20219.
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3; days = 30;
-        sumBilledPurchase = 400000; sumCyclePurchase = 600000; lastStatementBalance = 100000; lastMinimumDue = 2500; paidOnStatement = 0;
+        sumBilledPurchase = 400000; sumCyclePurchase = 600000; lastStatementBalance = 100000; lastMinimumDue = 2500;
         graceRestored = true; lastCycleRevolved = true;
         sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false
     };
@@ -287,7 +288,7 @@ test "A total interest below the minimum charge is raised to it" scenario closeC
     // 82 < minimum 100, so the charge is 100 (top-up 18).
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30;
-        sumCycleCash = 99990; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0;
+        sumCycleCash = 99990; lastStatementBalance = 0; lastMinimumDue = 0;
         graceRestored = true; lastCycleRevolved = false;
         sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false
     };
@@ -311,7 +312,7 @@ test "A total interest below the minimum charge is raised to it" scenario closeC
 test "A close whose activity feed does not reconcile with the balances is rejected" scenario closeCycle {
     use books;
     given BillingAccount "A1" {
-        accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0;
+        accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30; lastStatementBalance = 0; lastMinimumDue = 0;
         graceRestored = true; lastCycleRevolved = false;
         sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false
     };
@@ -329,7 +330,7 @@ test "A close whose activity feed does not reconcile with the balances is reject
 test "A cycle with no captured days cannot close" scenario closeCycle {
     use books;
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 1; days = 0; graceRestored = true;
-        sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
@@ -347,7 +348,7 @@ test "A statement closing in a new calendar year restarts the year-to-date total
     // Cash 100000 for 31 days: sum 3,100,000; interest = 3,100,000 * 3000 / 3,650,000 = 2547.9 -> 2548.
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 31;
-        sumCycleCash = 3100000; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0;
+        sumCycleCash = 3100000; lastStatementBalance = 0; lastMinimumDue = 0;
         graceRestored = true; lastCycleRevolved = false; ytdInterest = 9000; ytdFees = 3000;
         sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
     };
@@ -372,9 +373,10 @@ test "A statement paid in full by the due date restores the grace period" scenar
     use books;
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 151918; lastMinimumDue = 3418; paidOnStatement = 151918; lastStatementId = "S-A1-2"; graceRestored = false;
+        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = false;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 151918 }
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2026-12-31"; daysInCycle = 31; dueOn = "2027-01-25";
         previousBalance = 0; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
@@ -399,9 +401,10 @@ test "A partial payment that meets the minimum keeps interest running but charge
     // 10000 paid of 151918: 141918 still owed (billed purchases 140000 and interest 1918).
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 151918; lastMinimumDue = 3418; paidOnStatement = 10000; lastStatementId = "S-A1-2"; graceRestored = true;
+        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 10000 }
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2026-12-31"; daysInCycle = 31; dueOn = "2027-01-25";
         previousBalance = 0; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
@@ -425,7 +428,7 @@ test "Missing the minimum payment charges the first late fee, capped by the safe
     use books;
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 151918; lastMinimumDue = 3418; paidOnStatement = 0; lastStatementId = "S-A1-2"; graceRestored = true;
+        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
@@ -457,7 +460,7 @@ test "A repeat late fee within six cycles uses the repeat amount" scenario settl
     use books;
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 6;
-        lastStatementBalance = 151918; lastMinimumDue = 3418; paidOnStatement = 0; lastStatementId = "S-A1-2"; graceRestored = true; lastLateCycle = 3;
+        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true; lastLateCycle = 3;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
@@ -484,7 +487,7 @@ test "The late fee never exceeds the minimum payment that was missed" scenario s
     use books;
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 2000; lastMinimumDue = 2000; paidOnStatement = 0; lastStatementId = "S-A1-2"; graceRestored = true;
+        lastStatementBalance = 2000; lastMinimumDue = 2000; lastStatementId = "S-A1-2"; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
@@ -510,7 +513,7 @@ test "The due date run before the due date is rejected" scenario settleDueDate {
     use books;
     given BillingAccount "A1" {
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 2000; lastMinimumDue = 2000; paidOnStatement = 0; lastStatementId = "S-A1-2"; graceRestored = true;
+        lastStatementBalance = 2000; lastMinimumDue = 2000; lastStatementId = "S-A1-2"; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
@@ -535,7 +538,7 @@ test "The due date run before the due date is rejected" scenario settleDueDate {
 test "A returned payment fee is capped by the minimum payment due before the return" scenario assessFee {
     use books;
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 10000; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 10000; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
@@ -554,7 +557,7 @@ test "A returned payment fee is capped by the minimum payment due before the ret
 test "Two penalty fees for the same event are rejected" scenario assessFee {
     use books;
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 10000; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 10000; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
@@ -569,7 +572,7 @@ test "Two penalty fees for the same event are rejected" scenario assessFee {
 test "An over-limit fee needs the opt-in and is capped by the amount over the limit" scenario assessFee {
     use books;
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; graceRestored = true; overLimitOptIn = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; lastCycleRevolved = false
     };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 10000; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 10000; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
@@ -593,7 +596,7 @@ test "An over-limit fee needs the opt-in and is capped by the amount over the li
 test "An over-limit fee without the opt-in is rejected" scenario assessFee {
     use books;
     given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; graceRestored = true; overLimitOptIn = false;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; paidOnStatement = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; lastCycleRevolved = false
     };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }

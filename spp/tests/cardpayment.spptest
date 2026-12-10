@@ -4,49 +4,38 @@ application cardplatform;
 // Worked examples for payment allocation (12 CFR 1026.53). Money is in minor
 // units (cents). APRs: purchases 19.99 percent, cash advances 24.99 percent, a
 // promotional balance transfer 0 percent. Fees and interest bear the purchase APR.
+// The balance buckets (cardledger.CardBalance) and the credit line
+// (cardaccount.CardLine) are played positions: the test seeds their rows and fakes
+// the owners' reads; the transfers run on the one quantum store.
 
 fixture funds {
     request openPaymentClearing {
         paymentClearing = { clearingId = "MAIN" };
-        paymentChannel = { channelId = "BANK" };
-        clearingOpening = { openedOn = "2026-01-01" }
+        opening = { openedOn = "2026-01-01" }
     }
     expect accepted;
     request openPaymentAccount {
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        accountOpening = { openedOn = "2026-01-01" }
+        paymentAccount = { accountId = "A1" };
+        opening = { openedOn = "2026-01-01" }
     }
     expect accepted;
-}
-
-fixture providers {
     fake cardbilling.findBillingTerms returns {
         productCode = "GOLD"; purchaseAprBp = 1999; cashAprBp = 2499; transferAprBp = 0
     }
-    fake cardbilling.findRemittedBook returns { bookId = "REM"; total = 0 }
-    fake cardbilling.remitBuckets returns { transfers = [{ from = "billingBalance.fees"; to = "remittedBook.total"; amount = 0 }] }
-    fake cardbilling.restoreBuckets returns { transfers = [{ from = "remittedBook.total"; to = "billingBalance.fees"; amount = 0 }] }
-    fake cardaccount.findCardAccount returns { accountId = "A1"; available = 100000; held = 0; used = 200000 }
-    given CardAccount "A1" { accountId = "A1"; available = 100000; held = 0; used = 200000 }
-    fake cardaccount.refundLine returns { transfers = [{ from = "cardAccount.used"; to = "cardAccount.available"; amount = 0 }] }
-    fake cardaccount.chargeLine returns { transfers = [{ from = "cardAccount.available"; to = "cardAccount.used"; amount = 0 }] }
+    given CardLine "A1" { accountId = "A1"; available = 100000; held = 0; used = 200000 };
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 100000; held = 0; used = 200000 }
 }
 
-// Statement balance 176500 = fees 2500 + interest 4000 + billed purchases 100000
+// Statement S1 balance 176500 = fees 2500 + interest 4000 + billed purchases 100000
 // + billed cash 20000 + billed balance transfer 50000; minimum due 7000. Open cycle
 // purchases of 30000 come on top. Nothing has been paid yet.
 fixture statementOpen {
     use funds;
-    use providers;
-    fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; cycleFees = 0; lastStatementBalance = 176500; lastMinimumDue = 7000
-    }
-    fake cardbilling.findBillingBalance returns {
-        accountId = "A1"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 30000;
-        billedCash = 20000; cycleCash = 0; billedTransfer = 50000; cycleTransfer = 0
-    }
-    given BillingBalance "A1" { accountId = "A1"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 30000; billedCash = 20000; cycleCash = 0; billedTransfer = 50000; cycleTransfer = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000 }
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 30000;
+        billedCash = 20000; cycleCash = 0; billedTransfer = 50000; cycleTransfer = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 30000;
+        billedCash = 20000; cycleCash = 0; billedTransfer = 50000; cycleTransfer = 0; creditBalance = 0 }
 }
 
 // Payment 40000. Minimum still due 7000, so 7000 is the minimum portion and 33000 the excess.
@@ -61,15 +50,7 @@ test "Minimum goes to the lowest APR, the excess to the highest APR first" scena
     use statementOpen;
     request {
         payment = { paymentId = "P1"; accountId = "A1"; amount = 40000; receivedOn = "2026-12-05"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
     expect Payment "P1".minimumApplied == 7000;
@@ -80,10 +61,16 @@ test "Minimum goes to the lowest APR, the excess to the highest APR first" scena
     expect Payment "P1".toBilledPurchase == 6500;
     expect Payment "P1".toCyclePurchase == 0;
     expect Payment "P1".toCredit == 0;
-    expect transfer PaymentChannel "BANK".position -> PaymentClearing "MAIN".position : 40000;
+    // one quantum update: the buckets into clearing, used credit back to open to buy
+    // (the journal of a request is netted per position, so the state is checked)
+    expect CardBalance "A1".billedCash == 0;
+    expect CardBalance "A1".billedTransfer == 43000;
+    expect CardLine "A1".used == 160000;
     expect PaymentClearing "MAIN".position == 40000;
-    expect PaymentChannel "BANK".position == -40000;
-    expect PaymentCredit "A1".balance == 0;
+    expect CardBalance "A1".billedPurchase == 93500;
+    expect CardBalance "A1".fees == 0;
+    expect PaymentAccount "A1".statementId == "S1";
+    expect PaymentAccount "A1".paidOnStatement == 40000;
 }
 
 // Payment 5000 is below the minimum 7000: all of it is minimum portion, lowest APR first.
@@ -91,15 +78,7 @@ test "A payment below the minimum all goes to the lowest APR balance" scenario a
     use statementOpen;
     request {
         payment = { paymentId = "P2"; accountId = "A1"; amount = 5000; receivedOn = "2026-12-05"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
     expect Payment "P2".minimumApplied == 5000;
@@ -108,100 +87,83 @@ test "A payment below the minimum all goes to the lowest APR balance" scenario a
     expect Payment "P2".toFees == 0;
 }
 
-// 6500 of the minimum 7000 was paid before (statement balance 176500, still owed 170000), so 500 of
-// the minimum is left. Payment 10000: 500 minimum portion to the 0 percent transfer balance, the
-// excess 9500 to the 24.99 percent cash advance.
+// 6500 of the minimum 7000 was paid toward S1 before, so 500 of the minimum is left.
+// Payment 10000: 500 minimum portion to the 0 percent transfer balance, the excess 9500
+// to the 24.99 percent cash advance.
 test "Only the unpaid part of the minimum counts as the minimum portion" scenario applyPayment {
-    use funds;
-    use providers;
-    fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; cycleFees = 0; lastStatementBalance = 176500; lastMinimumDue = 7000
+    use statementOpen;
+    request {
+        payment = { paymentId = "P0"; accountId = "A1"; amount = 6500; receivedOn = "2026-12-04"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
-    fake cardbilling.findBillingBalance returns {
-        accountId = "A1"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 0;
-        billedCash = 20000; cycleCash = 0; billedTransfer = 43500; cycleTransfer = 0
-    }
-    given BillingBalance "A1" { accountId = "A1"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 0; billedCash = 20000; cycleCash = 0; billedTransfer = 43500; cycleTransfer = 0 }
+    expect accepted;
     request {
         payment = { paymentId = "P3"; accountId = "A1"; amount = 10000; receivedOn = "2026-12-06"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
     expect Payment "P3".minimumApplied == 500;
     expect Payment "P3".toBilledTransfer == 500;
     expect Payment "P3".toBilledCash == 9500;
-    expect Payment "P3".toFees == 0;
+    expect PaymentAccount "A1".paidOnStatement == 16500;
 }
 
-// Equal APRs: fees, interest, purchases in that order. Billed purchases are paid before the open
-// cycle ones. Statement balance 30000, minimum 1000 (taken from the 0 percent balance, none here, so
-// from the lowest APR present, the 19.99 percent group in order). Payment 9000 with minimum 1000:
-// minimum portion 1000 -> fees 1000 (first in the order). Excess 8000 -> fees 500, interest 2000,
-// billed purchase 5500.
-test "Equal APR balances are paid in a fixed order, billed before open cycle" scenario applyPayment {
-    use funds;
-    use providers;
-    fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; cycleFees = 0; lastStatementBalance = 30000; lastMinimumDue = 1000
-    }
-    fake cardbilling.findBillingBalance returns {
-        accountId = "A1"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500;
-        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0
-    }
-    given BillingBalance "A1" { accountId = "A1"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500; billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0 }
+// A tally kept for an older statement restarts: the whole minimum 7000 is due again.
+test "Payments toward an older statement do not count toward the new minimum" scenario applyPayment {
+    use statementOpen;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S0"; lastMinimumDue = 7000 }
     request {
-        payment = { paymentId = "P4"; accountId = "A1"; amount = 9000; receivedOn = "2026-12-06"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        payment = { paymentId = "P0"; accountId = "A1"; amount = 9000; receivedOn = "2026-11-20"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
-    expect Payment "P4".toFees == 1500;
-    expect Payment "P4".toInterest == 2000;
-    expect Payment "P4".toBilledPurchase == 5500;
-    expect Payment "P4".toCyclePurchase == 0;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000 }
+    request {
+        payment = { paymentId = "P4"; accountId = "A1"; amount = 7000; receivedOn = "2026-12-06"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "P4".minimumApplied == 7000;
+    expect PaymentAccount "A1".statementId == "S1";
+    expect PaymentAccount "A1".paidOnStatement == 7000;
 }
 
-// Balances total 10000 (interest 1000 + billed purchases 9000), minimum 1000. Payment 12500
-// pays all 10000 and the 2500 above it becomes a credit balance owed to the cardholder.
+// Equal APRs (cash = purchase = 19.99): fees, interest, purchases, then cash; billed
+// before open cycle. No minimum is due, so all 10000 is excess: fees 2500, interest 4000,
+// billed purchases 3500.
+test "Equal APR balances are paid in a fixed order, billed before open cycle" scenario applyPayment {
+    use statementOpen;
+    fake cardbilling.findBillingTerms returns { productCode = "GOLD"; purchaseAprBp = 1999; cashAprBp = 1999; transferAprBp = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 0 }
+    request {
+        payment = { paymentId = "P5"; accountId = "A1"; amount = 10000; receivedOn = "2026-12-06"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "P5".toFees == 2500;
+    expect Payment "P5".toInterest == 4000;
+    expect Payment "P5".toBilledPurchase == 3500;
+    expect Payment "P5".toCyclePurchase == 0;
+    expect Payment "P5".toBilledCash == 0;
+}
+
+// Balance 10000 (interest 1000, billed purchases 9000), minimum 1000. Payment 12500 on
+// 2026-06-15: 2500 above the balance becomes a credit balance (-2500, owed to the holder).
 fixture smallBalance {
     use funds;
-    use providers;
-    fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; cycleFees = 0; lastStatementBalance = 10000; lastMinimumDue = 1000
-    }
-    fake cardbilling.findBillingBalance returns {
-        accountId = "A1"; fees = 0; interest = 1000; billedPurchase = 9000; cyclePurchase = 0;
-        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0
-    }
-    given BillingBalance "A1" { accountId = "A1"; fees = 0; interest = 1000; billedPurchase = 9000; cyclePurchase = 0; billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 1000 }
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; fees = 0; interest = 1000; billedPurchase = 9000; cyclePurchase = 0;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 1000; billedPurchase = 9000; cyclePurchase = 0;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 }
     request applyPayment {
         payment = { paymentId = "O1"; accountId = "A1"; amount = 12500; receivedOn = "2026-06-15"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
+    // later reads of the owner see the paid-down buckets
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = -2500 }
 }
 
 test "An overpayment becomes a credit balance and starts the six month clock" scenario viewPayment {
@@ -211,27 +173,20 @@ test "An overpayment becomes a credit balance and starts the six month clock" sc
     expect Payment "O1".toCredit == 2500;
     expect Payment "O1".toInterest == 1000;
     expect Payment "O1".toBilledPurchase == 9000;
-    expect PaymentCredit "A1".balance == 2500;
-    expect CreditWatch "A1".holding == true;
-    expect CreditWatch "A1".sinceMonth == 24318;
-    expect CreditWatch "A1".sinceDay == 15;
-    expect PaymentClearing "MAIN".position == 10000;
-    expect PaymentChannel "BANK".position == -12500;
+    expect CardBalance "A1".creditBalance == -2500;
+    // only the 10000 paid against the balance restores the line
+    expect CardLine "A1".available == 110000;
+    expect PaymentAccount "A1".holdingCredit == true;
+    expect PaymentAccount "A1".creditSinceMonth == 24318;
+    expect PaymentAccount "A1".creditSinceDay == 15;
+    expect PaymentClearing "MAIN".position == 12500;
 }
 
-test "A payment with a missing amount or number is rejected" scenario applyPayment {
+test "A payment with a missing amount is rejected" scenario applyPayment {
     use statementOpen;
     request {
         payment = { paymentId = "P6"; accountId = "A1"; amount = 0; receivedOn = "2026-12-05"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect rejected AMOUNT_NOT_POSITIVE;
 }
@@ -239,142 +194,83 @@ test "A payment with a missing amount or number is rejected" scenario applyPayme
 test "The same payment number cannot be applied twice" scenario applyPayment {
     use smallBalance;
     request {
-        payment = { paymentId = "O1"; accountId = "A1"; amount = 500; receivedOn = "2026-06-16"; channel = "ACH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        payment = { paymentId = "O1"; accountId = "A1"; amount = 100; receivedOn = "2026-06-16"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect rejected PAYMENT_EXISTS;
 }
 
 test "Billing terms of another product are refused" scenario applyPayment {
     use statementOpen;
-    fake cardbilling.findBillingTerms returns {
-        productCode = "PLAT"; purchaseAprBp = 1500; cashAprBp = 2000; transferAprBp = 0
-    }
+    fake cardbilling.findBillingTerms returns { productCode = "BASIC"; purchaseAprBp = 1999; cashAprBp = 2499; transferAprBp = 0 }
     request {
-        payment = { paymentId = "P7"; accountId = "A1"; amount = 1000; receivedOn = "2026-12-05"; channel = "ACH" };
-        billingTerms = { productCode = "PLAT" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        payment = { paymentId = "P7"; accountId = "A1"; amount = 100; receivedOn = "2026-12-05"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "BASIC" }
     }
     expect rejected PRODUCT_MISMATCH;
 }
 
-// Pay the whole balance: fees 1500 + interest 2000 + purchases 6000 + 20500 = 30000.
-test "Pay balance clears every bucket" scenario payBalance {
+// Pay the whole balance (CardDemo COBIL00C): 1500 + 2000 + 6000 + 20500 = 30000.
+test "Paying the whole balance clears every bucket" scenario applyPayment {
     use funds;
-    use providers;
-    fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; cycleFees = 0; lastStatementBalance = 30000; lastMinimumDue = 1000
-    }
-    fake cardbilling.findBillingBalance returns {
-        accountId = "A1"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500;
-        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0
-    }
-    given BillingBalance "A1" { accountId = "A1"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500; billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 1000 }
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 }
     request {
         payment = { paymentId = "F1"; accountId = "A1"; receivedOn = "2026-12-07"; channel = "BRANCH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentRequest = { wholeBalance = true };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
     expect Payment "F1".amount == 30000;
     expect Payment "F1".toCyclePurchase == 20500;
     expect Payment "F1".toBilledPurchase == 6000;
     expect Payment "F1".toCredit == 0;
+    expect CardBalance "A1".cyclePurchase == 0;
 }
 
-test "Pay balance with nothing owed is rejected" scenario payBalance {
+test "Paying the whole balance with nothing owed is rejected" scenario applyPayment {
     use funds;
-    use providers;
-    fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0
-    }
-    fake cardbilling.findBillingBalance returns {
-        accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0;
-        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0
-    }
-    given BillingBalance "A1" { accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0; billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 0 }
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 }
     request {
         payment = { paymentId = "F2"; accountId = "A1"; receivedOn = "2026-12-07"; channel = "BRANCH" };
-        billingTerms = { productCode = "GOLD" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" }
+        paymentRequest = { wholeBalance = true };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect rejected NOTHING_TO_PAY;
 }
 
-// Returned payment: the transfers of the receipt run in the opposite direction.
-test "A returned payment reverses the funds and hands back the minimum due" scenario reversePayment {
+// Returned payment: the transfers of the receipt run in the opposite direction, and the
+// payment no longer counts toward the statement.
+test "A returned payment reverses the transfers and hands back the minimum due" scenario reversePayment {
     use smallBalance;
     request {
-        payment = { paymentId = "O1" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" };
+        payment = { paymentId = "O1" }; paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" };
         returnRequest = { returnedOn = "2026-06-20" }
     }
     expect accepted;
-    expect PaymentReturn "O1".returnedOn == "2026-06-20";
     expect reply.returnOutcome.minimumDueBeforeReturn == 1000;
-    expect PaymentCredit "A1".balance == 0;
+    expect CardBalance "A1".creditBalance == 0;
+    expect CardBalance "A1".billedPurchase == 9000;
+    expect CardBalance "A1".interest == 1000;
     expect PaymentClearing "MAIN".position == 0;
-    expect PaymentChannel "BANK".position == 0;
+    expect CardLine "A1".available == 100000;
+    expect PaymentAccount "A1".paidOnStatement == 0;
 }
 
 test "A payment can be returned only once" scenario reversePayment {
     use smallBalance;
     request {
-        payment = { paymentId = "O1" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" };
+        payment = { paymentId = "O1" }; paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" };
         returnRequest = { returnedOn = "2026-06-20" }
     }
     expect accepted;
     request {
-        payment = { paymentId = "O1" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" };
+        payment = { paymentId = "O1" }; paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" };
         returnRequest = { returnedOn = "2026-06-21" }
     }
     expect rejected PAYMENT_ALREADY_RETURNED;
@@ -383,21 +279,14 @@ test "A payment can be returned only once" scenario reversePayment {
 test "A payment cannot be returned once its overpayment was refunded" scenario reversePayment {
     use smallBalance;
     request refundCreditBalance {
-        paymentChannel = { channelId = "BANK" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
+        paymentClearing = { clearingId = "MAIN" }; paymentAccount = { accountId = "A1" };
         refundRequest = { reason = REQUEST; amount = 2000; requestedOn = "2026-06-18" }
     }
     expect accepted;
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = -500 }
     request {
-        payment = { paymentId = "O1" };
-        paymentChannel = { channelId = "BANK" };
-        paymentClearing = { clearingId = "MAIN" };
-        paymentCredit = { accountId = "A1" };
-        cardAccount = { accountId = "A1" };
-        billingAccount = { accountId = "A1" };
-        billingBalance = { accountId = "A1" };
-        remittedBook = { bookId = "REM" };
+        payment = { paymentId = "O1" }; paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" };
         returnRequest = { returnedOn = "2026-06-20" }
     }
     expect rejected CREDIT_ALREADY_USED;
@@ -407,23 +296,19 @@ test "A payment cannot be returned once its overpayment was refunded" scenario r
 test "A refund on request pays back the amount asked for" scenario refundCreditBalance {
     use smallBalance;
     request {
-        paymentChannel = { channelId = "BANK" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
+        paymentClearing = { clearingId = "MAIN" }; paymentAccount = { accountId = "A1" };
         refundRequest = { reason = REQUEST; amount = 1000; requestedOn = "2026-06-18" }
     }
     expect accepted;
-    expect transfer PaymentCredit "A1".balance -> PaymentChannel "BANK".position : 1000;
-    expect PaymentCredit "A1".balance == 1500;
-    expect CreditWatch "A1".holding == true;
+    expect transfer PaymentClearing "MAIN".position -> CardBalance "A1".creditBalance : 1000;
+    expect CardBalance "A1".creditBalance == -1500;
+    expect PaymentAccount "A1".holdingCredit == true;
 }
 
 test "A refund above the credit balance is rejected" scenario refundCreditBalance {
     use smallBalance;
     request {
-        paymentChannel = { channelId = "BANK" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
+        paymentClearing = { clearingId = "MAIN" }; paymentAccount = { accountId = "A1" };
         refundRequest = { reason = REQUEST; amount = 2501; requestedOn = "2026-06-18" }
     }
     expect rejected REFUND_ABOVE_CREDIT;
@@ -433,9 +318,7 @@ test "A refund above the credit balance is rejected" scenario refundCreditBalanc
 test "The automatic refund is not due before six months" scenario refundCreditBalance {
     use smallBalance;
     request {
-        paymentChannel = { channelId = "BANK" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
+        paymentClearing = { clearingId = "MAIN" }; paymentAccount = { accountId = "A1" };
         refundRequest = { reason = AUTOMATIC; requestedOn = "2026-12-14" }
     }
     expect rejected REFUND_NOT_DUE;
@@ -444,23 +327,21 @@ test "The automatic refund is not due before six months" scenario refundCreditBa
 test "After six months the whole credit balance is refunded" scenario refundCreditBalance {
     use smallBalance;
     request {
-        paymentChannel = { channelId = "BANK" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
+        paymentClearing = { clearingId = "MAIN" }; paymentAccount = { accountId = "A1" };
         refundRequest = { reason = AUTOMATIC; requestedOn = "2026-12-15" }
     }
     expect accepted;
-    expect transfer PaymentCredit "A1".balance -> PaymentChannel "BANK".position : 2500;
-    expect PaymentCredit "A1".balance == 0;
-    expect CreditWatch "A1".holding == false;
+    expect transfer PaymentClearing "MAIN".position -> CardBalance "A1".creditBalance : 2500;
+    expect CardBalance "A1".creditBalance == 0;
+    expect PaymentAccount "A1".holdingCredit == false;
 }
 
 test "Without a credit balance there is nothing to refund" scenario refundCreditBalance {
     use funds;
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0;
+        billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 }
     request {
-        paymentChannel = { channelId = "BANK" };
-        paymentCredit = { accountId = "A1" };
-        creditWatch = { accountId = "A1" };
+        paymentClearing = { clearingId = "MAIN" }; paymentAccount = { accountId = "A1" };
         refundRequest = { reason = REQUEST; amount = 100; requestedOn = "2026-06-18" }
     }
     expect rejected NO_CREDIT_BALANCE;

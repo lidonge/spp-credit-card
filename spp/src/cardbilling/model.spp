@@ -36,6 +36,14 @@ Role CardLine;
 take BillingAccount as CardBalance { mapsame; }
 take BillingAccount as CardLine { mapsame; }
 
+// Payments counted toward a statement, kept by cardpayment.
+Reference PaymentAccount from cardpayment.PaymentAccount {
+    business("Card account number") String accountId;
+    business("Statement the payments count toward") String statementId;
+    long paidOnStatement;
+}
+take BillingAccount as PaymentAccount { mapsame; }
+
 Entity RegulatoryLimits {
     business("Regime the limits belong to, for example US-REGZ") String regimeCode;
     business("Safe-harbour late fee for a first violation, minor units, Reg Z 1026.52(b)(1)(ii)(A)") long firstFeeCap;
@@ -78,7 +86,6 @@ Entity BillingAccount {
     business("Fees charged since the last statement, minor units") long cycleFees;
     business("New balance of the last statement") long lastStatementBalance;
     business("Minimum payment of the last statement") long lastMinimumDue;
-    business("Payments received since the last statement, net of returned payments (kept by cardpayment)") long paidOnStatement;
     business("The last statement balance was paid in full by its due date, so purchases have a grace period") boolean graceRestored;
     business("Purchases of the last cycle bore interest, so a trailing balance still does") boolean lastCycleRevolved;
     business("Cycle number of the last late fee, 0 for none") int lastLateCycle;
@@ -247,7 +254,6 @@ atomic calculate initAccount(BillingAccount) {
     billingAccount.cycleFees = 0;
     billingAccount.lastStatementBalance = 0;
     billingAccount.lastMinimumDue = 0;
-    billingAccount.paidOnStatement = 0;
     billingAccount.lastLateCycle = 0;
     billingAccount.lastReturnedCycle = 0;
     billingAccount.lastOverLimitCycle = 0;
@@ -404,7 +410,6 @@ atomic calculate rollCycle(BillingAccount, Statement, InterestResult) {
     billingAccount.lastStatementId = statement.statementId;
     billingAccount.lastStatementBalance = statement.newBalance;
     billingAccount.lastMinimumDue = statement.minimumDue;
-    billingAccount.paidOnStatement = 0;
     billingAccount.lastCycleRevolved = !interestResult.graceApplied;
     billingAccount.ytdInterest = statement.ytdInterest;
     billingAccount.ytdFees = statement.ytdFees;
@@ -499,11 +504,12 @@ atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
 // Evaluated at the due date from the payments received since the statement: paid
 // in full restores the grace period for the next cycle (1026.5(b)(2)(ii)), a
 // payment under the minimum makes the late fee due (1026.52(b)).
-atomic calculate evaluateDueDate(BillingAccount, FeeRequest) {
-    billingAccount.graceRestored = billingAccount.paidOnStatement >= billingAccount.lastStatementBalance;
+atomic calculate evaluateDueDate(BillingAccount, PaymentAccount, FeeRequest) {
+    long paid = paymentAccount.statementId == billingAccount.lastStatementId ? paymentAccount.paidOnStatement : 0;
+    billingAccount.graceRestored = paid >= billingAccount.lastStatementBalance;
     feeRequest.feeType = FeeType.LATE;
     feeRequest.minimumDue = billingAccount.lastMinimumDue;
-    if (billingAccount.paidOnStatement >= billingAccount.lastMinimumDue) {
+    if (paid >= billingAccount.lastMinimumDue) {
         feeRequest.minimumDue = 0;
     }
     feeRequest.sameEventFeeCharged = false;
@@ -646,12 +652,14 @@ Scenario serial assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, R
     }
 }
 
-Scenario serial settleDueDate(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest, Statement,
-        DueDateRun) {
+Scenario serial settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
+        Statement, DueDateRun) {
     findBillingAccount;
     identify(billingAccount);
     findStatement;
     identify(statement);
+    findPaymentAccount by BillingAccount;
+    identify(paymentAccount);
     findCardBalance by BillingAccount;
     findCardLine by BillingAccount;
     findBillingTerms;
