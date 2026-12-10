@@ -1,0 +1,42 @@
+// Add to the cardbilling domain (model.spp) and map RemittedBook in cardbilling.app
+// (table REMITTED_BOOK, primarykey RemittedBook.bookId). cardpayment binds to these.
+
+// ---- payment hooks (contract of cardpayment; see spp/README.md) ----
+Entity RemittedBook {
+    business("Issuer book that takes the receivables paid by cardholders") String bookId;
+    business("Receivables settled by payments, minor units") quantum long total;
+    Date openedOn;
+}
+
+Contract Remittance {
+    long fees;
+    long interest;
+    long billedPurchase;
+    long cyclePurchase;
+    long billedCash;
+    long cycleCash;
+    long billedTransfer;
+    long cycleTransfer;
+}
+
+quantum update remitBuckets(BillingBalance, RemittedBook, Remittance) {
+    billingBalance.fees -> remittedBook.total : remittance.fees;
+    billingBalance.interest -> remittedBook.total : remittance.interest;
+    billingBalance.billedPurchase -> remittedBook.total : remittance.billedPurchase;
+    billingBalance.cyclePurchase -> remittedBook.total : remittance.cyclePurchase;
+    billingBalance.billedCash -> remittedBook.total : remittance.billedCash;
+    billingBalance.cycleCash -> remittedBook.total : remittance.cycleCash;
+    billingBalance.billedTransfer -> remittedBook.total : remittance.billedTransfer;
+    billingBalance.cycleTransfer -> remittedBook.total : remittance.cycleTransfer;
+}
+
+quantum update restoreBuckets(BillingBalance, RemittedBook, Remittance) {
+    remittedBook.total -> billingBalance.fees : remittance.fees;
+    remittedBook.total -> billingBalance.interest : remittance.interest;
+    remittedBook.total -> billingBalance.billedPurchase : remittance.billedPurchase;
+    remittedBook.total -> billingBalance.cyclePurchase : remittance.cyclePurchase;
+    remittedBook.total -> billingBalance.billedCash : remittance.billedCash;
+    remittedBook.total -> billingBalance.cycleCash : remittance.cycleCash;
+    remittedBook.total -> billingBalance.billedTransfer : remittance.billedTransfer;
+    remittedBook.total -> billingBalance.cycleTransfer : remittance.cycleTransfer;
+}

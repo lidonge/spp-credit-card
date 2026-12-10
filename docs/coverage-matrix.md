@@ -30,6 +30,7 @@ the 13.0 file of its predecessor, Credit Card Position Keeping (control record
 | spec | A business-rule specification exists for the CardDemo program; S++ not written yet |
 | design | To be designed in S++ from the cited source |
 | port | Algorithm to re-express in S++ from the cited Fineract code |
+| built | Written in S++ on a platform branch, with functional tests passing (domain named in the row) |
 | out | Out of scope (acquirer side, network operation, or a bank-specific external system); at most an adapter interface |
 
 **Phase** is the proposed delivery phase: P1 core account, card, authorization
@@ -84,10 +85,10 @@ charge-off, fraud and stand-in adapters.
 | Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / design (cycle) | P2 |
 | Billing | Due date at least 21 days after statement delivery; same day each month; non-business-day rule | RZ §1026.5(b)(2)(ii), §1026.7(b)(11), §1026.10(d) | design | P2 |
 | Billing | Minimum payment: greater of a floor or interest + fees + 1% of principal, capped at balance; minimum-payment warning figures | SD; RZ §1026.7(b)(12) | design | P2 |
-| CardPayment | Bill payment of the outstanding balance | CD COBIL00C | translated | P1 |
-| Repayment | Payment allocation: minimum per issuer order; excess to highest-APR balance first; deferred-interest exception | RZ §1026.53; FN `LoanPaymentAllocationRule`, `AdvancedPaymentScheduleTransactionProcessor` | design / port | P2 |
+| CardPayment | Bill payment of the outstanding balance (`payBalance`, domain `cardpayment`) | CD COBIL00C | built | P2 |
+| Repayment | Payment allocation (`applyPayment`, domain `cardpayment`): minimum lowest APR first; excess to highest-APR balance first; billed before open cycle; overpayment to credit balance; credit line restored; returned payment reverses the transfers. Deferred-interest exception not built | RZ §1026.53; FN `LoanPaymentAllocationRule`, `AdvancedPaymentScheduleTransactionProcessor` | built | P2 |
 | Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | design | P2 |
-| Repayment | Credit balance refund on request | RZ §1026.11 | design | P3 |
+| Repayment | Credit balance refund on request, and automatic refund after six months (`refundCreditBalance`, domain `cardpayment`) | RZ §1026.11 | built | P2 |
 | Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | design | P3 |
 | Charge | First-year fee cap (25% of the initial credit limit) | RZ §1026.52(a) | design | P3 |
 | Charge | Annual, cash-advance, balance-transfer and foreign-transaction fees from product parameters | SD; LR | design | P3 |
