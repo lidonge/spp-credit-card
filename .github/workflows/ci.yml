@@ -1,0 +1,38 @@
+# CI placeholder. P1 adds the S++ build (spp generate / spp test --functional).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  identifier-scan:
+    # The denylist is private and is not stored in this repository. The gate
+    # runs only when a maintainer has provided it as a secret; the binding
+    # gate is the pre-push hook (scripts/install-hooks.sh).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan for denylisted identifiers
+        env:
+          DENYLIST_B64: ${{ secrets.SPP_DENYLIST_B64 }}
+        run: |
+          if [ -z "$DENYLIST_B64" ]; then
+            echo "::notice::SPP_DENYLIST_B64 not set; identifier scan skipped (pre-push hook is the gate)."
+            exit 0
+          fi
+          echo "$DENYLIST_B64" | base64 -d | gunzip > "$RUNNER_TEMP/denylist.txt"
+          scripts/scan-identifiers.sh --denylist "$RUNNER_TEMP/denylist.txt" --tree
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Placeholder
+        run: echo "No S++ sources yet (P0). The S++ build and functional tests are added in P1."

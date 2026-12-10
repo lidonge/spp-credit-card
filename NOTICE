@@ -1,0 +1,21 @@
+S++ Open Credit Card Platform
+Copyright 2026 The S++ Open Credit Card Platform authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product is designed with reference to the following works. Where material
+derived from them is added, it keeps the original attribution below.
+
+AWS Mainframe Modernization CardDemo
+  Copyright Amazon.com, Inc. or its affiliates. Licensed under Apache-2.0.
+  https://github.com/aws-samples/aws-mainframe-modernization-carddemo
+
+Apache Fineract
+  Copyright The Apache Software Foundation. Licensed under Apache-2.0.
+  https://github.com/apache/fineract
+
+BIAN Semantic APIs
+  Banking Industry Architecture Network. Published under Apache-2.0.
+  https://github.com/bian-official/public
+  BIAN and the BIAN service domain names are used for reference only; this
+  project is not affiliated with or endorsed by BIAN.

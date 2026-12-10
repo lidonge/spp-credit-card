@@ -1,0 +1,187 @@
+# Coverage matrix (P0)
+
+Issuer-side capabilities of the S++ Open Credit Card Platform, per BIAN 14.0
+service domain, with the source each rule comes from and its status.
+
+BIAN names and behaviour qualifiers (BQ) are taken from the BIAN 14.0 OpenAPI
+files (`release14.0.0/apis-iso20022_ext-ddd/oas3` in
+[bian-official/public](https://github.com/bian-official/public)). In 14.0 the
+Card Transaction Tracking file has no operations yet, so its BQ is taken from
+the 13.0 file of its predecessor, Credit Card Position Keeping (control record
+`CreditCardPositionLog`, BQ `CardTransactionEvent`).
+
+## Legend
+
+**Source**
+
+| Code | Meaning |
+| --- | --- |
+| CD | AWS CardDemo program (upstream commit `59cc6c2`). Program names are the upstream file names. |
+| FN | Apache Fineract module or class (`develop` at `de0e825`); concept and algorithm reference, re-expressed in S++. |
+| RZ | Regulation Z, 12 CFR Part 1026 (as amended by the Credit CARD Act of 2009). Rules designed by us from the regulation text. |
+| SD | Self-designed (no external rule text). |
+| LR | Private legacy reference: business behaviour re-expressed with new names. No legacy text or identifiers are used. |
+
+**Status**
+
+| Status | Meaning |
+| --- | --- |
+| translated | S++ exists in [spp-examples/demos/carddemo](https://github.com/lidonge/spp-examples/tree/main/demos/carddemo) with 0 differences against the COBOL; it is recomposed into the platform domains with modern names |
+| spec | A business-rule specification exists for the CardDemo program; S++ not written yet |
+| design | To be designed in S++ from the cited source |
+| port | Algorithm to re-express in S++ from the cited Fineract code |
+| out | Out of scope (acquirer side, network operation, or a bank-specific external system); at most an adapter interface |
+
+**Phase** is the proposed delivery phase: P1 core account, card, authorization
+and posting; P2 statement cycle, interest, minimum payment, payment allocation
+and reversal; P3 fees, disputes, delinquency, rate changes and notices; P4
+clearing and settlement files, general ledger, rewards; P5 collections,
+charge-off, fraud and stand-in adapters.
+
+## Matrix
+
+### Card Authorization (CR `CreditCardAuthorizationAssessment`)
+
+| BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Authorization | Approve or decline a purchase or cash request against open-to-buy; approval places a hold | CD COPAUA0C | spec | P1 |
+| CreditCheck | Open-to-buy = available credit line (limit minus posted balance minus holds); cash sub-limit | CD COPAUA0C; SD (cash sub-limit) | spec / design | P1 |
+| DeviceCheck | Card status, expiry date, card-to-account link | CD CBTRN02C (expiry, card reference), COCRDUPC (status) | translated | P1 |
+| FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | translated | P1 |
+| FraudCheck | Fraud scoring | external scoring engine | out (adapter) | P5 |
+| Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | design | P1 |
+| Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | spec | P1 |
+| Authorization | Over-limit authorization only with cardholder opt-in | RZ §1026.56 | design | P3 |
+| StandIn | Stand-in limits when the issuer host is unavailable | SD | design | P5 |
+| Authentication | PIN, CVV, 3-D Secure verification | HSM / ACS | out (adapter) | P5 |
+
+### Card Transaction Tracking (BIAN 13.0 CR `CreditCardPositionLog`, BQ `CardTransactionEvent`)
+
+| BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| CardTransactionEvent | Post a cleared transaction: card and account validation, over-limit and expiry rejects, balance and cycle totals | CD CBTRN02C | translated | P1 |
+| CardTransactionEvent | Daily transaction file verification against card and account | CD CBTRN01C | translated | P1 |
+| CardTransactionEvent | Match a posting to its authorization; release or adjust the hold | SD | design | P1 |
+| CardTransactionEvent | Transaction journal: list, view, manual add | CD COTRN00C, COTRN01C, COTRN02C | translated | P1 |
+| CardTransactionEvent | Transaction types and categories maintenance | CD COTRTLIC, COTRTUPC | translated | P1 |
+| CardTransactionEvent | Transaction reports by period | CD CBTRN03C, CORPT00C | translated | P2 |
+| CardTransactionEvent | Reverse a posted transaction (exact reverse transfers) and re-run later allocations | FN `ReprocessLoanTransactionsService`, `LoanRepaymentChargebackCommandHandler`; SD | port | P2 |
+| CardTransactionEvent | Merchant credit (refund) | SD | design | P2 |
+
+### Credit Card (CR `CreditCardFacility`)
+
+| BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | translated | P1 |
+| (CR) | Account lifecycle: open, activate, freeze, close, reopen | LR; SD | design | P1 / P3 |
+| (CR) | Credit limit increase and decrease, with notice when required | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | design | P3 |
+| CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
+| Interest | Monthly interest per category balance and disclosure group (baseline) | CD CBACT04C | translated | P2 |
+| Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | design | P2 |
+| Interest | Grace period: no interest on purchases if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | design | P2 |
+| Interest | APR increase limits, penalty APR after 60 days delinquent, 6-month reevaluation | RZ §1026.55, §1026.59 | design | P3 |
+| Interest | Overdraft-style interest for a secured or quasi-credit variant | LR | design | P5 |
+| Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / design (cycle) | P2 |
+| Billing | Due date at least 21 days after statement delivery; same day each month; non-business-day rule | RZ §1026.5(b)(2)(ii), §1026.7(b)(11), §1026.10(d) | design | P2 |
+| Billing | Minimum payment: greater of a floor or interest + fees + 1% of principal, capped at balance; minimum-payment warning figures | SD; RZ §1026.7(b)(12) | design | P2 |
+| CardPayment | Bill payment of the outstanding balance | CD COBIL00C | translated | P1 |
+| Repayment | Payment allocation: minimum per issuer order; excess to highest-APR balance first; deferred-interest exception | RZ §1026.53; FN `LoanPaymentAllocationRule`, `AdvancedPaymentScheduleTransactionProcessor` | design / port | P2 |
+| Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | design | P2 |
+| Repayment | Credit balance refund on request | RZ §1026.11 | design | P3 |
+| Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | design | P3 |
+| Charge | First-year fee cap (25% of the initial credit limit) | RZ §1026.52(a) | design | P3 |
+| Charge | Annual, cash-advance, balance-transfer and foreign-transaction fees from product parameters | SD; LR | design | P3 |
+| IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | translated | P1 |
+
+### Issued Device Administration (CR `IssuedDeviceAllocation`) and Issued Device Tracking (CR `IssuedDeviceState`)
+
+| SD / BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry | SD | design | P1 |
+| Administration / PasswordAssignment | PIN assignment | HSM | out (adapter) | P5 |
+| Tracking / InternalNotification | Lost, stolen, blocked, damaged status and its effect on authorization | CD COCRDUPC (status flag); SD | design | P3 |
+| Tracking / ExternalReport | Card status report to network or bureau | network specific | out (adapter) | P5 |
+
+### Card Case (CR `CardCaseProcedure`)
+
+| BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed | RZ §1026.13 | design | P3 |
+| Chargeback | Provisional credit and chargeback to the acquirer; re-debit if the merchant wins | SD; RZ §1026.13(e), (f) | design | P3 |
+| Arbitration | Network arbitration | network specific | out | - |
+| Consolidation | Claims and defenses against the card issuer | RZ §1026.12(c) | design | P3 |
+| (CR) | Unauthorized-use liability cap | RZ §1026.12(b) | design | P3 |
+
+### Card Clearing (CR `CardClearingProcedure`) and Card Financial Settlement (CR `CardFinancialSettlementProcedure`)
+
+| SD / BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Clearing / Capture, Matching | Issuer intake of presentments and their match to authorizations | SD; ISO 8583 field semantics (reference only) | design | P4 |
+| Clearing / FXConversion | Cardholder billing amount and foreign-transaction fee | SD | design | P4 |
+| Clearing / Reconciliation | Daily reconciliation of postings to the network settlement position | SD | design | P4 |
+| Settlement / Payment, Consolidation | Issuer net settlement with the network | SD | design | P4 |
+| Clearing / Routing, Addressing | Network routing | network | out | - |
+
+### Delinquent Account Handling (CR `DelinquentAccountProcedure`) and Card Collections (CR `CardCollectionsProcedure`)
+
+| SD / BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Delinquent / Assessment | Days past due, delinquency buckets, aging at cycle close | LR; SD | design | P3 |
+| Delinquent / Contact | Contact schedule and notices | SD | design | P3 |
+| Delinquent / Payment | Payment arrangements while delinquent | SD | design | P5 |
+| Collections / Resolution | Charge-off at 180 days past due, recoveries after charge-off | FN `LoanChargeOffBehaviour`; SD | port | P5 |
+| Collections / PaymentTerms | Workout plan, re-aging | FN re-age events (`LoanReAgeBusinessEvent`); SD | port | P5 |
+| Collections / Assignment | Placement with an external agency | agency | out (adapter) | P5 |
+
+### Reward Points Account (CR `RewardPointsLog`) and Reward Points Awards and Redemption (CR `RewardPointsTransaction`)
+
+| BQ | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Award | Earn points on eligible postings, reverse on refund | LR; SD | design | P4 |
+| Redemption | Redeem points as statement credit or catalogue item | LR; SD | design | P4 |
+| Expiration | Points expiry | LR; SD | design | P4 |
+
+### Supporting service domains
+
+| SD (CR) | Capability | Source | Status | Phase |
+| --- | --- | --- | --- | --- |
+| Product Directory (`ProductDirectoryEntry`) | Card product parameters: APRs per balance segment, fees, grace days, minimum-payment rule, hold expiry | CD CBACT04C (disclosure groups); SD | design | P1 |
+| Product Design (`ProductorServiceSpecification`) | Product versioning and change of terms | RZ §1026.9(c) | design | P3 |
+| Sales Product Agreement (`SalesProductAgreement`) | Cardholder agreement terms and account-opening disclosures | RZ §1026.6, §1026.58, §1026.60 | design | P3 |
+| Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Customer master referenced by the card account | CD CBCUS01C, COACTUPC (customer part) | translated | P1 |
+| Correspondence (`CorrespondenceOperatingSession`) | Statement and notice rendering (Outbound) | CD CBSTM03A, CBSTM03B; RZ §1026.9 | translated (statement) / design (notices) | P2 / P3 |
+| Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | General-ledger postings for card events (accrual, cash) | FN `fineract-accounting` (journal-entry rules); SD | port | P4 |
+| Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account | SD | design | P3 |
+| Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (hook only) | P5 |
+| Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (adapter) | P5 |
+| Party Authentication, Customer Access Entitlement | Operator sign-on and user administration (back office) | CD COSGN00C, COUSR00C to COUSR03C, COADM01C, COMEN01C | translated (demo only) | P1 |
+
+### Out of scope (acquirer side and network operation)
+
+Card Transaction Capture, Card Transaction Switch, Card Terminal
+Administration, Card Terminal Operation, Card e-Commerce Gateway, Merchant
+Acquiring Facility, Card Network Participant Facility.
+
+## CardDemo programs not mapped to a business capability
+
+| Program | Reason |
+| --- | --- |
+| CBEXPORT, CBIMPORT | Data migration between environments; platform tooling |
+| CBACT01C | Account extract file; replaced by APP queries |
+| CODATE01 | System clock service; platform |
+| PAUDBLOD, PAUDBUNL | IMS database load and unload; platform |
+
+## Summary
+
+| Status (first listed) | Rows |
+| --- | ---: |
+| translated | 15 |
+| spec | 3 |
+| design | 40 |
+| port | 4 |
+| out | 9 |
+| **total** | **71** |
+
+P1 has 19 rows: 11 already translated from CardDemo, 3 specified, 5 to
+design. The bulk of the self-designed work (Regulation Z interest, grace
+period, minimum payment and payment allocation) is P2.

@@ -1,0 +1,11 @@
+# Private material never enters this repository.
+denylist*.txt
+*.private
+/private/
+# Build output
+target/
+out/
+generated/
+.idea/
+.vscode/
+.DS_Store

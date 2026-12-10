@@ -1,0 +1,75 @@
+# S++ Open Credit Card Platform
+
+An open, issuer-side credit card platform written in S++, aligned with the
+BIAN 14.0 service landscape and licensed under Apache-2.0.
+
+S++ is a language for business software in every industry: **the language of
+value**. A business service states what it decides and which value moves, and
+nothing else. Technology choices (database, transport, transaction coordinator,
+deployment) live in separate APP and PHY files. In this repository the S++
+sources are the requirements: there is no separate rule catalogue to keep in
+step with the code.
+
+## Status
+
+Phase P0 (planning). There is no executable S++ code yet. This phase fixes the
+scope, the sources and the architecture:
+
+| Document | What it answers |
+| --- | --- |
+| [Coverage matrix](docs/coverage-matrix.md) | Which issuer-side capabilities, per BIAN 14.0 service domain, and where each rule comes from |
+| [Licence register](docs/licence-register.md) | Every source and dependency, its licence and whether we may use it |
+| [BIAN map](docs/bian-map.md) | S++ domains and services against BIAN service domains and behaviour qualifiers, plus the quantum spaces and the transfer list |
+
+## Scope
+
+* **Issuer side only**: card accounts, authorization decisions, transaction
+  posting, statements, interest, fees, payments, disputes, delinquency and
+  rewards. Acquiring, terminals, switching and network operation are out of
+  scope.
+* **Architecture baseline**: BIAN 14.0. Card Transaction Tracking replaces the
+  earlier Credit Card Position Keeping service domain.
+* **Rule sources**:
+  * [AWS CardDemo](https://github.com/aws-samples/aws-mainframe-modernization-carddemo)
+    (Apache-2.0), already translated to S++ with 0 differences on 2,693
+    differential cases; see
+    [spp-examples/demos/carddemo](https://github.com/lidonge/spp-examples/tree/main/demos/carddemo).
+  * [Apache Fineract](https://github.com/apache/fineract) (Apache-2.0):
+    repayment allocation, reversal and charge-off concepts.
+  * US Regulation Z (12 CFR Part 1026) and the Credit CARD Act of 2009:
+    grace period, APR rules, minimum payment, payment allocation, billing
+    errors. The rules are designed from the regulation text.
+* **Value model**: the credit line and the money are two separate conservation
+  spaces. Authorization hold, release, posting, payment, fees and interest are
+  transfers in those spaces; a reversal is the reverse transfer. See the
+  [BIAN map](docs/bian-map.md#quantum-spaces-and-transfers).
+
+## Public-push gate
+
+Every commit is scanned before it is pushed:
+
+```sh
+scripts/install-hooks.sh                         # once per clone
+scripts/scan-identifiers.sh --tree               # manual run
+scripts/scan-identifiers.sh --commits origin/main..HEAD
+```
+
+The scan fails on any identifier from a denylist that is kept outside this
+repository (legacy table names, error codes, program and brand names that must
+not appear in public material). Maintainers point the script to it with
+`--denylist` or `SPP_DENYLIST`. CI runs the same scan when the denylist is
+supplied as a repository secret.
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `docs/` | P0 documents |
+| `spp/` | S++ business sources (from P1) |
+| `scripts/` | Identifier scan and the pre-push hook |
+| `.github/workflows/` | CI placeholder |
+
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party
+sources keep their own licences; see the [licence register](docs/licence-register.md).
