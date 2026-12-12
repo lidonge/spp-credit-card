@@ -1,6 +1,27 @@
 domain cardproduct;
 
 application cardplatform {
+    environment develop {
+        deploy cardproduct;
+        deploy cardaccount;
+        deploy carddevice;
+        deploy cardauth;
+        deploy cardledger;
+        deploy cardbilling;
+        deploy cardpayment;
+        deploy cardgl;
+        deploy cardclearing;
+        deploy carddispute;
+        deploy carddelinquency;
+        deploy cardrewards;
+        deploy cardautopay;
+        deploy cardsecured;
+        deploy cardstandin;
+        transactions {
+            mode: LOCAL;
+            resource: cardDb;
+        }
+    }
     environment testing {
         deploy cardproduct;
         deploy cardaccount;
