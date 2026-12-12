@@ -125,7 +125,20 @@ update (G1) and predates the syntax restriction. The same platform commit
 passes `scripts/build-test.sh` on that revision, with 219 native tests passing.
 Basic `4fbebfe1` also passes all 219 tests, including 27 delinquency cases.
 Basic `b1876a01` also passes all 219 baseline tests.
+The [baseline CI run](https://github.com/lidonge/spp-credit-card/actions/runs/48677306708) used Basic `a7527748`.
 
 ## P4 APP repository predicates on Basic fa4ebf7
 
 An APP binding using `repository clearingRecords where (networkId == reversalOf.networkId and (recordRef == reversalOf.recordRef or originalRef == reversalOf.recordRef)) using records findReversalHistory;` fails `spp-basic check` with `mismatched input '==' expecting ','` on the nested predicate. The clearing-history read uses the same predicate in its MyBatis mapper.
+
+## Empty scalar query fakes in the compatible Basic SDK
+
+In a one-domain functional test against Basic `a7527748`, add
+`fake cardproduct.findCardAgreement returns {}` and call
+`cardbilling.openBillingAccount` for a legacy account. The fake marks the
+keyed reference as found even though it provides no ordinary fields. A
+presence-only branch attempts to read `BillingTerms` with a null product
+code. A real missing row takes the legacy branch. The workflow checks for
+a nonblank billing schedule code before selecting agreement terms and
+requires a recorded consent date before using consent evidence. Real
+cross-domain tests cover both an existing and a missing agreement.

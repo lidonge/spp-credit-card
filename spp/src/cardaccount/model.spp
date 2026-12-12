@@ -15,7 +15,13 @@ Enum RejectionCode {
     BALANCE_OUTSTANDING,
     ACCOUNT_CLOSED,
     LIMIT_UNCHANGED,
-    POOL_EXISTS
+    POOL_EXISTS,
+    OPENING_DISCLOSURE_REQUIRED,
+    CARD_AGREEMENT_REQUIRED,
+    LIMIT_CHANGE_DATE_INVALID,
+    LIMIT_NOTICE_EXISTS,
+    LIMIT_NOTICE_DELIVERY_REQUIRED,
+    LIMIT_NOTICE_WRONG_REDUCTION
 }
 
 Entity CardAccount {
@@ -25,10 +31,34 @@ Entity CardAccount {
     business("Disclosure group, selects the interest rates that apply") String groupId;
     AccountStatus status;
     Date openedOn;
+    int openingRevisionNo;
     Date expiresOn;
+    Date lastLimitDecreaseOn;
+    long limitBeforeDecrease;
     business("Credit limit in minor units") long creditLimit;
     business("Cash advance sub-limit in minor units") long cashLimit;
 }
+
+Reference CardProduct from cardproduct.CardProduct {
+    String productCode;
+    int latestRevisionNo;
+}
+
+Reference OpeningDisclosure from cardproduct.OpeningDisclosure {
+    business("Account reserved for the opening offer") String accountId;
+    String productCode;
+    int revisionNo;
+    Date deliveredOn;
+}
+
+Reference CardAgreement from cardproduct.CardAgreement {
+    business("Account covered by the agreement") String accountId;
+    String productCode;
+}
+
+take CardAccount as CardProduct { mapsame; }
+take CardAccount as OpeningDisclosure { mapsame; }
+take CardAccount as CardAgreement { mapsame; }
 
 Entity CardLine {
     business("Card account number the credit line belongs to") String accountId;
@@ -59,6 +89,7 @@ Contract StatusChange {
 }
 
 Contract LimitChange {
+    Date effectiveOn;
     long newCreditLimit;
     long newCashLimit;
     long raise;
@@ -86,7 +117,18 @@ atomic check checkAccountAbsent(CardAccount) {
     require(!cardAccount, RejectionCode.ACCOUNT_EXISTS);
 }
 
-atomic calculate prepareOpening(CardAccount, CardLine, LineMove) {
+atomic check checkOpeningDisclosure(CardAccount, OpeningDisclosure) {
+    require(openingDisclosure && openingDisclosure.productCode == cardAccount.productCode
+        && openingDisclosure.revisionNo > 0 && openingDisclosure.deliveredOn != null
+        && openingDisclosure.deliveredOn <= cardAccount.openedOn, RejectionCode.OPENING_DISCLOSURE_REQUIRED);
+}
+
+atomic check checkActivationAgreement(CardAccount, CardAgreement) {
+    require(cardAgreement && cardAgreement.productCode == cardAccount.productCode, RejectionCode.CARD_AGREEMENT_REQUIRED);
+}
+
+atomic calculate prepareOpening(CardAccount, CardLine, LineMove, OpeningDisclosure) {
+    cardAccount.openingRevisionNo = openingDisclosure ? openingDisclosure.revisionNo : 0;
     cardAccount.status = AccountStatus.PENDING;
     cardLine.accountId = cardAccount.accountId;
     lineMove.amount = cardAccount.creditLimit;
@@ -106,10 +148,22 @@ atomic check checkLimitChange(CardAccount, LimitChange) {
     require(cardAccount.status != AccountStatus.CLOSED, RejectionCode.ACCOUNT_CLOSED);
     require(limitChange.newCreditLimit > 0, RejectionCode.LIMIT_NOT_POSITIVE);
     require(limitChange.newCashLimit >= 0 && limitChange.newCashLimit <= limitChange.newCreditLimit, RejectionCode.CASH_LIMIT_ABOVE_LIMIT);
+    if (limitChange.effectiveOn != null) {
+        require(limitChange.effectiveOn >= cardAccount.openedOn &&
+            (cardAccount.lastLimitDecreaseOn == null || limitChange.effectiveOn > cardAccount.lastLimitDecreaseOn),
+            RejectionCode.LIMIT_CHANGE_DATE_INVALID);
+    }
     require(limitChange.newCreditLimit != cardAccount.creditLimit || limitChange.newCashLimit != cardAccount.cashLimit, RejectionCode.LIMIT_UNCHANGED);
 }
 
 atomic calculate applyLimitChange(CardAccount, LimitChange) {
+    if (limitChange.lower > 0) {
+        cardAccount.lastLimitDecreaseOn = limitChange.effectiveOn;
+        cardAccount.limitBeforeDecrease = cardAccount.creditLimit;
+    } else if (limitChange.raise > 0) {
+        cardAccount.lastLimitDecreaseOn = null;
+        cardAccount.limitBeforeDecrease = 0;
+    }
     cardAccount.creditLimit = limitChange.newCreditLimit;
     cardAccount.cashLimit = limitChange.newCashLimit;
 }
@@ -186,10 +240,15 @@ Scenario openIssuerPool(IssuerPool, PoolOpening) {
     }
 }
 
-Scenario openCardAccount(CardAccount, CardLine, IssuerPool, LineMove) {
+Scenario openCardAccount(CardAccount, CardLine, IssuerPool, LineMove, CardProduct, OpeningDisclosure) {
     checkAccountOpening;
     findCardAccount;
     checkAccountAbsent;
+    findCardProduct by cardAccount;
+    if (cardProduct && cardProduct.latestRevisionNo > 0) {
+        findOpeningDisclosure by cardAccount;
+        checkOpeningDisclosure;
+    }
     findIssuerPool;
     identify(issuerPool);
     prepareOpening;
@@ -221,20 +280,27 @@ Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
         raiseToLimit bounds {
             issuerPool.unassigned: [null, null];
         };
-        lowerToLimit bounds {
-            cardLine.available: [0, null];
-        };
+        if (limitChange.lower > 0 && limitChange.effectiveOn != null) {
+            lowerToLimit bounds { cardLine.available: [null, null]; };
+        } else if (limitChange.lower > 0) {
+            lowerToLimit bounds { cardLine.available: [0, null]; };
+        }
         updateCardAccount;
     }
 }
 
-Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange) {
+Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement) {
     findCardAccount;
     identify(cardAccount);
     findCardLine by cardAccount;
     findIssuerPool;
     identify(issuerPool);
     checkStatusChange;
+    if (statusChange.target == AccountStatus.ACTIVE && cardAccount.status == AccountStatus.PENDING
+        && cardAccount.openingRevisionNo > 0) {
+        findCardAgreement by cardAccount;
+        checkActivationAgreement;
+    }
     applyStatusChange;
     if (statusChange.target == AccountStatus.CLOSED) {
         transaction {
@@ -248,4 +314,46 @@ Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange) {
             updateCardAccount;
         }
     }
+}
+
+// §1026.9(c)(2)(vi). The notice can precede or follow the reduction.
+const int CREDIT_LIMIT_NOTICE_DAYS = 45;
+
+Entity CreditLimitNotice {
+    business("Account whose credit limit was or will be lowered") String accountId;
+    Date reductionOn;
+    long reducedCreditLimit;
+    Date deliveredOn;
+    Date chargeAllowedFrom;
+    business("Receipt from the correspondence channel") String deliveryReference;
+}
+
+Contract LimitNoticeDelivery { Date deliveredOn; }
+
+take CreditLimitNotice as CardAccount { mapsame; }
+
+atomic check checkLimitNotice(CardAccount, CreditLimitNotice, LimitNoticeDelivery) {
+    require(!creditLimitNotice, RejectionCode.LIMIT_NOTICE_EXISTS);
+    require(creditLimitNotice.reductionOn != null && limitNoticeDelivery.deliveredOn != null
+        && creditLimitNotice.deliveryReference != BLANK, RejectionCode.LIMIT_NOTICE_DELIVERY_REQUIRED);
+    boolean prospective = limitNoticeDelivery.deliveredOn <= creditLimitNotice.reductionOn
+        && creditLimitNotice.reducedCreditLimit > 0 && creditLimitNotice.reducedCreditLimit < cardAccount.creditLimit
+        && (cardAccount.lastLimitDecreaseOn == null || creditLimitNotice.reductionOn > cardAccount.lastLimitDecreaseOn);
+    boolean recorded = creditLimitNotice.reductionOn == cardAccount.lastLimitDecreaseOn
+        && creditLimitNotice.reducedCreditLimit == cardAccount.creditLimit;
+    require(prospective || recorded, RejectionCode.LIMIT_NOTICE_WRONG_REDUCTION);
+}
+
+atomic calculate stampLimitNotice(CreditLimitNotice, LimitNoticeDelivery) {
+    creditLimitNotice.deliveredOn = limitNoticeDelivery.deliveredOn;
+    creditLimitNotice.chargeAllowedFrom = limitNoticeDelivery.deliveredOn + CREDIT_LIMIT_NOTICE_DAYS days;
+}
+
+Scenario recordCreditLimitNotice(CardAccount, CreditLimitNotice, LimitNoticeDelivery) {
+    findCardAccount by creditLimitNotice;
+    identify(cardAccount);
+    findCreditLimitNotice;
+    checkLimitNotice;
+    stampLimitNotice;
+    transaction { insertCreditLimitNotice; }
 }

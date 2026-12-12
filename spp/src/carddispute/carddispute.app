@@ -12,6 +12,7 @@ header responseContext {
 play CardBalance by cardledger.CardBalance {
     accountId = accountId;
     billedPurchase = billedPurchase;
+    cyclePurchase = cyclePurchase;
     interest = interest;
     fees = fees;
 }
@@ -20,6 +21,7 @@ play CardLine by cardaccount.CardLine {
     accountId = accountId;
     available = available;
     used = used;
+    held = held;
 }
 
 play InterestIncome by cardbilling.InterestIncome {
@@ -33,6 +35,13 @@ play FeeIncome by cardbilling.FeeIncome {
 }
 
 tables entities {
+    table ISSUER_CLAIM(IssuerClaim) {
+        primarykey(IssuerClaim.txnId);
+        index byAccount(IssuerClaim.accountId, IssuerClaim.pending);
+    }
+    table CLAIM_FINDING(ClaimFinding) {
+        primarykey(ClaimFinding.txnId);
+    }
     table DISPUTE_SUSPENSE(DisputeSuspense) {
         primarykey(DisputeSuspense.suspenseId);
     }
@@ -50,5 +59,6 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        repository issuerClaimArray where (accountId == claimProtection.accountId) using records findClaimsOfAccount;
     }
 }

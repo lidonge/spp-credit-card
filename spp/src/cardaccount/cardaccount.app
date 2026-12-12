@@ -10,6 +10,9 @@ header responseContext {
 }
 
 tables entities {
+    table CREDIT_LIMIT_NOTICE(CreditLimitNotice) {
+        primarykey(CreditLimitNotice.accountId, CreditLimitNotice.reductionOn);
+    }
     table CARD_ACCOUNT(CardAccount) {
         primarykey(CardAccount.accountId);
         index byCustomer(CardAccount.customerId);

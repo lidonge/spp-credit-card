@@ -8,6 +8,7 @@ application cardglapp {
         deploy cardledger;
         deploy cardbilling;
         deploy cardpayment;
+        deploy cardproduct;
         deploy cardaccount;
         deploy cardauth;
         deploy carddevice;

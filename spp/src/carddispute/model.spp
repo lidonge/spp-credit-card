@@ -30,7 +30,12 @@ Enum RejectionCode {
     RESOLVED_BEFORE_NOTICE,
     CHARGEBACK_ALREADY_RAISED,
     NETWORK_CASE_REQUIRED,
-    SUSPENSE_EXISTS
+    SUSPENSE_EXISTS,
+    CLAIM_EXISTS,
+    CLAIM_PURCHASE_REQUIRED,
+    CLAIM_EVIDENCE_REQUIRED,
+    CLAIM_THRESHOLD_NOT_MET,
+    CLAIM_NOT_PENDING
 }
 
 // Value positions of other domains are played in the APP from their owners (one quantum store), so one update moves
@@ -48,6 +53,8 @@ Reference CardTransaction from cardledger.CardTransaction {
     business("Account the transaction is posted to") String accountId;
     long amount;
     TxnStatus status;
+    TxnKind kind;
+    Date postedOn;
 }
 
 // Issuer suspense for disputed amounts. Position: provisional credit held; it ends with the network, the issuer or
@@ -397,4 +404,175 @@ readonly Scenario viewDispute(DisputeCase, DisputeState) {
     identify(disputeCase);
     findDisputeState;
     identify(disputeState);
+}
+
+// Purchase claims under §1026.12(c). Keep the disputed amount within the limit
+// while excluding it from the balances on which collection and interest run.
+const long CLAIM_PURCHASE_THRESHOLD = 5000;
+const int CLAIM_DISTANCE_MILES = 100;
+
+Enum ClaimDecision { UPHELD, DENIED }
+Enum ClaimException { NONE, ISSUER_INVOLVEMENT, ISSUER_MAIL_SOLICITATION }
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT }
+
+Entity IssuerClaim {
+    business("Purchase for which the cardholder asserted a claim or defense") String txnId;
+    business("Card account asserting the claim") String accountId;
+    Date receivedOn;
+    long cyclePrincipal;
+    long billedPrincipal;
+    long relatedInterest;
+    long relatedFees;
+    long protectedAmount;
+    boolean pending;
+}
+
+Entity ClaimFinding {
+    business("Purchase covered by the investigation") String txnId;
+    Date decidedOn;
+    ClaimDecision decision;
+    business("Investigation record supporting the decision") String evidenceReference;
+    Date explanationDeliveredOn;
+    business("Delivery evidence for the decision and repayment explanation") String deliveryReference;
+}
+
+Contract ClaimReview { Date decidedOn; }
+
+Contract ClaimEligibility {
+    boolean merchantResolutionAttempted;
+    boolean sameState;
+    boolean distanceVerified;
+    int distanceMiles;
+    ClaimException verifiedException;
+}
+
+Contract ClaimProtection {
+    business("Account whose eligible amount is withheld from collection and adverse reporting") String accountId;
+    long protectedAmount;
+}
+
+take IssuerClaim as CardBalance { mapsame; }
+take IssuerClaim as CardLine { mapsame; }
+take IssuerClaim as CardTransaction { mapsame; }
+take IssuerClaim as ClaimFinding { mapsame; }
+
+atomic check checkClaimEligibility(IssuerClaim, CardTransaction, ClaimEligibility) {
+    require(!issuerClaim, RejectionCode.CLAIM_EXISTS);
+    require(cardTransaction && cardTransaction.kind == TxnKind.PURCHASE && cardTransaction.status == TxnStatus.POSTED,
+        RejectionCode.CLAIM_PURCHASE_REQUIRED);
+    require(issuerClaim.accountId == cardTransaction.accountId, RejectionCode.TRANSACTION_ACCOUNT_MISMATCH);
+    require(issuerClaim.receivedOn != null && issuerClaim.receivedOn >= cardTransaction.postedOn
+        && claimEligibility.merchantResolutionAttempted, RejectionCode.CLAIM_EVIDENCE_REQUIRED);
+    require((claimEligibility.verifiedException == ClaimException.ISSUER_INVOLVEMENT
+        || claimEligibility.verifiedException == ClaimException.ISSUER_MAIL_SOLICITATION)
+        || (cardTransaction.amount > CLAIM_PURCHASE_THRESHOLD && (claimEligibility.sameState
+            || (claimEligibility.distanceVerified && claimEligibility.distanceMiles >= 0
+                && claimEligibility.distanceMiles <= CLAIM_DISTANCE_MILES))), RejectionCode.CLAIM_THRESHOLD_NOT_MET);
+    require(issuerClaim.cyclePrincipal >= 0 && issuerClaim.billedPrincipal >= 0
+        && issuerClaim.relatedInterest >= 0 && issuerClaim.relatedFees >= 0
+        && issuerClaim.billedPrincipal <= cardTransaction.amount
+        && issuerClaim.cyclePrincipal <= cardTransaction.amount - issuerClaim.billedPrincipal,
+        RejectionCode.AMOUNT_ABOVE_TRANSACTION);
+}
+
+atomic calculate openClaimProtection(IssuerClaim) {
+    issuerClaim.protectedAmount = issuerClaim.cyclePrincipal + issuerClaim.billedPrincipal
+        + issuerClaim.relatedInterest + issuerClaim.relatedFees;
+    issuerClaim.pending = true;
+}
+
+atomic check checkPositiveProtection(IssuerClaim) {
+    require(issuerClaim.protectedAmount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkClaimFinding(IssuerClaim, ClaimFinding, ClaimReview) {
+    require(issuerClaim.pending, RejectionCode.CLAIM_NOT_PENDING);
+    require(claimFinding.decision != null && claimFinding.evidenceReference != BLANK
+        && claimReview.decidedOn != null && claimReview.decidedOn >= issuerClaim.receivedOn
+        && claimFinding.explanationDeliveredOn != null && claimFinding.explanationDeliveredOn >= claimReview.decidedOn
+        && claimFinding.deliveryReference != BLANK, RejectionCode.CLAIM_EVIDENCE_REQUIRED);
+}
+
+atomic calculate closeClaimProtection(IssuerClaim, ClaimFinding, ClaimReview) {
+    issuerClaim.pending = false;
+    claimFinding.txnId = issuerClaim.txnId;
+    claimFinding.decidedOn = claimReview.decidedOn;
+}
+
+quantum update holdIssuerClaim(IssuerClaim, DisputeSuspense, CardBalance, CardLine) {
+    cardBalance.cyclePurchase -> disputeSuspense.position : issuerClaim.cyclePrincipal;
+    cardBalance.billedPurchase -> disputeSuspense.position : issuerClaim.billedPrincipal;
+    cardBalance.interest -> disputeSuspense.position : issuerClaim.relatedInterest;
+    cardBalance.fees -> disputeSuspense.position : issuerClaim.relatedFees;
+    cardLine.used -> cardLine.held : issuerClaim.protectedAmount;
+}
+
+quantum update restoreIssuerClaim(IssuerClaim, DisputeSuspense, CardBalance, CardLine) {
+    disputeSuspense.position -> cardBalance.cyclePurchase : issuerClaim.cyclePrincipal;
+    disputeSuspense.position -> cardBalance.billedPurchase : issuerClaim.billedPrincipal;
+    disputeSuspense.position -> cardBalance.interest : issuerClaim.relatedInterest;
+    disputeSuspense.position -> cardBalance.fees : issuerClaim.relatedFees;
+    cardLine.held -> cardLine.used : issuerClaim.protectedAmount;
+}
+
+quantum update absorbIssuerClaim(IssuerClaim, DisputeSuspense, CardLine) {
+    disputeSuspense.position -> disputeSuspense.absorbed : issuerClaim.protectedAmount;
+    cardLine.held -> cardLine.available : issuerClaim.protectedAmount;
+}
+
+atomic query findClaimsOfAccount(ClaimProtection, IssuerClaim[]);
+
+atomic calculate sumClaimProtection(ClaimProtection, IssuerClaim[]) {
+    claimProtection.protectedAmount = issuerClaims[pending].protectedAmount.sum;
+}
+
+Scenario openIssuerClaim(IssuerClaim, ClaimEligibility, CardTransaction, DisputeSuspense, CardBalance, CardLine) {
+    findIssuerClaim;
+    findCardTransaction by issuerClaim;
+    checkClaimEligibility;
+    openClaimProtection;
+    checkPositiveProtection;
+    findDisputeSuspense;
+    identify(disputeSuspense);
+    findCardBalance by issuerClaim;
+    identify(cardBalance);
+    findCardLine by issuerClaim;
+    identify(cardLine);
+    transaction {
+        insertIssuerClaim;
+        holdIssuerClaim bounds {
+            cardBalance.cyclePurchase: [0, null];
+            cardBalance.billedPurchase: [0, null];
+            cardBalance.interest: [0, null];
+            cardBalance.fees: [0, null];
+            cardLine.used: [0, null];
+        };
+    }
+}
+
+Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspense, CardBalance, CardLine) {
+    findIssuerClaim;
+    identify(issuerClaim);
+    checkClaimFinding;
+    findDisputeSuspense;
+    identify(disputeSuspense);
+    findCardBalance by issuerClaim;
+    identify(cardBalance);
+    findCardLine by issuerClaim;
+    identify(cardLine);
+    closeClaimProtection;
+    transaction {
+        updateIssuerClaim;
+        insertClaimFinding;
+        if (claimFinding.decision == ClaimDecision.DENIED) {
+            restoreIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.held: [0, null]; };
+        } else {
+            absorbIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.held: [0, null]; };
+        }
+    }
+}
+
+readonly Scenario viewClaimProtection(ClaimProtection, IssuerClaim[]) {
+    findClaimsOfAccount;
+    sumClaimProtection;
 }

@@ -1,0 +1,78 @@
+domain carddispute;
+application cardplatform;
+
+fixture openBalance {
+    fake cardledger.findCardTransaction returns {
+        txnId = "T1"; accountId = "A1"; amount = 12000; status = POSTED; kind = PURCHASE; postedOn = "2026-12-01"
+    }
+    fake cardledger.findCardBalance returns { accountId = "A1" }
+    fake cardaccount.findCardLine returns { accountId = "A1" }
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 12000; interest = 800; fees = 300 };
+    given CardLine "A1" { accountId = "A1"; available = 10000; held = 0; used = 13100 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; openedOn = "2026-01-01" };
+}
+
+test "Issuer claim reserves the disputed balance until an explained finding" scenario openIssuerClaim {
+    use openBalance;
+    request {
+        issuerClaim = { txnId = "T1"; accountId = "A1"; receivedOn = "2026-12-03"; billedPrincipal = 8000; relatedInterest = 200; relatedFees = 100 };
+        claimEligibility = { merchantResolutionAttempted = true; distanceVerified = true; distanceMiles = 100 };
+        disputeSuspense = { suspenseId = "SUSP" }
+    }
+    expect accepted;
+    expect CardBalance "A1".billedPurchase == 4000;
+    expect CardLine "A1".held == 8300;
+    expect CardLine "A1".available == 10000;
+    request viewClaimProtection { claimProtection = { accountId = "A1" } }
+    expect accepted;
+    expect reply.claimProtection.protectedAmount == 8300;
+    request resolveIssuerClaim {
+        issuerClaim = { txnId = "T1" }; disputeSuspense = { suspenseId = "SUSP" };
+        claimReview = { decidedOn = "2026-12-05" };
+        claimFinding = { decision = DENIED; evidenceReference = "DEC1" }
+    }
+    expect rejected CLAIM_EVIDENCE_REQUIRED;
+    expect CardLine "A1".held == 8300;
+    request resolveIssuerClaim {
+        issuerClaim = { txnId = "T1" }; disputeSuspense = { suspenseId = "SUSP" };
+        claimReview = { decidedOn = "2026-12-05" };
+        claimFinding = { decision = DENIED; evidenceReference = "DEC1";
+            explanationDeliveredOn = "2026-12-06"; deliveryReference = "MAIL1" }
+    }
+    expect accepted;
+    expect CardBalance "A1".billedPurchase == 12000;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".used == 13100;
+    expect DisputeSuspense "SUSP".position == 0;
+    request viewClaimProtection { claimProtection = { accountId = "A1" } }
+    expect accepted;
+    expect reply.claimProtection.protectedAmount == 0;
+}
+
+test "A purchase of exactly 50 requires a verified exception" scenario openIssuerClaim {
+    use openBalance;
+    fake cardledger.findCardTransaction returns {
+        txnId = "T1"; accountId = "A1"; amount = 5000; status = POSTED; kind = PURCHASE; postedOn = "2026-12-01"
+    }
+    request {
+        issuerClaim = { txnId = "T1"; accountId = "A1"; receivedOn = "2026-12-03"; billedPrincipal = 5000 };
+        claimEligibility = { merchantResolutionAttempted = true; sameState = true }; disputeSuspense = { suspenseId = "SUSP" }
+    }
+    expect rejected CLAIM_THRESHOLD_NOT_MET;
+    request {
+        issuerClaim = { txnId = "T1"; accountId = "A1"; receivedOn = "2026-12-03"; billedPrincipal = 5000 };
+        claimEligibility = { merchantResolutionAttempted = true; verifiedException = ISSUER_INVOLVEMENT };
+        disputeSuspense = { suspenseId = "SUSP" }
+    }
+    expect accepted;
+    request resolveIssuerClaim {
+        issuerClaim = { txnId = "T1" }; disputeSuspense = { suspenseId = "SUSP" };
+        claimReview = { decidedOn = "2026-12-05" };
+        claimFinding = { decision = UPHELD; evidenceReference = "DEC2";
+            explanationDeliveredOn = "2026-12-05"; deliveryReference = "MAIL2" }
+    }
+    expect accepted;
+    expect DisputeSuspense "SUSP".absorbed == 5000;
+    expect CardLine "A1".available == 15000;
+    expect CardLine "A1".held == 0;
+}

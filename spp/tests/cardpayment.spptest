@@ -9,6 +9,7 @@ application cardplatform;
 // the owners' reads; the transfers run on the one quantum store.
 
 fixture funds {
+    fake cardproduct.findCardAgreement returns {}
     request openPaymentClearing {
         paymentClearing = { clearingId = "MAIN" };
         opening = { openedOn = "2026-01-01" }

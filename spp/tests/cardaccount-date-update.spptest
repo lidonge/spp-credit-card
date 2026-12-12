@@ -3,6 +3,7 @@ domain cardaccount;
 application cardplatform;
 
 fixture issuerPool {
+    fake cardproduct.findCardProduct returns {}
     given IssuerPool "POOL" { poolId = "POOL"; poolName = "Consumer cards" };
 }
 

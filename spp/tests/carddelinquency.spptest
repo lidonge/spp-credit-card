@@ -225,11 +225,11 @@ test "A charged-off account is not aged again" scenario ageAccount {
 
 fixture writeOffBooks {
     given CardLine "A1" { accountId = "A1"; available = 8000; held = 0; used = 42000 };
-    given CardBalance "A1" { accountId = "A1"; billedPurchase = 40000; interest = 1500; fees = 500 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 39000; billedPromo = 1000; interest = 1500; fees = 500 };
     given IssuerPool "POOL" { poolId = "POOL"; unassigned = -50000 };
     given ChargeOffLoss "LOSS" { lossId = "LOSS"; openedOn = "2026-01-01" };
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 8000; held = 0; used = 42000 }
-    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 40000; interest = 1500; fees = 500; billedCash = 0; billedTransfer = 0 }
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 39000; billedPromo = 1000; interest = 1500; fees = 500; billedCash = 0; billedTransfer = 0 }
     fake cardaccount.findIssuerPool returns { poolId = "POOL"; unassigned = -50000 }
 }
 
@@ -239,7 +239,7 @@ fixture eligible {
         chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 4 };
 }
 
-// Billed purchases 40000 + interest 1500 + fees 500 = 42000 = CardLine.used: the buckets agree with the credit line.
+// Billed purchases 39000 + billed promotional principal 1000 + interest 1500 + fees 500 = 42000 = CardLine.used: the buckets agree with the credit line.
 // One update: the billed buckets go to the loss book, the used line and the open to buy (8000) return to the issuer pool.
 // The account is left with a zero limit; the front end then closes it with changeAccountStatus.
 test "Charge-off writes the billed buckets off and releases the line" scenario chargeOff {
@@ -260,6 +260,7 @@ test "Charge-off writes the billed buckets off and releases the line" scenario c
     expect reply.delinquencyState.penaltyStatus == NONE;
     expect ChargeOffLoss "LOSS".total == 42000;
     expect CardBalance "A1".billedPurchase == 0;
+    expect CardBalance "A1".billedPromo == 0;
     expect CardBalance "A1".interest == 0;
     expect CardBalance "A1".fees == 0;
     expect CardLine "A1".used == 0;

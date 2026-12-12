@@ -260,7 +260,7 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
             postingPlan.fromHold = hold;
             postingPlan.fromAvailable = cardTransaction.amount - hold;
         }
-        if (postingPlan.fromAvailable > cardLine.available) {
+        if (postingPlan.fromAvailable > 0 && postingPlan.fromAvailable > cardLine.available) {
             cardTransaction.reason = RejectReason.OVER_LIMIT;
         }
     }
@@ -544,7 +544,11 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
-    findCard by cardTransaction;
+    if (cardTransaction.cardNumber != BLANK) {
+        findCard by cardTransaction;
+    } else {
+        findCard;
+    }
     findCardAccount by cardTransaction;
     findCardLine by cardTransaction;
     findCardBalance by cardTransaction;
@@ -569,11 +573,19 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 markHoldMatched;
                 updatePendingAuthorization;
             }
-            bookPosting bounds {
-                cardLine.held: [0, null];
-                cardLine.available: [0, null];
-                networkSettlement.position: [null, null];
-            };
+            if (postingPlan.fromAvailable == 0) {
+                bookPosting bounds {
+                    cardLine.held: [0, null];
+                    cardLine.available: [null, null];
+                    networkSettlement.position: [null, null];
+                };
+            } else {
+                bookPosting bounds {
+                    cardLine.held: [0, null];
+                    cardLine.available: [0, null];
+                    networkSettlement.position: [null, null];
+                };
+            }
         }
     }
 }

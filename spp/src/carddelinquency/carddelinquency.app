@@ -15,9 +15,11 @@ play CardBalance by cardledger.CardBalance {
     cyclePurchase = cyclePurchase;
     cycleCash = cycleCash;
     cycleTransfer = cycleTransfer;
+    cyclePromo = cyclePromo;
     billedPurchase = billedPurchase;
     billedCash = billedCash;
     billedTransfer = billedTransfer;
+    billedPromo = billedPromo;
     interest = interest;
     fees = fees;
 }
@@ -35,6 +37,9 @@ play IssuerPool by cardaccount.IssuerPool {
 }
 
 tables entities {
+    table DELINQUENCY_CONTACT(DelinquencyContact) {
+        primarykey(DelinquencyContact.accountId, DelinquencyContact.oldestUnpaidDueOn, DelinquencyContact.milestoneDays);
+    }
     table CHARGE_OFF_LOSS(ChargeOffLoss) {
         primarykey(ChargeOffLoss.lossId);
     }

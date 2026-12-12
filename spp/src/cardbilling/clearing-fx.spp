@@ -50,7 +50,7 @@ atomic calculate returnForeignFee(FxQuote, FeeRequest) {
     fxQuote.foreignFee = feeRequest.feeAmount;
 }
 
-readonly Scenario quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, FeeRequest) {
+readonly Scenario quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, FeeRequest, CardAgreement) {
     checkFxQuote;
     findBillingAccount by fxQuote;
     identify(billingAccount);
@@ -58,7 +58,12 @@ readonly Scenario quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, 
     checkConvertedAmount;
     prepareForeignFee;
     if (fxQuote.transactionCurrency != fxQuote.billingCurrency) {
-        findBillingTerms by billingAccount;
+        findCardAgreement by billingAccount;
+        if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+            findBillingTerms by cardAgreement;
+        } else {
+            findBillingTerms by billingAccount;
+        }
         identify(billingTerms);
         checkAccountTerms;
         computeForeignFee;

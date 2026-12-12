@@ -6,7 +6,19 @@ Enum RejectionCode {
     PRODUCT_EXISTS,
     APR_OUT_OF_RANGE,
     GRACE_DAYS_INVALID,
-    LIMIT_NOT_POSITIVE
+    LIMIT_NOT_POSITIVE,
+    REVISION_INVALID,
+    REVISION_EXISTS,
+    DISCLOSURE_ALREADY_RECORDED,
+    OPENING_DISCLOSURE_REQUIRED,
+    AGREEMENT_EXISTS,
+    TERMS_CHANGE_EXISTS,
+    TERMS_NOTICE_REQUIRED,
+    TERMS_CHANGE_NOT_SCHEDULED,
+    TERMS_REJECTION_WINDOW_CLOSED,
+    TERMS_CHANGE_NOT_EFFECTIVE,
+    FIRST_YEAR_INCREASE,
+    PROTECTED_BALANCES_OUTSTANDING
 }
 
 Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
@@ -28,6 +40,7 @@ Entity CardProduct {
     business("Annual fee in minor units") long annualFee;
     business("Credit limit offered when no other limit is requested") long defaultCreditLimit;
     business("Date the terms take effect") Date effectiveFrom;
+    int latestRevisionNo;
 }
 
 Contract ProductRegistration {
@@ -59,6 +72,7 @@ atomic check checkProductTerms(CardProduct) {
 
 atomic calculate stampRegistration(CardProduct, ProductRegistration) {
     cardProduct.effectiveFrom = productRegistration.effectiveFrom;
+    cardProduct.latestRevisionNo = 0;
 }
 
 atomic check checkProductAbsent(CardProduct) {
@@ -95,4 +109,349 @@ readonly Scenario priceCardProduct(CardProduct, PricingRequest, PricingTerms) {
     findCardProduct;
     identify(cardProduct);
     resolvePricing;
+}
+
+// An immutable revision selects a separately configured, immutable billing schedule.
+const int TERMS_NOTICE_DAYS = 45;
+
+Enum AgreementNoticeKind { ACCOUNT_OPENING, CHANGE_OF_TERMS }
+Enum TermsChangeStatus { SCHEDULED, REJECTED, APPLIED }
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    String productCode;
+    Date openedOn;
+}
+
+Role CardLine;
+
+Reference BillingAccount from cardbilling.BillingAccount {
+    business("Card account number") String accountId;
+    int days;
+}
+
+Reference BillingTerms from cardbilling.BillingTerms {
+    String productCode;
+    int purchaseAprBp;
+    int cashAprBp;
+    int transferAprBp;
+    int promoAprBp;
+    boolean purchaseNoGrace;
+    boolean cashGrace;
+    boolean transferGrace;
+    boolean promoGrace;
+    int graceDays;
+    long minInterest;
+    long minPaymentFloor;
+    int minPaymentPctBp;
+    boolean minPaymentPlusCharges;
+    long lateFeeFirst;
+    long lateFeeRepeat;
+    long returnedFeeFirst;
+    long returnedFeeRepeat;
+    long overLimitFee;
+    long annualFee;
+    int cashFeeBp;
+    long cashFeeMin;
+    int transferFeeBp;
+    int foreignFeeBp;
+    Date effectiveFrom;
+}
+
+Role CurrentTerms;
+
+Entity ProductRevision {
+    business("Product whose terms are being published") String productCode;
+    business("Issuer's immutable business revision number") int revisionNo;
+    String billingTermsCode;
+    Date effectiveFrom;
+    business("Resource key for the immutable agreement and disclosures") String agreementResource;
+}
+
+Entity OpeningDisclosure {
+    business("Account reserved for this opening offer") String accountId;
+    String productCode;
+    int revisionNo;
+    Date deliveredOn;
+    business("Delivery evidence for the opening disclosures") String deliveryReference;
+    AgreementNoticeKind noticeKind;
+}
+
+Entity CardAgreement {
+    business("Account governed by the agreement") String accountId;
+    String productCode;
+    int revisionNo;
+    String billingTermsCode;
+    Date acceptedOn;
+    Date appliedOn;
+    business("Evidence that the cardholder accepted the disclosed agreement") String acceptanceReference;
+}
+
+Entity TermsChange {
+    business("Account receiving the terms change") String accountId;
+    int revisionNo;
+    int previousRevisionNo;
+    String productCode;
+    Date deliveredOn;
+    Date effectiveOn;
+    Date respondedOn;
+    boolean increasesPrice;
+    boolean rejectionOffered;
+    business("Delivery evidence for the change in terms") String deliveryReference;
+    AgreementNoticeKind noticeKind;
+    TermsChangeStatus changeStatus;
+}
+
+Contract AgreementDate { Date asOf; }
+
+Contract DisclosureDelivery {
+    Date deliveredOn;
+    business("Evidence that correspondence was delivered") String deliveryReference;
+}
+
+Contract AgreementAcceptance {
+    Date acceptedOn;
+    business("Evidence of the cardholder's agreement") String acceptanceReference;
+}
+
+take ProductRevision as CardProduct { mapsame; }
+take ProductRevision as BillingTerms { mapsame; String productCode = billingTermsCode; }
+take OpeningDisclosure as ProductRevision { mapsame; }
+take CardAgreement as ProductRevision { mapsame; }
+take CardAgreement as OpeningDisclosure { mapsame; }
+take CardAgreement as CardAccount { mapsame; }
+take CardAgreement as CardLine { mapsame; }
+take CardAgreement as BillingAccount { mapsame; }
+take TermsChange as CardAgreement { mapsame; }
+take TermsChange as ProductRevision { mapsame; }
+take CardAgreement as CurrentTerms { mapsame; String productCode = billingTermsCode; }
+
+atomic calculate stampRevision(ProductRevision, ProductRegistration) {
+    productRevision.effectiveFrom = productRegistration.effectiveFrom;
+}
+
+atomic check checkRevision(ProductRevision, BillingTerms, CardProduct) {
+    require(productRevision.revisionNo > cardProduct.latestRevisionNo && productRevision.effectiveFrom != null
+        && productRevision.agreementResource != BLANK && billingTerms.effectiveFrom != null
+        && productRevision.effectiveFrom >= billingTerms.effectiveFrom, RejectionCode.REVISION_INVALID);
+}
+
+atomic calculate advanceProductRevision(CardProduct, ProductRevision) {
+    cardProduct.latestRevisionNo = productRevision.revisionNo;
+}
+
+atomic check checkRevisionAbsent(ProductRevision) {
+    require(!productRevision, RejectionCode.REVISION_EXISTS);
+}
+
+atomic check checkOpeningDelivery(OpeningDisclosure, ProductRevision) {
+    require(!openingDisclosure, RejectionCode.DISCLOSURE_ALREADY_RECORDED);
+    require(openingDisclosure.accountId != BLANK && openingDisclosure.deliveredOn != null
+        && openingDisclosure.deliveryReference != BLANK && productRevision.effectiveFrom <= openingDisclosure.deliveredOn,
+        RejectionCode.OPENING_DISCLOSURE_REQUIRED);
+}
+
+atomic calculate markOpeningDisclosure(OpeningDisclosure, DisclosureDelivery) {
+    openingDisclosure.deliveredOn = disclosureDelivery.deliveredOn;
+    openingDisclosure.deliveryReference = disclosureDelivery.deliveryReference;
+    openingDisclosure.noticeKind = AgreementNoticeKind.ACCOUNT_OPENING;
+}
+
+atomic check checkAgreementAbsent(CardAgreement) {
+    require(!cardAgreement, RejectionCode.AGREEMENT_EXISTS);
+}
+
+atomic check checkOpeningAgreement(AgreementAcceptance, CardAccount, OpeningDisclosure) {
+    require(cardAccount.productCode == openingDisclosure.productCode && agreementAcceptance.acceptanceReference != BLANK
+        && agreementAcceptance.acceptedOn != null && cardAccount.openedOn != null
+        && openingDisclosure.deliveredOn <= agreementAcceptance.acceptedOn && agreementAcceptance.acceptedOn <= cardAccount.openedOn,
+        RejectionCode.OPENING_DISCLOSURE_REQUIRED);
+}
+
+atomic calculate activateOpeningAgreement(CardAgreement, CardAccount, ProductRevision, AgreementAcceptance) {
+    cardAgreement.acceptedOn = agreementAcceptance.acceptedOn;
+    cardAgreement.acceptanceReference = agreementAcceptance.acceptanceReference;
+    cardAgreement.productCode = productRevision.productCode;
+    cardAgreement.revisionNo = productRevision.revisionNo;
+    cardAgreement.billingTermsCode = productRevision.billingTermsCode;
+    cardAgreement.appliedOn = cardAccount.openedOn;
+}
+
+atomic check checkChangeAbsent(TermsChange) {
+    require(!termsChange, RejectionCode.TERMS_CHANGE_EXISTS);
+}
+
+atomic calculate prepareChangeDelivery(CardAgreement, TermsChange, DisclosureDelivery) {
+    termsChange.deliveredOn = disclosureDelivery.deliveredOn;
+    termsChange.deliveryReference = disclosureDelivery.deliveryReference;
+    termsChange.productCode = cardAgreement.productCode;
+}
+
+atomic check checkChangeDates(CardAgreement, ProductRevision, TermsChange) {
+    require(productRevision.revisionNo > cardAgreement.revisionNo, RejectionCode.REVISION_INVALID);
+    require(termsChange.deliveryReference != BLANK && termsChange.deliveredOn != null && termsChange.effectiveOn != null
+        && termsChange.deliveredOn >= cardAgreement.appliedOn
+        && termsChange.effectiveOn >= productRevision.effectiveFrom
+        && termsChange.effectiveOn >= termsChange.deliveredOn + TERMS_NOTICE_DAYS days, RejectionCode.TERMS_NOTICE_REQUIRED);
+}
+
+atomic calculate classifyTermsChange(CardAgreement, TermsChange, CurrentTerms, BillingTerms) {
+    boolean higherFee = billingTerms.annualFee > currentTerms.annualFee || billingTerms.cashFeeBp > currentTerms.cashFeeBp
+        || billingTerms.cashFeeMin > currentTerms.cashFeeMin || billingTerms.transferFeeBp > currentTerms.transferFeeBp
+        || billingTerms.foreignFeeBp > currentTerms.foreignFeeBp || billingTerms.minInterest > currentTerms.minInterest
+        || billingTerms.lateFeeFirst > currentTerms.lateFeeFirst || billingTerms.lateFeeRepeat > currentTerms.lateFeeRepeat
+        || billingTerms.returnedFeeFirst > currentTerms.returnedFeeFirst
+        || billingTerms.returnedFeeRepeat > currentTerms.returnedFeeRepeat || billingTerms.overLimitFee > currentTerms.overLimitFee;
+    boolean moreRestrictive = billingTerms.graceDays < currentTerms.graceDays
+        || (billingTerms.purchaseNoGrace && !currentTerms.purchaseNoGrace)
+        || (currentTerms.cashGrace && !billingTerms.cashGrace)
+        || (currentTerms.transferGrace && !billingTerms.transferGrace)
+        || (currentTerms.promoGrace && !billingTerms.promoGrace)
+        || billingTerms.minPaymentFloor > currentTerms.minPaymentFloor || billingTerms.minPaymentPctBp > currentTerms.minPaymentPctBp
+        || (billingTerms.minPaymentPlusCharges && !currentTerms.minPaymentPlusCharges);
+    termsChange.increasesPrice = higherFee || moreRestrictive || billingTerms.purchaseAprBp > currentTerms.purchaseAprBp
+        || billingTerms.cashAprBp > currentTerms.cashAprBp || billingTerms.transferAprBp > currentTerms.transferAprBp
+        || billingTerms.promoAprBp > currentTerms.promoAprBp;
+    termsChange.rejectionOffered = true;
+    termsChange.previousRevisionNo = cardAgreement.revisionNo;
+    termsChange.changeStatus = TermsChangeStatus.SCHEDULED;
+    termsChange.noticeKind = AgreementNoticeKind.CHANGE_OF_TERMS;
+}
+
+atomic check checkScheduledChange(CardAgreement, TermsChange) {
+    require(termsChange.changeStatus == TermsChangeStatus.SCHEDULED && termsChange.previousRevisionNo == cardAgreement.revisionNo,
+        RejectionCode.TERMS_CHANGE_NOT_SCHEDULED);
+}
+
+atomic check checkRejectionWindow(TermsChange, AgreementDate) {
+    require(termsChange.rejectionOffered && agreementDate.asOf != null && agreementDate.asOf >= termsChange.deliveredOn
+        && agreementDate.asOf < termsChange.effectiveOn, RejectionCode.TERMS_REJECTION_WINDOW_CLOSED);
+}
+
+atomic calculate rejectScheduledChange(TermsChange, AgreementDate) {
+    termsChange.changeStatus = TermsChangeStatus.REJECTED;
+    termsChange.respondedOn = agreementDate.asOf;
+}
+
+atomic check checkTermsEffective(TermsChange, AgreementDate) {
+    require(agreementDate.asOf != null && agreementDate.asOf >= termsChange.effectiveOn, RejectionCode.TERMS_CHANGE_NOT_EFFECTIVE);
+}
+
+atomic check checkProtectedBalances(TermsChange, AgreementDate, CardAccount, CardLine, BillingAccount) {
+    require(cardAccount.openedOn != null && agreementDate.asOf >= cardAccount.openedOn + 1 year,
+        RejectionCode.FIRST_YEAR_INCREASE);
+    // The billing engine prices aggregate buckets. An empty line and fresh cycle
+    // keep protected transactions and their historical balances at their old rates.
+    require(cardLine.used == 0 && cardLine.held == 0 && (!billingAccount || billingAccount.days == 0),
+        RejectionCode.PROTECTED_BALANCES_OUTSTANDING);
+}
+
+atomic calculate activateChangedTerms(CardAgreement, ProductRevision, TermsChange, AgreementDate) {
+    cardAgreement.revisionNo = productRevision.revisionNo;
+    cardAgreement.billingTermsCode = productRevision.billingTermsCode;
+    cardAgreement.appliedOn = agreementDate.asOf;
+    termsChange.changeStatus = TermsChangeStatus.APPLIED;
+    termsChange.respondedOn = agreementDate.asOf;
+}
+
+Scenario publishProductRevision(ProductRevision, CardProduct, BillingTerms, ProductRegistration) {
+    findCardProduct by productRevision;
+    identify(cardProduct);
+    findBillingTerms by productRevision;
+    identify(billingTerms);
+    findProductRevision;
+    checkRevisionAbsent;
+    stampRevision;
+    checkRevision;
+    advanceProductRevision;
+    transaction {
+        insertProductRevision;
+        updateCardProduct;
+    }
+}
+
+Scenario offerOpeningDisclosure(OpeningDisclosure, ProductRevision, BillingTerms, DisclosureDelivery) {
+    findOpeningDisclosure;
+    findProductRevision by openingDisclosure;
+    identify(productRevision);
+    markOpeningDisclosure;
+    checkOpeningDelivery;
+    findBillingTerms by productRevision;
+    identify(billingTerms);
+    transaction { insertOpeningDisclosure; }
+}
+
+Scenario recordCardAgreement(CardAgreement, CardAccount, OpeningDisclosure, ProductRevision, AgreementAcceptance) {
+    findCardAgreement;
+    checkAgreementAbsent;
+    findCardAccount by cardAgreement;
+    identify(cardAccount);
+    findOpeningDisclosure by cardAgreement;
+    identify(openingDisclosure);
+    checkOpeningAgreement;
+    findProductRevision by openingDisclosure;
+    identify(productRevision);
+    activateOpeningAgreement;
+    transaction { insertCardAgreement; }
+}
+
+readonly Scenario viewCardAgreement(CardAgreement, ProductRevision, BillingTerms) {
+    findCardAgreement;
+    identify(cardAgreement);
+    findProductRevision by cardAgreement;
+    identify(productRevision);
+    findBillingTerms by productRevision;
+    identify(billingTerms);
+}
+
+Scenario scheduleTermsChange(CardAgreement, ProductRevision, TermsChange, BillingTerms, CurrentTerms, DisclosureDelivery) {
+    findCardAgreement by termsChange;
+    identify(cardAgreement);
+    findTermsChange;
+    checkChangeAbsent;
+    prepareChangeDelivery;
+    findProductRevision by termsChange;
+    identify(productRevision);
+    checkChangeDates;
+    findBillingTerms by productRevision;
+    identify(billingTerms);
+    findCurrentTerms by cardAgreement;
+    identify(currentTerms);
+    classifyTermsChange;
+    transaction { insertTermsChange; }
+}
+
+Scenario rejectTermsChange(CardAgreement, TermsChange, AgreementDate) {
+    findCardAgreement by termsChange;
+    identify(cardAgreement);
+    findTermsChange;
+    identify(termsChange);
+    checkScheduledChange;
+    checkRejectionWindow;
+    rejectScheduledChange;
+    transaction { updateTermsChange; }
+}
+
+Scenario applyTermsChange(CardAgreement, TermsChange, ProductRevision, CardAccount, CardLine, BillingAccount, AgreementDate) {
+    findCardAgreement by termsChange;
+    identify(cardAgreement);
+    findTermsChange;
+    identify(termsChange);
+    checkScheduledChange;
+    checkTermsEffective;
+    if (termsChange.increasesPrice) {
+        findCardAccount by cardAgreement;
+        identify(cardAccount);
+        findCardLine by cardAgreement;
+        identify(cardLine);
+        findBillingAccount by cardAgreement;
+        checkProtectedBalances;
+    }
+    findProductRevision by termsChange;
+    identify(productRevision);
+    activateChangedTerms;
+    transaction {
+        updateCardAgreement;
+        updateTermsChange;
+    }
 }
