@@ -33,6 +33,7 @@ Entity CardProduct {
     business("Cash advance APR in basis points") int cashAprBp;
     int transferAprBp;
     int promoAprBp;
+    business("Penalty APR in basis points, 0 for none; replaces a lower rate while the account is in penalty status, Reg Z 1026.55(b)(4)") int penaltyAprBp;
     int cashGraceDays;
     int transferGraceDays;
     int promoGraceDays;
@@ -54,6 +55,7 @@ Contract PricingRequest {
 Contract PricingTerms {
     business("APR that applies to the requested balance segment, in basis points") int aprBp;
     int graceDays;
+    business("Penalty APR in basis points, 0 for none; applies to every segment while the penalty status is active") int penaltyAprBp;
 }
 
 atomic check checkProductTerms(CardProduct) {
@@ -63,6 +65,7 @@ atomic check checkProductTerms(CardProduct) {
     require(cardProduct.cashAprBp >= 0 && cardProduct.cashAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
     require(cardProduct.transferAprBp >= 0 && cardProduct.transferAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
     require(cardProduct.promoAprBp >= 0 && cardProduct.promoAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.penaltyAprBp >= 0 && cardProduct.penaltyAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
     require(cardProduct.graceDays >= 0 && cardProduct.graceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
     require(cardProduct.cashGraceDays >= 0 && cardProduct.cashGraceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
     require(cardProduct.transferGraceDays >= 0 && cardProduct.transferGraceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
@@ -81,6 +84,7 @@ atomic check checkProductAbsent(CardProduct) {
 
 atomic calculate resolvePricing(CardProduct, PricingRequest, PricingTerms) {
     pricingTerms.graceDays = cardProduct.graceDays;
+    pricingTerms.penaltyAprBp = cardProduct.penaltyAprBp;
     if (pricingRequest.segment == BalanceSegment.CASH) {
         pricingTerms.aprBp = cardProduct.cashAprBp;
         pricingTerms.graceDays = cardProduct.cashGraceDays;
@@ -136,6 +140,7 @@ Reference BillingTerms from cardbilling.BillingTerms {
     int cashAprBp;
     int transferAprBp;
     int promoAprBp;
+    int penaltyAprBp;
     boolean purchaseNoGrace;
     boolean cashGrace;
     boolean transferGrace;
@@ -311,7 +316,7 @@ atomic calculate classifyTermsChange(CardAgreement, TermsChange, CurrentTerms, B
         || (billingTerms.minPaymentPlusCharges && !currentTerms.minPaymentPlusCharges);
     termsChange.increasesPrice = higherFee || moreRestrictive || billingTerms.purchaseAprBp > currentTerms.purchaseAprBp
         || billingTerms.cashAprBp > currentTerms.cashAprBp || billingTerms.transferAprBp > currentTerms.transferAprBp
-        || billingTerms.promoAprBp > currentTerms.promoAprBp;
+        || billingTerms.promoAprBp > currentTerms.promoAprBp || billingTerms.penaltyAprBp > currentTerms.penaltyAprBp;
     termsChange.rejectionOffered = true;
     termsChange.previousRevisionNo = cardAgreement.revisionNo;
     termsChange.changeStatus = TermsChangeStatus.SCHEDULED;

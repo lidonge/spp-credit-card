@@ -102,7 +102,7 @@ date (`creditedAfterDue = false`) reaches it; that is the cure rule's input. Tes
 `cardbilling.closeCycle` reads `DelinquencyState.penaltyStatus`. While it is ACTIVE and the terms carry `penaltyAprBp`
 (0 = none), each bucket bears the higher of its own APR and the penalty APR; the statement records the rates used and
 `penaltyApplied` (1026.7(b)(7)). A notice that has not taken effect changes nothing. The payment allocation order in
-`cardpayment` still uses the contract rates, and product revisions do not yet carry `penaltyAprBp`.
+`cardpayment` still uses the contract rates. `cardproduct` carries the penalty APR: `CardProduct.penaltyAprBp` (0 = none, range checked, returned by `priceCardProduct`), and a product revision carries it through its billing terms: `scheduleTermsChange` counts a higher `penaltyAprBp` as a price increase (45-day notice, rejection right, first-year and protected-balance rules). The billing terms stay the single source `closeCycle` reads, so an account keeps the penalty APR of its agreement revision.
 
 Tests seed the played rows with `given` and fake the owners' reads; the legs are asserted on the resulting positions.
 
