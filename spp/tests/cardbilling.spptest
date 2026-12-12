@@ -10,9 +10,10 @@ fixture books {
     fake cardproduct.findCardAgreement returns {}
     fake cardauth.findOverLimitConsent returns {}
     fake cardaccount.findCardAccount returns {}
+    fake carddelinquency.findDelinquencyState returns {}
     given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; effectiveFrom = "2026-01-01" };
     given BillingTerms "GOLD" {
-        productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; penaltyAprBp = 2900; graceDays = 25;
         minInterest = 100; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
         lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
         effectiveFrom = "2026-01-01"
@@ -186,6 +187,74 @@ test "Without a grace period interest runs on billed and new purchases for the d
     expect accepted;
     expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 3000;
     expect transfer CardLine "A1".available -> CardLine "A1".used : 3000;
+}
+
+// ---- penalty APR (Reg Z 1026.55(b)(4)) ----
+
+test "An active penalty APR replaces a lower rate in the interest and on the statement" scenario closeCycle {
+    use books;
+    // Same cycle as the first test, base 3,500,000 days-balance. Penalty 2900 bp > purchase 2000 bp:
+    // interest = 3,500,000 * 2900 / 3,650,000 = 2780.8 -> 2781. New balance 150000 + 2781 = 152781.
+    // Minimum = max(2500, 2781 + 1500) = 4281.
+    fake carddelinquency.findDelinquencyState returns { accountId = "A1"; penaltyStatus = ACTIVE }
+    given BillingAccount "A1" {
+        accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500;
+        graceRestored = false; lastCycleRevolved = true; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 100000; cyclePurchase = 50000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 100000; cyclePurchase = 50000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 50000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect transfer InterestIncome "INT".total -> CardBalance "A1".interest : 2781;
+    expect Statement "S-A1-2".aprPurchaseBp == 2900;
+    expect Statement "S-A1-2".aprCashBp == 3000;
+    expect Statement "S-A1-2".penaltyApplied == true;
+    expect Statement "S-A1-2".newBalance == 152781;
+    expect Statement "S-A1-2".minimumDue == 4281;
+}
+
+test "A penalty notice that has not taken effect leaves the contract rates" scenario closeCycle {
+    use books;
+    fake carddelinquency.findDelinquencyState returns { accountId = "A1"; penaltyStatus = NOTICE_SENT }
+    given BillingAccount "A1" {
+        accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500;
+        graceRestored = false; lastCycleRevolved = true; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 100000; cyclePurchase = 50000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 100000; cyclePurchase = 50000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 50000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect transfer InterestIncome "INT".total -> CardBalance "A1".interest : 1918;
+    expect Statement "S-A1-2".aprPurchaseBp == 2000;
+    expect Statement "S-A1-2".penaltyApplied == false;
+}
+
+test "Terms with a penalty APR above 100 percent are rejected" scenario configureBillingTerms {
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; effectiveFrom = "2026-01-01" };
+    request {
+        regulatoryLimits = { regimeCode = "US-REGZ" };
+        billingTerms = {
+            productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; penaltyAprBp = 10001; graceDays = 21;
+            minInterest = 100; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+            lateFeeFirst = 3200; lateFeeRepeat = 4300; returnedFeeFirst = 3200; returnedFeeRepeat = 4300; overLimitFee = 4300; annualFee = 0; cashFeeBp = 0; cashFeeMin = 0; transferFeeBp = 0; foreignFeeBp = 0
+        };
+        bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect rejected APR_OUT_OF_RANGE;
 }
 
 test "A product can set the minimum payment as a share of the whole balance" scenario closeCycle {
