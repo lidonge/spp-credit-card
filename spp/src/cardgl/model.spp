@@ -11,6 +11,8 @@ domain cardgl;
 // Read side: the daily summary, the trial balance and the balancing check are query services
 // mapped to SQL in APP (resources/mappers/cardgl.xml).
 
+const String REVERSAL_EVENT = "JOURNAL_REVERSED";
+
 Enum GlKind { ASSET, LIABILITY, INCOME, EXPENSE }
 
 Enum RejectionCode {
@@ -29,7 +31,12 @@ Enum RejectionCode {
     NO_ACTIVITY,
     DAY_NOT_BALANCED,
     BOOK_NOT_BALANCED,
-    ACCOUNT_OUT_OF_SYNC
+    ACCOUNT_OUT_OF_SYNC,
+    ORIGINAL_EVENT_REQUIRED,
+    ORIGINAL_EVENT_NOT_FOUND,
+    REVERSAL_EXISTS,
+    INVALID_REVERSAL,
+    SETTLEMENT_GL_MISMATCH
 }
 
 Entity GlAccount short glAccount, glAccounts {
@@ -47,14 +54,20 @@ Entity PostingRule {
     business("User who last maintained the rule") String maintainedBy;
 }
 
-Entity GlJournal {
+Entity GlJournal short glJournal, glJournals {
     business("Identifier of the card event, assigned by the source system; booked at most once") String eventId;
     business("Business day as YYYYMMDD") long businessDay;
     String eventType;
+    business("Journal event whose posting this reverses") String originalEventId;
     String debitCode;
     String creditCode;
     business("Amount in minor units, always positive") long amount;
     business("Reference of the source record, for example a transaction number") String sourceRef;
+}
+
+Entity GlReversal {
+    business("Identifier of the original journal event") String originalEventId;
+    business("Identifier of the reversing journal event") String eventId;
 }
 
 Entity GlDayClose {
@@ -103,6 +116,8 @@ atomic query summarizeDay(BookingDay, GlDailyBalance[]);
 
 atomic query trialBalanceLines(BookingDay, TrialLine[]);
 
+atomic query currentTrialLines(TrialLine[]);
+
 atomic query trialBalanceTotal(BookingDay, TrialTotal);
 
 atomic calculate computeDay(BookingDay) {
@@ -129,7 +144,7 @@ atomic check checkAccountAbsent(GlAccount) {
 }
 
 atomic check checkRule(PostingRule, RuleChange) {
-    require(postingRule.eventType != BLANK, RejectionCode.EVENT_TYPE_REQUIRED);
+    require(postingRule.eventType != BLANK && postingRule.eventType != REVERSAL_EVENT, RejectionCode.EVENT_TYPE_REQUIRED);
     require(ruleChange.debitCode != BLANK && ruleChange.creditCode != BLANK, RejectionCode.RULE_ACCOUNTS_REQUIRED);
     require(ruleChange.debitCode != ruleChange.creditCode, RejectionCode.RULE_ACCOUNTS_EQUAL);
 }
@@ -142,9 +157,13 @@ atomic calculate applyRuleChange(PostingRule, RuleChange) {
     postingRule.maintainedBy = ruleChange.maintainedBy;
 }
 
-atomic check checkEvent(GlJournal) {
+atomic check checkEventId(GlJournal) {
     require(glJournal.eventId != BLANK, RejectionCode.EVENT_ID_REQUIRED);
-    require(glJournal.eventType != BLANK, RejectionCode.EVENT_TYPE_REQUIRED);
+}
+
+atomic check checkEvent(GlJournal) {
+    require(glJournal.eventType != BLANK && glJournal.eventType != REVERSAL_EVENT, RejectionCode.EVENT_TYPE_REQUIRED);
+    require(glJournal.originalEventId == BLANK, RejectionCode.INVALID_REVERSAL);
     require(glJournal.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
 }
 
@@ -223,6 +242,17 @@ atomic check checkAccountsInSync(GlAccount[], TrialLine[]) {
             inSync = false;
         }
     }
+    for (TrialLine line : trialLines) {
+        boolean found = false;
+        for (GlAccount item : glAccounts) {
+            if (line.glCode == item.glCode) {
+                found = true;
+            }
+        }
+        if (!found) {
+            inSync = false;
+        }
+    }
     require(inSync, RejectionCode.ACCOUNT_OUT_OF_SYNC);
 }
 
@@ -251,6 +281,7 @@ Scenario serial maintainPostingRule(PostingRule, RuleChange) {
 }
 
 Scenario serial bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount[]) {
+    checkEventId;
     checkEvent;
     computeDay;
     stampJournalDay;
@@ -296,7 +327,8 @@ readonly Scenario serial verifyGlBalanced(BookingDay, TrialTotal, TrialLine[], G
     computeDay;
     trialBalanceTotal;
     checkBookBalanced;
-    trialBalanceLines;
+    currentTrialLines;
     findAllGlAccounts;
     checkAccountsInSync;
+    trialBalanceLines;
 }

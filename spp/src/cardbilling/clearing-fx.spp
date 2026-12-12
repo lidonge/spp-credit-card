@@ -1,0 +1,67 @@
+domain cardbilling;
+
+const long FX_RATE_SCALE = 1000000;
+const long FX_HALF_UNIT = 500000;
+const long MAX_MINOR_UNITS = 9223372036854775807;
+
+Contract FxQuote {
+    business("Card account receiving the transaction") String accountId;
+    business("Currency of the original transaction") String transactionCurrency;
+    business("Currency of the card account") String billingCurrency;
+    business("Original amount in the transaction currency's minor units") long sourceAmount;
+    business("Billing minor units per transaction minor unit, scaled by one million") long minorRatePpm;
+    business("Issuer-side amount for the clearing record, excluding fees") long billingAmount;
+    business("Foreign transaction fee in billing minor units") long foreignFee;
+    business("Converted amount before narrowing to a long") BigDecimal(38,0) converted;
+}
+
+take FxQuote as BillingAccount { mapsame; }
+take BillingAccount as BillingTerms { mapsame; }
+
+atomic check checkFxQuote(FxQuote) {
+    require(fxQuote.transactionCurrency != BLANK && fxQuote.billingCurrency != BLANK
+        && fxQuote.sourceAmount > 0, RejectionCode.INVALID_FX_QUOTE);
+    if (fxQuote.transactionCurrency == fxQuote.billingCurrency) {
+        require(fxQuote.minorRatePpm == 0 || fxQuote.minorRatePpm == FX_RATE_SCALE, RejectionCode.INVALID_FX_QUOTE);
+    } else {
+        require(fxQuote.minorRatePpm > 0, RejectionCode.INVALID_FX_QUOTE);
+    }
+}
+
+atomic calculate convertBillingAmount(FxQuote) {
+    fxQuote.converted = fxQuote.sourceAmount;
+    if (fxQuote.transactionCurrency != fxQuote.billingCurrency) {
+        fxQuote.converted = roundDown((fxQuote.sourceAmount * fxQuote.minorRatePpm + FX_HALF_UNIT) / FX_RATE_SCALE, 0);
+    }
+}
+
+atomic check checkConvertedAmount(FxQuote) {
+    require(fxQuote.converted > 0 && fxQuote.converted <= MAX_MINOR_UNITS, RejectionCode.BILLING_AMOUNT_OUT_OF_RANGE);
+}
+
+atomic calculate prepareForeignFee(FxQuote, FeeRequest) {
+    fxQuote.billingAmount = fxQuote.converted;
+    fxQuote.foreignFee = 0;
+    feeRequest.baseAmount = fxQuote.billingAmount;
+    feeRequest.feeType = FeeType.FOREIGN;
+}
+
+atomic calculate returnForeignFee(FxQuote, FeeRequest) {
+    fxQuote.foreignFee = feeRequest.feeAmount;
+}
+
+readonly Scenario serial quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, FeeRequest) {
+    checkFxQuote;
+    findBillingAccount by FxQuote;
+    identify(billingAccount);
+    convertBillingAmount;
+    checkConvertedAmount;
+    prepareForeignFee;
+    if (fxQuote.transactionCurrency != fxQuote.billingCurrency) {
+        findBillingTerms by BillingAccount;
+        identify(billingTerms);
+        checkAccountTerms;
+        computeForeignFee;
+        returnForeignFee;
+    }
+}

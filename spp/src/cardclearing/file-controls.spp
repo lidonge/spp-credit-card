@@ -1,0 +1,51 @@
+domain cardclearing;
+
+Contract FileControl {
+    business("Network that sent the file") String networkId;
+    business("File identifier within the network") String fileId;
+    long expectedCount;
+    business("Gross amount of all clearing lines, including rejected lines") long expectedGross;
+    long expectedPaid;
+    long expectedReceived;
+}
+
+Contract FileTotals {
+    long recordCount;
+    long grossAmount;
+    long rejectedCount;
+    long paidAmount;
+    long receivedAmount;
+}
+
+atomic query sumClearingFile(FileControl, FileTotals);
+atomic query sumSettlementFile(FileControl, FileTotals);
+
+atomic check checkFileReference(FileControl) {
+    require(fileControl.networkId != BLANK && fileControl.fileId != BLANK, RejectionCode.FILE_REFERENCE_REQUIRED);
+    require(fileControl.expectedCount > 0, RejectionCode.FILE_TOTAL_INVALID);
+}
+
+atomic check checkClearingControl(FileControl, FileTotals) {
+    require(fileControl.expectedGross > 0, RejectionCode.FILE_TOTAL_INVALID);
+    require(fileControl.expectedCount == fileTotals.recordCount
+        && fileControl.expectedGross == fileTotals.grossAmount, RejectionCode.FILE_CONTROL_MISMATCH);
+}
+
+atomic check checkSettlementControl(FileControl, FileTotals) {
+    require(fileControl.expectedPaid >= 0 && fileControl.expectedReceived >= 0, RejectionCode.FILE_TOTAL_INVALID);
+    require(fileControl.expectedCount == fileTotals.recordCount
+        && fileControl.expectedPaid == fileTotals.paidAmount
+        && fileControl.expectedReceived == fileTotals.receivedAmount, RejectionCode.FILE_CONTROL_MISMATCH);
+}
+
+readonly Scenario serial verifyClearingFile(FileControl, FileTotals) {
+    checkFileReference;
+    sumClearingFile;
+    checkClearingControl;
+}
+
+readonly Scenario serial verifySettlementFile(FileControl, FileTotals) {
+    checkFileReference;
+    sumSettlementFile;
+    checkSettlementControl;
+}

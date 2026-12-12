@@ -12,4 +12,26 @@
     order by outcome
   </select>
 
+  <select id="reversalHistory" resultType="result">
+    select networkId, recordRef, originalRef, recordType, cardNumber, accountId, amount, outcome
+    from CLEARING_RECORD
+    where networkId = #{reversalOf.networkId}
+      and (recordRef = #{reversalOf.recordRef} or originalRef = #{reversalOf.recordRef})
+  </select>
+
+  <select id="clearingControl" resultType="result">
+    select count(*) as recordCount, coalesce(sum(amount), 0) as grossAmount,
+           count(case when outcome = 'REJECTED' then 1 end) as rejectedCount
+    from CLEARING_RECORD
+    where networkId = #{fileControl.networkId} and fileId = #{fileControl.fileId}
+  </select>
+
+  <select id="settlementControl" resultType="result">
+    select count(*) as recordCount,
+           coalesce(sum(case when direction = 'PAY_NETWORK' then amount end), 0) as paidAmount,
+           coalesce(sum(case when direction = 'RECEIVE_FROM_NETWORK' then amount end), 0) as receivedAmount
+    from SETTLEMENT_RECORD
+    where networkId = #{fileControl.networkId} and fileId = #{fileControl.fileId}
+  </select>
+
 </mapper>

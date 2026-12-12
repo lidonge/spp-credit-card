@@ -5,6 +5,10 @@ domain cardgl;
 application cardglapp {
     environment testing {
         deploy cardgl;
+        deploy cardledger;
+        deploy cardaccount;
+        deploy cardauth;
+        deploy carddevice;
         transactions {
             mode: LOCAL;
             resource: cardDb;
@@ -21,6 +25,11 @@ header responseContext {
     String status(Default = "OK");
 }
 
+play NetworkSettlement by cardledger.NetworkSettlement {
+    networkId = networkId;
+    position = position;
+}
+
 tables entities {
     table GL_ACCOUNT(GlAccount) {
         primarykey(GlAccount.glCode);
@@ -31,6 +40,9 @@ tables entities {
     table GL_JOURNAL(GlJournal) {
         primarykey(GlJournal.eventId);
         index byDay(GlJournal.businessDay);
+    }
+    table GL_REVERSAL(GlReversal) {
+        primarykey(GlReversal.originalEventId);
     }
     table GL_DAY_CLOSE(GlDayClose) {
         primarykey(GlDayClose.businessDay);
@@ -45,6 +57,8 @@ scope {
         repository glAccounts using records findAllGlAccounts;
         query glDailyBalances using mybatis "mappers/cardgl.xml#daySummary" summarizeDay;
         query trialLines using mybatis "mappers/cardgl.xml#trialBalance" trialBalanceLines;
+        repository glJournals where (eventId == glReversal.originalEventId) using records findOriginalJournal;
+        query trialLines using mybatis "mappers/cardgl.xml#currentTrialBalance" currentTrialLines;
         query trialTotal using mybatis "mappers/cardgl.xml#trialTotal" trialBalanceTotal;
     }
 }

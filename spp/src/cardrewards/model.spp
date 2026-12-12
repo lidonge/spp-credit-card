@@ -33,7 +33,10 @@ Enum RejectionCode {
     INSUFFICIENT_POINTS,
     BALANCE_BELOW_CREDIT,
     REDEMPTION_EXISTS,
-    NOTHING_TO_EXPIRE
+    NOTHING_TO_EXPIRE,
+    AWARD_CODE_REQUIRED,
+    AWARD_UNAVAILABLE,
+    REDEMPTION_DATE_REQUIRED
 }
 
 Role CardBalance;
@@ -96,7 +99,10 @@ Entity RewardRedemption {
     long points;
     business("Statement credit given, minor units") long credit;
     Date redeemedOn;
+    business("Catalogue award code, blank for a statement credit") String awardCode;
 }
+
+take RewardRedemption as PointsBalance { mapsame; }
 
 take RewardRedemption as CardBalance { mapsame; }
 take RewardRedemption as CardLine { mapsame; }
@@ -146,6 +152,7 @@ Contract EarnRate {
 atomic query findRulesOfProduct(RewardRule, RewardRule[]);
 
 atomic query findLotsOfAccount(RewardLot, RewardLot[]);
+atomic query findRedemptionLots(RewardRedemption, RewardLot[]);
 
 atomic check checkProgram(RewardProgram, ProgramChange) {
     require(rewardProgram.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
@@ -297,6 +304,7 @@ atomic calculate prepareClaw(PointsReversal, PointsMove) {
 
 atomic check checkRedemption(RewardRedemption, PointsBalance, RewardProgram) {
     require(rewardRedemption.redemptionId != BLANK, RejectionCode.TXN_ID_REQUIRED);
+    require(rewardRedemption.redeemedOn != null, RejectionCode.REDEMPTION_DATE_REQUIRED);
     require(rewardRedemption.points > 0, RejectionCode.POINTS_NOT_POSITIVE);
     require(rewardRedemption.points >= rewardProgram.minRedeem, RejectionCode.BELOW_MINIMUM_REDEMPTION);
     require(pointsBalance.points >= rewardRedemption.points, RejectionCode.INSUFFICIENT_POINTS);
@@ -307,13 +315,17 @@ atomic check checkRedemptionAbsent(RewardRedemption) {
     require(!rewardRedemption, RejectionCode.REDEMPTION_EXISTS);
 }
 
-// Statement credit = floor(points * value of 100 points / 100). The oldest lots are used first.
-atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], PointsMove) {
+atomic calculate priceStatementCredit(RewardRedemption, RewardProgram) {
+    rewardRedemption.awardCode = BLANK;
     rewardRedemption.credit = roundDown(rewardRedemption.points * rewardProgram.minorPer100Points / 100, 0);
-    pointsMove.points = rewardRedemption.points;
+}
+
+atomic calculate allocateRedemptionLots(RewardRedemption, RewardLot[], PointsMove) {
+    Date day = rewardRedemption.redeemedOn;
+    long asOf = day.year * 10000 + day.month * 100 + day.day;
     long need = rewardRedemption.points;
     for (RewardLot item : rewardLots) {
-        if (item.status == LotStatus.OPEN && need > 0) {
+        if (item.status == LotStatus.OPEN && item.expiryDay > asOf && need > 0) {
             long piece = min(item.remaining, need);
             item.remaining = item.remaining - piece;
             need = need - piece;
@@ -322,6 +334,11 @@ atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], Po
             }
         }
     }
+    pointsMove.points = rewardRedemption.points - need;
+}
+
+atomic check checkLotsCoverRedemption(RewardRedemption, PointsMove) {
+    require(rewardRedemption.points == pointsMove.points, RejectionCode.INSUFFICIENT_POINTS);
 }
 
 atomic check checkCreditCovered(RewardRedemption, CardBalance) {
@@ -464,7 +481,7 @@ Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBal
         RewardsExpense, CardBalance, CardLine, PointsMove) {
     findRewardRedemption;
     checkRedemptionAbsent;
-    findPointsBalance;
+    findPointsBalance by RewardRedemption;
     identify(pointsBalance);
     findPointsPool;
     identify(pointsPool);
@@ -477,8 +494,10 @@ Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBal
     findCardLine by RewardRedemption;
     identify(cardLine);
     checkRedemption;
-    findLotsOfAccount;
-    planRedemption;
+    findRedemptionLots;
+    allocateRedemptionLots;
+    checkLotsCoverRedemption;
+    priceStatementCredit;
     checkCreditCovered;
     transaction {
         insertRewardRedemption;

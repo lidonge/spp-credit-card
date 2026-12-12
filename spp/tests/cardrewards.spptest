@@ -360,3 +360,76 @@ test "The rewards expense book is opened once" scenario openRewardsExpense {
     request { rewardsExpense = { expenseId = "E2" }; poolOpening = { openedOn = "2026-12-02" } }
     expect rejected EXPENSE_EXISTS;
 }
+
+test "Catalogue maintenance sets and changes a product's point price" scenario maintainRewardAward {
+    request { rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 600; enabled = true } }
+    expect accepted;
+    request { rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 700; enabled = false } }
+    expect accepted;
+    request { rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 0; enabled = true } }
+    expect rejected POINTS_NOT_POSITIVE;
+}
+
+test "Catalogue redemption takes eligible oldest lots at the configured price exactly once" scenario redeemRewardAward {
+    use earnedDining;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T2"; categoryCode = "5812"; amount = 20000 };
+        earnEvent = { earnedOn = "2026-12-06" };
+        pointsBalance = { accountId = "A1" }; pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" }; rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request maintainRewardAward {
+        rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 600; enabled = true }
+    }
+    expect accepted;
+    request {
+        rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2026-12-20";
+            awardCode = "BAG"; points = 1; credit = 999 };
+        pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 600;
+    expect RewardRedemption "AW1".credit == 0;
+    expect RewardRedemption "AW1".awardCode == "BAG";
+    expect PointsBalance "A1".points == 370;
+    request {
+        rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2026-12-20"; awardCode = "BAG" };
+        pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
+    }
+    expect rejected REDEMPTION_EXISTS;
+    request listRewardLots { rewardLot = { accountId = "A1" } }
+    expect accepted;
+    expect reply.rewardLots[0].remaining == 0;
+    expect reply.rewardLots[1].remaining == 370;
+}
+
+test "Catalogue redemption rejects expired points and unavailable awards without debiting points" scenario redeemRewardAward {
+    use earnedDining;
+    request maintainRewardAward {
+        rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 500; enabled = false }
+    }
+    expect accepted;
+    request {
+        rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2026-12-20"; awardCode = "BAG" };
+        pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
+    }
+    expect rejected AWARD_UNAVAILABLE;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T2"; categoryCode = "5812"; amount = 20000 };
+        earnEvent = { earnedOn = "2026-12-06" };
+        pointsBalance = { accountId = "A1" }; pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" }; rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request maintainRewardAward {
+        rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 600; enabled = true }
+    }
+    expect accepted;
+    request {
+        rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2027-12-06"; awardCode = "BAG" };
+        pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
+    }
+    expect rejected INSUFFICIENT_POINTS;
+    expect PointsBalance "A1".points == 970;
+}

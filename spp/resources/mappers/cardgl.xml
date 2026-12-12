@@ -50,4 +50,15 @@
     ) accounts
   </select>
 
+  <select id="currentTrialBalance" resultType="result">
+    select glCode, sum(debitAmount) - sum(creditAmount) as balance
+    from (
+      select debitCode as glCode, amount as debitAmount, 0 as creditAmount from GL_JOURNAL
+      union all
+      select creditCode as glCode, 0 as debitAmount, amount as creditAmount from GL_JOURNAL
+    ) legs
+    group by glCode
+    order by glCode
+  </select>
+
 </mapper>
