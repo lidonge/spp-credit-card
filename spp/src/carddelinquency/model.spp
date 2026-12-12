@@ -13,6 +13,7 @@ Enum PlanStatus { ACTIVE, COMPLETED, DEFAULTED, REAGED }
 const int INSTALLMENT_DAYS = 30;
 const int MIN_WORKOUT_INSTALLMENTS = 3;
 const int REAGE_INTERVAL_DAYS = 365;
+const int PENALTY_REVIEW_MONTHS = 6;
 
 Enum RejectionCode {
     ACCOUNT_ID_REQUIRED,
@@ -40,7 +41,9 @@ Enum RejectionCode {
     INVALID_AGENCY_PLACEMENT,
     AGENCY_ALREADY_ASSIGNED,
     CONTACT_NOT_DUE,
-    CONTACT_DELIVERY_REQUIRED
+    CONTACT_DELIVERY_REQUIRED,
+    PENALTY_NOT_ACTIVE,
+    REVIEW_DETAILS_REQUIRED
 }
 
 // Ageing facts of the account as of the run day, derived from the statements of cardbilling and the payments of
@@ -105,6 +108,8 @@ Entity DelinquencyState {
     business("Number of penalty APR notices sent to the account so far") long penaltyNoticeNo;
     business("Consecutive minimum payments received on time since the penalty APR took effect") long onTimeCount;
     business("Number of the latest statement already counted for the cure rule") long lastCountedCycle;
+    business("Day the next review of the penalty APR is due while it is active, six months after the rate took effect or the last review, Reg Z 1026.59(a)") Date nextReviewOn;
+    business("Reviews of the penalty APR done so far") long reviewCount;
     business("Total written off") long chargedOffTotal;
     business("Total recovered after charge-off") long recoveredTotal;
     long recoveryCount;
@@ -131,6 +136,24 @@ Entity PenaltyNotice {
     business("Notice number for the account") long noticeNo;
     Date sentOn;
     Date effectiveOn;
+}
+
+// One review of an active penalty APR (1026.59): reviewedOn against dueOn, the outcome and the evidence of the evaluation.
+Entity PenaltyReview {
+    business("Card account number") String accountId;
+    business("Review number for the account") long reviewNo;
+    Date reviewedOn;
+    business("Day the review was due") Date dueOn;
+    business("The factors still justify the penalty APR; false ends it") boolean justified;
+    business("The review was done after its due date") boolean late;
+    business("Record of the factors evaluated") String evaluationReference;
+}
+
+Contract PenaltyReviewRun {
+    business("Day the review is done, or the day the due check is run") Date reviewedOn;
+    boolean justified;
+    business("Record of the factors evaluated") String evaluationReference;
+    boolean due;
 }
 
 Entity StageEvent {
@@ -388,6 +411,7 @@ atomic calculate assessPenalty(DelinquencyState, AgeingInput, AgeingPolicy, Agei
         if (delinquencyState.onTimeCount >= cureCount) {
             delinquencyState.penaltyStatus = PenaltyStatus.NONE;
             delinquencyState.onTimeCount = 0;
+            delinquencyState.nextReviewOn = null;
             ageingRun.penaltyCured = true;
         }
     } else if (delinquencyState.penaltyStatus == PenaltyStatus.NOTICE_SENT) {
@@ -397,6 +421,7 @@ atomic calculate assessPenalty(DelinquencyState, AgeingInput, AgeingPolicy, Agei
         } else if (penaltyNotice && penaltyNotice.effectiveOn <= ageingRun.asOf) {
             delinquencyState.penaltyStatus = PenaltyStatus.ACTIVE;
             delinquencyState.onTimeCount = 0;
+            delinquencyState.nextReviewOn = penaltyNotice.effectiveOn + PENALTY_REVIEW_MONTHS months;
             ageingRun.penaltyActivated = true;
         }
     } else if (delinquencyState.dpd > penaltyDays) {
@@ -873,4 +898,51 @@ Scenario recordDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccou
     checkContactDelivery;
     stampContactDelivery;
     transaction { insertDelinquencyContact; }
+}
+
+// Reg Z 1026.59: while a penalty APR is in effect it is reviewed at least every six months. When the factors no longer
+// justify it, the rate is reduced; it is ended at once here, which is within the 45 days the rule allows.
+atomic check checkPenaltyReview(DelinquencyState, PenaltyReviewRun) {
+    require(delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE, RejectionCode.PENALTY_NOT_ACTIVE);
+    require(penaltyReviewRun.reviewedOn != null && penaltyReviewRun.evaluationReference != BLANK, RejectionCode.REVIEW_DETAILS_REQUIRED);
+}
+
+atomic calculate applyPenaltyReview(DelinquencyState, PenaltyReviewRun, PenaltyReview) {
+    delinquencyState.reviewCount += 1;
+    penaltyReview.accountId = delinquencyState.accountId;
+    penaltyReview.reviewNo = delinquencyState.reviewCount;
+    penaltyReview.reviewedOn = penaltyReviewRun.reviewedOn;
+    penaltyReview.dueOn = delinquencyState.nextReviewOn;
+    penaltyReview.justified = penaltyReviewRun.justified;
+    penaltyReview.late = penaltyReviewRun.reviewedOn > delinquencyState.nextReviewOn;
+    penaltyReview.evaluationReference = penaltyReviewRun.evaluationReference;
+    if (penaltyReviewRun.justified) {
+        delinquencyState.nextReviewOn = penaltyReviewRun.reviewedOn + PENALTY_REVIEW_MONTHS months;
+    } else {
+        delinquencyState.penaltyStatus = PenaltyStatus.NONE;
+        delinquencyState.onTimeCount = 0;
+        delinquencyState.nextReviewOn = null;
+    }
+}
+
+atomic calculate planPenaltyReviewDue(DelinquencyState, PenaltyReviewRun) {
+    penaltyReviewRun.due = delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE && delinquencyState.nextReviewOn != null
+        && penaltyReviewRun.reviewedOn >= delinquencyState.nextReviewOn;
+}
+
+Scenario reviewPenaltyApr(DelinquencyState, PenaltyReviewRun, PenaltyReview) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    checkPenaltyReview;
+    applyPenaltyReview;
+    transaction {
+        insertPenaltyReview;
+        updateDelinquencyState;
+    }
+}
+
+readonly Scenario planPenaltyReview(DelinquencyState, PenaltyReviewRun) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    planPenaltyReviewDue;
 }
