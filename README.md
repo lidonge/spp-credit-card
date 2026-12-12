@@ -12,8 +12,9 @@ step with the code.
 
 ## Status
 
-Phases P1 to P3: thirteen domains (core account, card, authorization and posting; billing, payment,
-dispute, delinquency, rewards, clearing and general ledger; fees, card replacement and autopay) with 82
+Phases P1 to P5: sixteen domain packages under `spp/src` (account, card, authorization, posting,
+billing, payment, dispute, delinquency and collections, rewards, clearing, general ledger, autopay,
+product terms, device, secured cards, stand-in limits and adapter contracts) with 111
 scenarios and 269 native S++ tests, built and run in CI against the public
 [S++ Basic SDK](https://github.com/lidonge/spp-basic) (`scripts/build-test.sh`). Cross-domain reads are
 faked per domain in the tests; the card lifecycle journey is ONE real cross-domain test across the
