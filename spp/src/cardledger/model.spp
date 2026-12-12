@@ -562,30 +562,47 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     findPaymentAccount by cardTransaction;
     planPosting;
     stampPosting;
-    transaction {
-        insertCardTransaction;
-        if (cardTransaction.status == TxnStatus.POSTED) {
+    if (cardTransaction.status == TxnStatus.POSTED) {
+        if (paymentAccount) {
+            touchAllocationOrder;
+        }
+        if (postingPlan.matched) {
+            markHoldMatched;
+        }
+    }
+    if (cardTransaction.status != TxnStatus.POSTED) {
+        transaction {
+            insertCardTransaction;
+        }
+    } else if (postingPlan.fromAvailable == 0) {
+        transaction {
+            insertCardTransaction;
             if (paymentAccount) {
-                touchAllocationOrder;
                 updatePaymentAccount;
             }
             if (postingPlan.matched) {
-                markHoldMatched;
                 updatePendingAuthorization;
             }
-            if (postingPlan.fromAvailable == 0) {
-                bookPosting bounds {
-                    cardLine.held: [0, null];
-                    cardLine.available: [null, null];
-                    networkSettlement.position: [null, null];
-                };
-            } else {
-                bookPosting bounds {
-                    cardLine.held: [0, null];
-                    cardLine.available: [0, null];
-                    networkSettlement.position: [null, null];
-                };
+            bookPosting bounds {
+                cardLine.held: [0, null];
+                cardLine.available: [null, null];
+                networkSettlement.position: [null, null];
+            };
+        }
+    } else {
+        transaction {
+            insertCardTransaction;
+            if (paymentAccount) {
+                updatePaymentAccount;
             }
+            if (postingPlan.matched) {
+                updatePendingAuthorization;
+            }
+            bookPosting bounds {
+                cardLine.held: [0, null];
+                cardLine.available: [0, null];
+                networkSettlement.position: [null, null];
+            };
         }
     }
 }
@@ -603,9 +620,11 @@ Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance,
     findNetworkSettlement;
     identify(networkSettlement);
     prepareMerchantCredit;
+    if (paymentAccount) {
+        recordCreditSurplus;
+    }
     transaction {
         if (paymentAccount) {
-            recordCreditSurplus;
             updatePaymentAccount;
         }
         insertCardTransaction;
@@ -640,25 +659,27 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
         findNetworkSettlement;
     }
     identify(networkSettlement);
+    findPaymentAccount by cardTransaction;
+    findCardBalance by cardTransaction;
+    identify(cardBalance);
+    findBillingAccount by cardTransaction;
+    planReversal;
+    if (postingPlan.matched) {
+        findPendingAuthorization by cardTransaction;
+        checkMatchedHold;
+        markHoldOpen;
+    }
+    findReplayPayments;
+    replayAllocations;
+    finishReversal;
+    if (paymentAccount) {
+        recordReplayCredit;
+    }
     transaction {
-        findPaymentAccount by cardTransaction;
-        findCardBalance by cardTransaction;
-        identify(cardBalance);
-        findBillingAccount by cardTransaction;
-        planReversal;
-        if (postingPlan.matched) {
-            findPendingAuthorization by cardTransaction;
-            checkMatchedHold;
-            markHoldOpen;
-        }
-        findReplayPayments;
-        replayAllocations;
-        finishReversal;
         if (payments.length > 0) {
             storeReplayPayments;
         }
         if (paymentAccount) {
-            recordReplayCredit;
             updatePaymentAccount;
         }
         if (postingPlan.matched) {
