@@ -70,12 +70,12 @@ and that no bounded position went negative.
 | CreditCheck | Open-to-buy = available credit line (limit minus posted balance minus holds); cash sub-limit | CD COPAUA0C; SD (cash sub-limit) | built | P1 |
 | DeviceCheck | Card status, expiry date, card-to-account link | CD CBTRN02C (expiry, card reference), COCRDUPC (status) | built | P1 |
 | FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | built | P1 |
-| FraudCheck | Fraud scoring | external scoring engine | out (adapter) | P5 |
+| FraudCheck | Fraud scoring | external scoring engine | out (typed interface `cardadapters.scoreFraud`) | P5 |
 | Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built | P1 |
 | Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | built | P1 |
 | Authorization | Over-limit authorization only with cardholder opt-in | RZ §1026.56 | design | P3 |
-| StandIn | Stand-in limits when the issuer host is unavailable | SD | design | P5 |
-| Authentication | PIN, CVV, 3-D Secure verification | HSM / ACS | out (adapter) | P5 |
+| StandIn | Stand-in limits when the issuer host is unavailable | SD | built (`cardstandin` purchase caps per transaction and per account/day, durable decisions by authorization identifier). External stand-in advice has a typed interface in `cardadapters`. | P5 |
+| Authentication | PIN, CVV, 3-D Secure verification | HSM / ACS | out (typed interface `cardadapters.verifyCardholder`, opaque credential references) | P5 |
 
 ### Card Transaction Tracking (BIAN 13.0 CR `CreditCardPositionLog`, BQ `CardTransactionEvent`)
 
@@ -102,7 +102,7 @@ and that no bounded position went negative.
 | Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | implemented (cardbilling) | P2 |
 | Interest | Grace period: no interest on purchases if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | implemented (cardbilling) | P2 |
 | Interest | APR increase limits, penalty APR after 60 days delinquent, 6-month reevaluation | RZ §1026.55, §1026.59 | built for the penalty APR status (trigger above 60 days, notice and effective date, cure after 6 on-time payments, in `carddelinquency`); applying the rate and the other limits stay design | P3 |
-| Interest | Overdraft-style interest for a secured or quasi-credit variant | LR | design | P5 |
+| Interest | Overdraft-style interest for a secured or quasi-credit variant | LR; SD | built (`cardsecured.assessOverdraftInterest` assesses negative end-of-day funding balances once per calendar month and books interest on the card balance and credit line) | P5 |
 | Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / implemented (cycle, cardbilling) | P2 |
 | Billing | Due date at least 21 days after statement delivery; same day each month; non-business-day rule | RZ §1026.5(b)(2)(ii), §1026.7(b)(11), §1026.10(d) | implemented (cardbilling): 21-day minimum checked in the terms, due date = statement date + grace days; same-day-each-month and non-business-day rule open | P2 |
 | Billing | Minimum payment: greater of a floor or interest + fees + 1% of principal, capped at balance; minimum-payment warning figures | SD; RZ §1026.7(b)(12) | implemented (cardbilling); minimum-payment warning figures open | P2 |
@@ -120,9 +120,9 @@ and that no bounded position went negative.
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
 | Administration / DeviceAssignment | Issue, renew, replace a card; PAN with Luhn check digit; expiry. `replaceCard`: new number, next sequence, link to the old number (old card retired to `REPLACED` in the same transaction through its played role, see sdk-notes G1) | SD | built | P1 / P3 |
-| Administration / PasswordAssignment | PIN assignment | HSM | out (adapter) | P5 |
+| Administration / PasswordAssignment | PIN assignment | HSM | out (typed interface `cardadapters.assignPin`) | P5 |
 | Tracking / InternalNotification | Lost, stolen, blocked, replaced status (`reportCardStatus`) and its effect on authorization (only an active card is approved) | CD COCRDUPC (status flag); SD | built | P3 |
-| Tracking / ExternalReport | Card status report to network or bureau | network specific | out (adapter) | P5 |
+| Tracking / ExternalReport | Card status report to network or bureau | network specific | out (typed interface `cardadapters.reportExternalCardStatus`) | P5 |
 
 ### Card Case (CR `CardCaseProcedure`)
 
@@ -174,8 +174,8 @@ and that no bounded position went negative.
 | Correspondence (`CorrespondenceOperatingSession`) | Statement and notice rendering (Outbound) | CD CBSTM03A, CBSTM03B; RZ §1026.9 | translated (statement) / design (notices) | P2 / P3 |
 | Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | General-ledger postings for card events (accrual basis), daily summary and trial balance as SQL queries, balancing check; cash basis not built ([notes](p2-rewards-gl-clearing.md)) | FN `fineract-accounting` (journal-entry rules); SD | built (accrual) | P4 |
 | Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account (`cardautopay`): minimum, statement balance or fixed amount capped at the balance, once per statement, suspended after two returned payments; the plan feeds `cardpayment.applyPayment` | SD | built | P3 |
-| Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (hook only) | P5 |
-| Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (adapter) | P5 |
+| Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (typed interface `cardadapters.assessApplicant` returns eligibility and a proposed limit) | P5 |
+| Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (typed interfaces `cardadapters.scoreFraud` and `cardadapters.submitFraudCase`) | P5 |
 | Party Authentication, Customer Access Entitlement | Operator sign-on and user administration (back office) | CD COSGN00C, COUSR00C to COUSR03C, COADM01C, COMEN01C | translated (demo only) | P1 |
 
 ### Out of scope (acquirer side and network operation)

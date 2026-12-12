@@ -108,3 +108,22 @@ Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing req
 that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads
 the field. Expected: an unset `long` or `int` reads as 0 like an unset `boolean` reads as false, or a compile warning that
 lists the requests missing the field. Workaround: the three configuration tests now set the new terms to 0.
+
+## Public Basic main rejects the platform's pre-A-369 syntax
+
+Reproduced on Basic `b0fe660e` with an untouched archive of platform `2fb8f63`:
+
+    java -jar "$BASIC_CLI_JAR" check --source spp/src --environment testing
+
+Compilation stops at `cardaccount/model.spp` in `Scenario serial openIssuerPool` with `SPP legacy syntax`.
+A minimal example is `Scenario serial example() { }`, which the SDK now expects to begin with `Scenario example`.
+Use the public pre-A-369 revision `b1876a01` for this branch's build while the platform sources await a coordinated migration.
+
+## Basic validates JDBC submission scopes across separate applications
+
+On `b1876a01`, add a second LOCAL application with a single JDBC-backed domain to the same source tree,
+then give the second application's PHY a different datasource URL. Run the same `check` command above.
+Validation reports `localJdbc services declare different database/schema submission scopes` even when the
+applications have no calls between them and each application uses one database. Changing the logical
+resource name gives the same result. Keep matching PHY defaults in the joint build and supply
+`cardplatform.url` separately when deploying the stand-in application on its own process.
