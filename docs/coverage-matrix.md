@@ -148,7 +148,7 @@ and that no bounded position went negative.
 
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day from `AgeingInput` facts passed with the request (`carddelinquency`); deriving them from billing statements and applied payments is not built | LR; SD | built (facts derivation open) | P3 |
+| Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day, derived from the statement history (`cardbilling.statementsOf`) and the payments (`cardpayment.paymentsOf`), no ageing facts in the request (`carddelinquency`) | LR; SD | built | P3 |
 | Delinquent / Contact | Notices at 10, 30 and 90 days past the oldest unpaid minimum. One delivery record per due date and milestone | SD | built (`carddelinquency`) | P3 |
 | Delinquent / Payment | Payment arrangements while delinquent | SD | built (`openCollectionPlan`, posted installments, missed-payment default) | P5 |
 | Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off; one update writes every billed bucket to the owned `ChargeOffLoss` and returns the line to the issuer pool | FN `LoanChargeOffBehaviour`; SD | built (charge-off closes the active plan and records the loss-book link for recoveries) | P5 |

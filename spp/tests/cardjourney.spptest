@@ -9,6 +9,7 @@ application cardplatform;
 //  3 cardbilling annual fee 30000                   8 cardbilling due date: late fee 3000
 //  4 cardauth authorize 40000 (hold)                9 carddevice replace the lost card, cardauth declines the old one
 //  5 cardledger post T1 (from the hold), T2         10 carddispute dispute of T2 (25000)
+//  11 carddelinquency age the account from S1 and P1: 20 days past due
 // Credit line invariant after every step: available + held + used = 500000.
 test "Card lifecycle journey across the platform domains" scenario openIssuerPool {
     // ---- books and positions the platform needs before the first customer ----
@@ -218,4 +219,15 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect CardLine "A1".used == 63000;
     expect CardLine "A1".available == 436000;
     expect CardLine "A1".held == 1000;
+
+    // ---- step 11: the account is aged from the real statement S1 and payment P1 (no ageing input in the request) ----
+    request carddelinquency.ageAccount {
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-14" };
+        ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 }
+    }
+    // the minimum of S1 (30650, due 2027-01-25) was not met by the 10000 received: 20 days past due
+    expect accepted;
+    expect DelinquencyState "A1".dpd == 20;
+    expect DelinquencyState "A1".stage == EARLY;
+    expect DelinquencyState "A1".lastCountedCycle == 1;
 }

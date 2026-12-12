@@ -58,5 +58,6 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        repository statements where (accountId == billingAccount.accountId) using records statementsOf;
     }
 }
