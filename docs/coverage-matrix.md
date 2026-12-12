@@ -87,8 +87,8 @@ and that no bounded position went negative.
 | CardTransactionEvent | Transaction journal: list, view, manual add | CD COTRN00C, COTRN01C, COTRN02C | translated | P1 |
 | CardTransactionEvent | Transaction types and categories maintenance | CD COTRTLIC, COTRTUPC | built | P1 |
 | CardTransactionEvent | Transaction reports by period | CD CBTRN03C, CORPT00C | translated | P2 |
-| CardTransactionEvent | Reverse a posted transaction (exact reverse transfers) and re-run later allocations | FN `ReprocessLoanTransactionsService`, `LoanRepaymentChargebackCommandHandler`; SD | port | P2 |
-| CardTransactionEvent | Merchant credit (refund) | SD | design | P2 |
+| CardTransactionEvent | Reverse a posted transaction (exact reverse transfers) and re-run later allocations | FN `ReprocessLoanTransactionsService`, `LoanRepaymentChargebackCommandHandler`; SD | built (cardledger and cardpayment): reverse the original legs and replay later allocations in receipt order | P2 |
+| CardTransactionEvent | Merchant credit (refund) | SD | built (cardledger): open then billed principal in the selected segment, with surplus to the cardholder credit balance | P2 |
 
 ### Credit Card (CR `CreditCardFacility`)
 
@@ -97,10 +97,10 @@ and that no bounded position went negative.
 | (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built | P1 |
 | (CR) | Account lifecycle: open, activate, freeze, close (`changeAccountStatus`, `cardaccount`); reopen not built | LR; SD | built | P1 / P3 |
 | (CR) | Credit limit increase and decrease, drawn from or returned to the issuer pool (`changeCreditLimit`); the notice for a decrease is not built | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | built | P3 |
-| CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
+| CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | built (cardproduct, cardledger, cardbilling and cardpayment) | P2 |
 | Interest | Monthly interest per category balance and disclosure group (baseline) | CD CBACT04C | translated | P2 |
 | Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | implemented (cardbilling) | P2 |
-| Interest | Grace period: no interest on purchases if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | implemented (cardbilling) | P2 |
+| Interest | Grace period: no interest on grace-eligible segments if the previous statement balance is paid in full by the due date; no double-cycle billing; partial-payment rule | RZ §1026.5(b)(2)(ii), §1026.54 | implemented (cardbilling) | P2 |
 | Interest | APR increase limits, penalty APR after 60 days delinquent, 6-month reevaluation | RZ §1026.55, §1026.59 | built for the penalty APR status (trigger above 60 days, notice and effective date, cure after 6 on-time payments, in `carddelinquency`); applying the rate and the other limits stay design | P3 |
 | Interest | Overdraft-style interest for a secured or quasi-credit variant | LR | design | P5 |
 | Billing | Statement cycle close: cycle buckets to statement buckets, statement balance, due date | CD CBSTM03A, CBSTM03B; RZ §1026.7 | translated (layout) / implemented (cycle, cardbilling) | P2 |
@@ -108,7 +108,7 @@ and that no bounded position went negative.
 | Billing | Minimum payment: greater of a floor or interest + fees + 1% of principal, capped at balance; minimum-payment warning figures | SD; RZ §1026.7(b)(12) | implemented (cardbilling); minimum-payment warning figures open | P2 |
 | CardPayment | Bill payment of the outstanding balance (`payBalance`, domain `cardpayment`) | CD COBIL00C | built | P2 |
 | Repayment | Payment allocation (`applyPayment`, domain `cardpayment`): minimum lowest APR first; excess to highest-APR balance first; billed before open cycle; overpayment to credit balance; credit line restored; returned payment reverses the transfers. Deferred-interest exception not built | RZ §1026.53; FN `LoanPaymentAllocationRule`, `AdvancedPaymentScheduleTransactionProcessor` | built | P2 |
-| Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | design | P2 |
+| Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | built (cardpayment): credited date and on-time statement tally, with an in-person branch close exception | P2 |
 | Repayment | Credit balance refund on request, and automatic refund after six months (`refundCreditBalance`, domain `cardpayment`) | RZ §1026.11 | built | P2 |
 | Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | implemented (cardbilling), early in P2: late, returned-payment and over-limit fee | P3 |
 | Charge | First-year fee cap (25% of the initial credit limit, `RegulatoryLimits.firstYearFeeCapBp`), applied to the annual fee in the first twelve cycles | RZ §1026.52(a) | built (`cardbilling`, P3 step) | P3 |

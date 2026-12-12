@@ -10,6 +10,10 @@ header responseContext {
 }
 
 bind updatePendingAuthorization to cardauth.updatePendingAuthorization;
+bind findReplayPayments to cardpayment.findReplayPayments;
+bind replayAllocations to cardpayment.replayAllocations;
+bind storeReplayPayments to cardpayment.storeReplayPayments;
+bind updatePaymentAccount to cardpayment.updatePaymentAccount;
 
 play CardLine by cardaccount.CardLine {
     accountId = accountId;

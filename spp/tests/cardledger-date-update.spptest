@@ -3,6 +3,11 @@ domain cardledger;
 application cardplatform;
 
 fixture postedPurchase {
+    request cardpayment.openPaymentAccount {
+        paymentAccount = { accountId = "A1" };
+        opening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
     request openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-12-01" } }
     expect accepted;
     request openNetworkPosition { networkSettlement = { networkId = "NET1" }; positionOpening = { openedOn = "2026-12-01" } }

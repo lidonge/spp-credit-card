@@ -1,0 +1,205 @@
+domain cardledger;
+application cardplatform;
+
+fixture fundedAccount {
+    request openLedgerPosition {
+        cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
+    request openNetworkPosition {
+        networkSettlement = { networkId = "NET1" }; positionOpening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
+    request cardpayment.openPaymentAccount {
+        paymentAccount = { accountId = "A1" }; opening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
+    request cardpayment.openPaymentClearing {
+        paymentClearing = { clearingId = "MAIN" }; opening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
+    given CardLine "A1" { accountId = "A1"; available = 50000; }
+    given BillingTerms "GOLD" {
+        productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3650; transferAprBp = 1000; promoAprBp = 500;
+        graceDays = 25; transferGrace = true; promoGrace = true;
+        minPaymentPctBp = 1000; minPaymentPlusCharges = true;
+    }
+    request cardbilling.openBillingAccount {
+        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 50000 };
+        billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
+    request cardbilling.openIncomeBooks {
+        interestIncome = { bookId = "INT" }; feeIncome = { bookId = "FEES" }; bookOpening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
+    fake carddevice.findCard returns { cardNumber = "CARD"; accountId = "A1"; expiresOn = "2029-12-01" }
+    fake cardaccount.findCardAccount returns { accountId = "A1" }
+}
+
+test "A cash reversal replays later receipts in order and carries the difference across statement close" scenario reverseTransaction {
+    use fundedAccount;
+    request postTransaction {
+        cardTransaction = { txnId = "CASH"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 8000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request postTransaction {
+        cardTransaction = { txnId = "BUY"; accountId = "A1"; cardNumber = "CARD"; segment = PURCHASE; amount = 4000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request postTransaction {
+        cardTransaction = { txnId = "XFER"; accountId = "A1"; cardNumber = "CARD"; segment = BALANCE_TRANSFER; amount = 3000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request postTransaction {
+        cardTransaction = { txnId = "OFFER"; accountId = "A1"; cardNumber = "CARD"; segment = PROMOTIONAL; amount = 2000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "Z-EARLY"; accountId = "A1"; amount = 5000; receivedOn = "2026-11-01" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "Z-EARLY".toCycleCash == 5000;
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "DAY1" }; dailyCapture = { asOf = "2026-11-01" }
+    }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        interestIncome = { bookId = "INT" }; statement = { statementId = "S1" };
+        cycleClose = { statementOn = "2026-11-01"; purchases = 4000; cashAdvances = 8000; balanceTransfers = 3000;
+            promotionalCharges = 2000; paymentsAndCredits = 5000 }
+    }
+    expect accepted;
+    expect Statement "S1".minimumDue == 1203;
+    expect Statement "S1".interestCash == 3;
+    expect Statement "S1".graceApplied == true;
+    expect Statement "S1".cashGraceApplied == false;
+    expect Statement "S1".transferGraceApplied == true;
+    expect Statement "S1".promoGraceApplied == true;
+    expect Statement "S1".interestPromo == 0;
+    expect CardBalance "A1".cyclePromo == 0;
+    expect CardBalance "A1".billedPromo == 2000;
+    request postTransaction {
+        cardTransaction = { txnId = "BUY-LATER"; accountId = "A1"; cardNumber = "CARD"; amount = 6000; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "A-LATER"; accountId = "A1"; amount = 4000; receivedOn = "2026-11-02" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "A-LATER".toBilledPromo == 1203;
+    expect Payment "A-LATER".toBilledCash == 2797;
+    request { cardTransaction = { txnId = "CASH" } }
+    expect accepted;
+    expect CardTransaction "CASH".status == REVERSED;
+    expect Payment "Z-EARLY".toCycleCash == 0;
+    expect Payment "Z-EARLY".toCyclePurchase == 4000;
+    expect Payment "Z-EARLY".toCycleTransfer == 1000;
+    expect Payment "A-LATER".toBilledCash == 0;
+    expect Payment "A-LATER".toBilledPromo == 1203;
+    expect Payment "A-LATER".toInterest == 3;
+    expect Payment "A-LATER".toCyclePurchase == 2794;
+    expect PaymentAccount "A1".paidOnStatement == 4000;
+    expect PaymentClearing "MAIN".position == 9000;
+    expect NetworkSettlement "NET1".position == -15000;
+    expect CardBalance "A1".cyclePurchase == 3206;
+    expect CardBalance "A1".billedPurchase == 0;
+    expect CardBalance "A1".billedTransfer == 2000;
+    expect CardBalance "A1".billedCash == 0;
+    expect CardBalance "A1".billedPromo == 797;
+    expect CardLine "A1".used == 6003;
+    expect CardLine "A1".available == 43997;
+    request cardpayment.reversePayment {
+        payment = { paymentId = "Z-EARLY" }; billingAccount = { accountId = "A1" }; returnRequest = { returnedOn = "2026-11-03" }
+    }
+    expect accepted;
+    expect PaymentClearing "MAIN".position == 4000;
+    expect PaymentAccount "A1".paidOnStatement == 4000;
+    expect CardBalance "A1".billedPurchase == 4000;
+    expect CardBalance "A1".billedTransfer == 3000;
+    expect CardLine "A1".used == 11003;
+}
+
+test "A refund uses only the selected segment and puts excess into credit balance" scenario postMerchantCredit {
+    use fundedAccount;
+    request postTransaction {
+        cardTransaction = { txnId = "OLD-PROMO"; accountId = "A1"; cardNumber = "CARD"; segment = PROMOTIONAL;
+            amount = 200; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "DAY1" }; dailyCapture = { asOf = "2026-11-01" }
+    }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        interestIncome = { bookId = "INT" }; statement = { statementId = "S1" };
+        cycleClose = { statementOn = "2026-11-01"; promotionalCharges = 200 }
+    }
+    expect accepted;
+    request postTransaction {
+        cardTransaction = { txnId = "NEW-PROMO"; accountId = "A1"; cardNumber = "CARD"; segment = PROMOTIONAL;
+            amount = 100; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request postTransaction {
+        cardTransaction = { txnId = "BUY"; accountId = "A1"; cardNumber = "CARD"; amount = 50; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request {
+        cardTransaction = { txnId = "REFUND"; accountId = "A1"; segment = PROMOTIONAL; amount = 450; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect CardBalance "A1".cyclePromo == 0;
+    expect CardBalance "A1".billedPromo == 0;
+    expect NetworkSettlement "NET1".position == 100;
+    expect CardBalance "A1".cyclePurchase == 50;
+    expect CardBalance "A1".creditBalance == -150;
+    expect CardLine "A1".used == 50;
+    expect CardLine "A1".available == 49950;
+    expect PaymentAccount "A1".holdingCredit == true;
+    expect PaymentAccount "A1".creditSince == "2026-11-02";
+    request {
+        cardTransaction = { txnId = "REFUND"; accountId = "A1"; segment = PROMOTIONAL; amount = 450; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect rejected TRANSACTION_EXISTS;
+}
+
+test "Reversing a fully paid posting leaves the cleared funds as cardholder credit" scenario reverseTransaction {
+    use fundedAccount;
+    request postTransaction {
+        cardTransaction = { txnId = "BUY"; accountId = "A1"; cardNumber = "CARD"; authId = "UNKNOWN";
+            amount = 700; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "PAID"; accountId = "A1"; amount = 700; receivedOn = "2026-11-01" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request { cardTransaction = { txnId = "BUY" }; networkSettlement = { networkId = "WRONG-NETWORK" } }
+    expect accepted;
+    expect CardTransaction "BUY".status == REVERSED;
+    expect Payment "PAID".toCyclePurchase == 0;
+    expect Payment "PAID".toCredit == 700;
+    expect NetworkSettlement "NET1".position == 0;
+    expect PaymentClearing "MAIN".position == 700;
+    expect CardBalance "A1".creditBalance == -700;
+    expect CardLine "A1".available == 50000;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".used == 0;
+}

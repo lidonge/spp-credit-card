@@ -124,6 +124,7 @@ when diagnosing this failure. Basic `fa4ebf7` includes the same-domain role
 update (G1) and predates the syntax restriction. The same platform commit
 passes `scripts/build-test.sh` on that revision, with 219 native tests passing.
 Basic `4fbebfe1` also passes all 219 tests, including 27 delinquency cases.
+Basic `b1876a01` also passes all 219 baseline tests.
 
 ## P4 APP repository predicates on Basic fa4ebf7
 

@@ -9,6 +9,9 @@ test "A product is registered and priced per segment" scenario registerCardProdu
             purchaseAprBp = 1999;
             cashAprBp = 2499;
             graceDays = 25;
+            transferAprBp = 1299;
+            promoAprBp = 499;
+            promoGraceDays = 25;
             annualFee = 9500;
             defaultCreditLimit = 500000
         };
@@ -27,6 +30,20 @@ test "A product is registered and priced per segment" scenario registerCardProdu
         pricingRequest = { segment = PURCHASE }
     }
     expect reply.pricingTerms.aprBp == 1999;
+    expect reply.pricingTerms.graceDays == 25;
+    request priceCardProduct {
+        cardProduct = { productCode = "GOLD" };
+        pricingRequest = { segment = BALANCE_TRANSFER }
+    }
+    expect accepted;
+    expect reply.pricingTerms.aprBp == 1299;
+    expect reply.pricingTerms.graceDays == 0;
+    request priceCardProduct {
+        cardProduct = { productCode = "GOLD" };
+        pricingRequest = { segment = PROMOTIONAL }
+    }
+    expect accepted;
+    expect reply.pricingTerms.aprBp == 499;
     expect reply.pricingTerms.graceDays == 25;
 }
 

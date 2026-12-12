@@ -5,6 +5,11 @@ application cardplatform;
 // cardaccount (its row is seeded and its read faked); the network position, the cycle balance and the line move in
 // one quantum update, tested for real.
 fixture positions {
+    request cardpayment.openPaymentAccount {
+        paymentAccount = { accountId = "A1" };
+        opening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
     request openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-12-01" } }
     expect accepted;
     request openNetworkPosition { networkSettlement = { networkId = "NET1" }; positionOpening = { openedOn = "2026-12-01" } }
@@ -189,4 +194,24 @@ test "Type code 00 and a blank description are rejected" scenario maintainTransa
     expect rejected TYPE_CODE_INVALID;
     request { transactionType = { typeCode = "02" }; typeChange = { description = ""; changedOn = "2026-12-01" } }
     expect rejected TYPE_DESCRIPTION_REQUIRED;
+}
+
+test "The matched reversal restores every original hold and line leg" scenario reverseTransaction {
+    use positions;
+    use goodCard;
+    given CardLine "A1" { accountId = "A1"; available = 2500; held = 2500 }
+    given PendingAuthorization "AU1" { authId = "AU1"; accountId = "A1"; heldAmount = 2500; holdStatus = OPEN }
+    request postTransaction {
+        cardTransaction = { txnId = "MATCHED"; accountId = "A1"; cardNumber = "4111110000000013";
+            amount = 2000; postedOn = "2026-12-02"; authId = "AU1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request { cardTransaction = { txnId = "MATCHED" } }
+    expect accepted;
+    expect transfer CardBalance "A1".cyclePurchase -> NetworkSettlement "NET1".position : 2000;
+    expect PendingAuthorization "AU1".holdStatus == OPEN;
+    expect CardLine "A1".held == 2500;
+    expect CardLine "A1".used == 0;
+    expect CardLine "A1".available == 2500;
 }
