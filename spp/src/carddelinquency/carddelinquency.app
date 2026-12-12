@@ -49,6 +49,9 @@ tables entities {
     table PENALTY_NOTICE(PenaltyNotice) {
         primarykey(PenaltyNotice.accountId, PenaltyNotice.noticeNo);
     }
+    table PENALTY_REVIEW(PenaltyReview) {
+        primarykey(PenaltyReview.accountId, PenaltyReview.reviewNo);
+    }
     table STAGE_EVENT(StageEvent) {
         primarykey(StageEvent.accountId, StageEvent.seqNo);
     }

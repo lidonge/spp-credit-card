@@ -125,6 +125,8 @@ test "Penalty APR applies from the effective date of the notice, not before" sce
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == ACTIVE;
     expect reply.delinquencyState.penaltyNoticeNo == 1;
+    // the first review is due six months after the rate took effect
+    expect reply.delinquencyState.nextReviewOn == "2027-07-25";
 }
 
 test "A notice is withdrawn when the account is brought current before it takes effect" scenario ageAccount {
@@ -410,4 +412,68 @@ test "Charge-off closes an active plan and recovery debits the same loss book" s
     expect ChargeOffLoss "LOSS".total == 32000;
     expect ChargeOffLoss "LOSS".recovered == 10000;
     expect ChargeOffLoss "OTHER".total == 90000;
+}
+
+// Reg Z 1026.59: an active penalty APR is reviewed at least every six months.
+test "A review that finds the factors still justify the penalty APR keeps it and schedules the next one" scenario reviewPenaltyApr {
+    given DelinquencyState "A1" { accountId = "A1"; stage = LATE_COLLECTIONS; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; onTimeCount = 2; nextReviewOn = "2027-07-25" };
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2027-07-20"; justified = true; evaluationReference = "EVAL-1" } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    expect reply.delinquencyState.onTimeCount == 2;
+    expect reply.delinquencyState.nextReviewOn == "2028-01-20";
+    expect reply.delinquencyState.reviewCount == 1;
+    expect reply.penaltyReview.reviewNo == 1;
+    expect reply.penaltyReview.late == false;
+    expect reply.penaltyReview.justified == true;
+}
+
+test "A review that finds the factors no longer justify the penalty APR ends it" scenario reviewPenaltyApr {
+    given DelinquencyState "A1" { accountId = "A1"; stage = EARLY; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; onTimeCount = 3; nextReviewOn = "2027-07-25" };
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2027-07-25"; justified = false; evaluationReference = "EVAL-2" } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    expect reply.delinquencyState.onTimeCount == 0;
+    expect reply.penaltyReview.justified == false;
+    expect reply.penaltyReview.late == false;
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2027-07-26"; justified = true; evaluationReference = "EVAL-3" } }
+    expect rejected PENALTY_NOT_ACTIVE;
+}
+
+test "A review done after its due date is recorded as late" scenario reviewPenaltyApr {
+    given DelinquencyState "A1" { accountId = "A1"; stage = EARLY; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; reviewCount = 1; nextReviewOn = "2028-01-20" };
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2028-01-21"; justified = true; evaluationReference = "EVAL-4" } }
+    expect accepted;
+    expect reply.penaltyReview.reviewNo == 2;
+    expect reply.penaltyReview.late == true;
+    expect reply.delinquencyState.nextReviewOn == "2028-07-21";
+}
+
+test "A review needs an active penalty APR and a record of the evaluation" scenario reviewPenaltyApr {
+    given DelinquencyState "A1" { accountId = "A1"; stage = EARLY; penaltyStatus = NOTICE_SENT; penaltyNoticeNo = 1 };
+    given DelinquencyState "A2" { accountId = "A2"; stage = EARLY; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; nextReviewOn = "2027-07-25" };
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2027-07-25"; justified = true; evaluationReference = "EVAL-5" } }
+    expect rejected PENALTY_NOT_ACTIVE;
+    request { delinquencyState = { accountId = "A2" }; penaltyReviewRun = { reviewedOn = "2027-07-25"; justified = true } }
+    expect rejected REVIEW_DETAILS_REQUIRED;
+}
+
+test "A review is due on the day six months after the rate took effect" scenario planPenaltyReview {
+    given DelinquencyState "A1" { accountId = "A1"; stage = EARLY; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; nextReviewOn = "2027-07-25" };
+    given DelinquencyState "A2" { accountId = "A2"; stage = EARLY; penaltyStatus = NONE };
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2027-07-24" } }
+    expect accepted;
+    expect reply.penaltyReviewRun.due == false;
+    request { delinquencyState = { accountId = "A1" }; penaltyReviewRun = { reviewedOn = "2027-07-25" } }
+    expect reply.penaltyReviewRun.due == true;
+    request { delinquencyState = { accountId = "A2" }; penaltyReviewRun = { reviewedOn = "2027-07-25" } }
+    expect reply.penaltyReviewRun.due == false;
+}
+
+test "Curing the penalty APR clears the review date" scenario ageAccount {
+    given DelinquencyState "A1" { accountId = "A1"; stage = CURRENT; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; onTimeCount = 5; lastCountedCycle = 10; nextReviewOn = "2027-07-25" };
+    request { ageingInput = { hasDue = true; overdueMinimum = 0; lastDueCycle = 11; lastDuePaidOnTime = true }; delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    expect reply.delinquencyState.nextReviewOn == null;
 }
