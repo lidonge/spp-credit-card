@@ -1,5 +1,5 @@
 domain cardgl;
-application cardglapp;
+application cardplatform;
 
 // Chart of accounts used below: 1100 card receivable (asset), 1300 payment clearing (asset),
 // 2100 payable to the card network (liability), 4000 interest income, 4100 fee income,
