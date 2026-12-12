@@ -1,13 +1,18 @@
 domain carddelinquency;
 
 // Delinquency ageing, collection stages, penalty APR (Regulation Z 12 CFR 1026.55(b)(4), 1026.59, 1026.9(g)),
-// charge-off and recoveries. Amounts are minor units. A day count is days past the due date of the oldest unpaid
+// payment plans, re-aging, agency placement, charge-off and recovery. Amounts are minor units. A day count is days past the due date of the oldest unpaid
 // minimum payment: due on the 10th and unpaid, the 11th is 1 day past due.
-// Mutable rows hold no Date (see carddispute); dates live in insert-only rows.
 
 Enum DelinquencyStage { CURRENT, EARLY, COLLECTIONS, LATE_COLLECTIONS, CHARGE_OFF_ELIGIBLE, CHARGED_OFF }
 Enum AgeBucket { CURRENT, DPD_1_29, DPD_30_59, DPD_60_89, DPD_90_119, DPD_120_149, DPD_150_179, DPD_180_PLUS }
 Enum PenaltyStatus { NONE, NOTICE_SENT, ACTIVE }
+Enum PlanKind { ARRANGEMENT, WORKOUT }
+Enum PlanStatus { ACTIVE, COMPLETED, DEFAULTED, REAGED }
+
+const int INSTALLMENT_DAYS = 30;
+const int MIN_WORKOUT_INSTALLMENTS = 3;
+const int REAGE_INTERVAL_DAYS = 365;
 
 Enum RejectionCode {
     ACCOUNT_ID_REQUIRED,
@@ -19,7 +24,21 @@ Enum RejectionCode {
     LEDGER_MISMATCH,
     RECOVERY_NOT_POSITIVE,
     RECOVERY_EXCEEDS_LOSS,
-    LOSS_EXISTS
+    LOSS_EXISTS,
+    RECOVERY_LOSS_MISMATCH,
+    ACCOUNT_NOT_DELINQUENT,
+    PLAN_ALREADY_ACTIVE,
+    INVALID_PLAN_TERMS,
+    PLAN_NOT_ACTIVE,
+    PAYMENT_ALREADY_COUNTED,
+    PAYMENT_NOT_QUALIFYING,
+    INSTALLMENT_NOT_OVERDUE,
+    WORKOUT_NOT_COMPLETED,
+    REAGE_NOT_DUE,
+    AGE_BEFORE_REAGE,
+    AGENCY_NOT_ELIGIBLE,
+    INVALID_AGENCY_PLACEMENT,
+    AGENCY_ALREADY_ASSIGNED
 }
 
 // Ageing facts of the account as of the run day, derived by the front end from billing (statements) and payment
@@ -41,6 +60,14 @@ Role CardBalance;
 Role CardLine;
 Role IssuerPool;
 
+Reference Payment from cardpayment.Payment {
+    business("Identifier assigned by the payment channel") String paymentId;
+    business("Card account the payment was applied to") String accountId;
+    long amount;
+    Date receivedOn;
+    boolean returned;
+}
+
 Entity ChargeOffLoss {
     business("Loss book identifier") String lossId;
     business("Written off and not yet recovered") quantum long total;
@@ -61,10 +88,22 @@ Entity DelinquencyState {
     business("Total written off") long chargedOffTotal;
     business("Total recovered after charge-off") long recoveredTotal;
     long recoveryCount;
+    long reageCount;
+    Date reagedOn;
 }
 
 take DelinquencyState as CardBalance { mapsame; }
 take DelinquencyState as CardLine { mapsame; }
+take DelinquencyState as ChargeOffRecord { mapsame; }
+take DelinquencyState as CollectionPlan { mapsame; }
+take DelinquencyState as AgencyPlacement { mapsame; }
+take Payment as PlanInstallment { mapsame; }
+take PlanTerms as CollectionPlan {
+    mapsame;
+    periodStart = agreedOn;
+    nextDueOn = firstDueOn;
+}
+take AgencyAssignment as AgencyPlacement { mapsame; }
 
 // Sent when the account is more than the penalty days late (1026.9(g)); the penalty APR can apply 45 days later.
 Entity PenaltyNotice {
@@ -86,6 +125,7 @@ Entity StageEvent {
 Entity ChargeOffRecord {
     business("Card account number") String accountId;
     Date chargedOffOn;
+    business("Loss book the balance was written to") String lossId;
     long principal;
     long interest;
     long fees;
@@ -97,6 +137,52 @@ Entity RecoveryEntry {
     business("Sequence of recoveries for the account") long seqNo;
     Date receivedOn;
     long amount;
+}
+
+Entity CollectionPlan {
+    business("Card account covered by the plan") String accountId;
+    PlanKind kind;
+    PlanStatus status;
+    Date periodStart;
+    Date nextDueOn;
+    Date lastPaidOn;
+    long installmentAmount;
+    int installmentCount;
+    int installmentsPaid;
+}
+
+Entity PlanInstallment {
+    business("Posted payment counted toward the plan") String paymentId;
+    business("Card account covered by the plan") String accountId;
+    Date receivedOn;
+    Date dueOn;
+    long amount;
+}
+
+Entity AgencyPlacement {
+    business("Card account placed with the agency") String accountId;
+    business("Collections agency identifier") String agencyId;
+    Date placedOn;
+}
+
+Contract PlanTerms {
+    PlanKind kind;
+    Date agreedOn;
+    Date firstDueOn;
+    long installmentAmount;
+    int installmentCount;
+}
+
+Contract PlanReview { Date asOf; }
+
+Contract ReageRun {
+    Date asOf;
+    business("Counted installments still settled when re-aging is requested") int settledInstallments;
+}
+
+Contract AgencyAssignment {
+    business("Collections agency identifier") String agencyId;
+    Date placedOn;
 }
 
 Contract LossOpening { Date openedOn; }
@@ -136,6 +222,11 @@ atomic check checkAgeable(DelinquencyState) {
     require(delinquencyState.stage != DelinquencyStage.CHARGED_OFF, RejectionCode.ALREADY_CHARGED_OFF);
 }
 
+atomic check checkAgeingDate(DelinquencyState, AgeingRun) {
+    require(delinquencyState.reageCount == 0 || ageingRun.asOf >= delinquencyState.reagedOn,
+        RejectionCode.AGE_BEFORE_REAGE);
+}
+
 atomic calculate keyNotice(DelinquencyState, PenaltyNotice) {
     penaltyNotice.accountId = delinquencyState.accountId;
     penaltyNotice.noticeNo = delinquencyState.penaltyNoticeNo;
@@ -169,7 +260,9 @@ atomic calculate assessStage(DelinquencyState, AgeingInput, AgeingPolicy, Ageing
         chargeOffDays = ageingPolicy.chargeOffDays;
     }
     long dpd = 0;
-    if (ageingInput.hasDue && ageingInput.overdueMinimum > 0 && ageingInput.oldestUnpaidDueOn < ageingRun.asOf) {
+    // After re-aging, the front end selects the oldest unpaid minimum with a due date after the cutoff.
+    if (ageingInput.hasDue && ageingInput.overdueMinimum > 0 && ageingInput.oldestUnpaidDueOn < ageingRun.asOf
+        && (delinquencyState.reageCount == 0 || ageingInput.oldestUnpaidDueOn > delinquencyState.reagedOn)) {
         dpd = (ageingRun.asOf - ageingInput.oldestUnpaidDueOn) / 1 day;
     }
     delinquencyState.dpd = dpd;
@@ -288,9 +381,10 @@ atomic check checkWritable(CardLine, CardBalance) {
         + cardBalance.fees == cardLine.used, RejectionCode.LEDGER_MISMATCH);
 }
 
-atomic calculate planChargeOff(DelinquencyState, CardBalance, ChargeOffRecord, ChargeOffRun) {
+atomic calculate planChargeOff(DelinquencyState, CardBalance, ChargeOffRecord, ChargeOffRun, ChargeOffLoss) {
     chargeOffRecord.accountId = delinquencyState.accountId;
     chargeOffRecord.chargedOffOn = chargeOffRun.chargedOffOn;
+    chargeOffRecord.lossId = chargeOffLoss.lossId;
     chargeOffRecord.principal = cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer;
     chargeOffRecord.interest = cardBalance.interest;
     chargeOffRecord.fees = cardBalance.fees;
@@ -304,7 +398,14 @@ atomic calculate planChargeOff(DelinquencyState, CardBalance, ChargeOffRecord, C
 atomic check checkRecovery(DelinquencyState, RecoveryRequest) {
     require(delinquencyState.stage == DelinquencyStage.CHARGED_OFF, RejectionCode.NOT_CHARGED_OFF);
     require(recoveryRequest.amount > 0, RejectionCode.RECOVERY_NOT_POSITIVE);
-    require(delinquencyState.recoveredTotal + recoveryRequest.amount <= delinquencyState.chargedOffTotal, RejectionCode.RECOVERY_EXCEEDS_LOSS);
+    require(recoveryRequest.amount <= delinquencyState.chargedOffTotal - delinquencyState.recoveredTotal,
+        RejectionCode.RECOVERY_EXCEEDS_LOSS);
+}
+
+atomic check checkRecoveryBook(ChargeOffRecord, ChargeOffLoss) {
+    // Older write-offs did not store a loss-book identifier.
+    require(!chargeOffRecord || chargeOffRecord.lossId == BLANK || chargeOffRecord.lossId == chargeOffLoss.lossId,
+        RejectionCode.RECOVERY_LOSS_MISMATCH);
 }
 
 atomic calculate planRecovery(DelinquencyState, RecoveryRequest, RecoveryEntry) {
@@ -356,6 +457,7 @@ Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRu
         initState;
     }
     checkAgeable;
+    checkAgeingDate;
     if (delinquencyState.penaltyNoticeNo > 0) {
         keyNotice;
         findPenaltyNotice;
@@ -385,7 +487,8 @@ Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRu
     }
 }
 
-Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool) {
+Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool,
+        CollectionPlan) {
     findDelinquencyState;
     identify(delinquencyState);
     checkChargeOffEligible;
@@ -398,8 +501,13 @@ Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, Charg
     findChargeOffLoss;
     identify(chargeOffLoss);
     checkWritable;
+    findCollectionPlan by DelinquencyState;
     planChargeOff;
     transaction {
+        if (collectionPlan && collectionPlan.status == PlanStatus.ACTIVE) {
+            defaultPlan;
+            updateCollectionPlan;
+        }
         insertChargeOffRecord;
         updateDelinquencyState;
         writeOff bounds {
@@ -414,12 +522,14 @@ Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, Charg
     }
 }
 
-Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss) {
+Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
     findChargeOffLoss;
     identify(chargeOffLoss);
     checkRecovery;
+    findChargeOffRecord by DelinquencyState;
+    checkRecoveryBook;
     planRecovery;
     transaction {
         insertRecoveryEntry;
@@ -433,4 +543,178 @@ Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, Recover
 readonly Scenario serial viewDelinquency(DelinquencyState) {
     findDelinquencyState;
     identify(delinquencyState);
+}
+
+atomic check checkDelinquent(DelinquencyState) {
+    require(delinquencyState.dpd > 0, RejectionCode.ACCOUNT_NOT_DELINQUENT);
+}
+
+atomic check checkPlanTerms(CollectionPlan, PlanTerms) {
+    require(!collectionPlan || collectionPlan.status != PlanStatus.ACTIVE, RejectionCode.PLAN_ALREADY_ACTIVE);
+    require(planTerms.installmentAmount > 0 && planTerms.agreedOn != null && planTerms.firstDueOn != null
+        && planTerms.firstDueOn >= planTerms.agreedOn,
+        RejectionCode.INVALID_PLAN_TERMS);
+    require((planTerms.kind == PlanKind.ARRANGEMENT && planTerms.installmentCount > 0)
+        || (planTerms.kind == PlanKind.WORKOUT && planTerms.installmentCount >= MIN_WORKOUT_INSTALLMENTS),
+        RejectionCode.INVALID_PLAN_TERMS);
+}
+
+atomic calculate startPlan(DelinquencyState, CollectionPlan, PlanTerms) {
+    collectionPlan.accountId = delinquencyState.accountId;
+    collectionPlan = planTerms;
+    collectionPlan.status = PlanStatus.ACTIVE;
+    collectionPlan.lastPaidOn = null;
+    collectionPlan.installmentsPaid = 0;
+}
+
+atomic check checkActivePlan(CollectionPlan) {
+    require(collectionPlan.status == PlanStatus.ACTIVE, RejectionCode.PLAN_NOT_ACTIVE);
+}
+
+atomic check checkInstallment(CollectionPlan, Payment, PlanInstallment, PlanReview) {
+    require(!planInstallment, RejectionCode.PAYMENT_ALREADY_COUNTED);
+    require(payment.accountId == collectionPlan.accountId && !payment.returned
+        && payment.amount >= collectionPlan.installmentAmount && payment.receivedOn != null
+        && planReview.asOf != null && payment.receivedOn <= planReview.asOf
+        && payment.receivedOn >= collectionPlan.periodStart && payment.receivedOn <= collectionPlan.nextDueOn,
+        RejectionCode.PAYMENT_NOT_QUALIFYING);
+}
+
+atomic calculate countInstallment(CollectionPlan, Payment, PlanInstallment) {
+    planInstallment = payment;
+    planInstallment.dueOn = collectionPlan.nextDueOn;
+    collectionPlan.lastPaidOn = payment.receivedOn;
+    collectionPlan.installmentsPaid = collectionPlan.installmentsPaid + 1;
+    if (collectionPlan.installmentsPaid == collectionPlan.installmentCount) {
+        collectionPlan.status = PlanStatus.COMPLETED;
+    } else {
+        collectionPlan.periodStart = collectionPlan.nextDueOn + 1 day;
+        collectionPlan.nextDueOn = collectionPlan.nextDueOn + INSTALLMENT_DAYS days;
+    }
+}
+
+atomic check checkMissedInstallment(CollectionPlan, PlanReview) {
+    require(planReview.asOf != null && planReview.asOf > collectionPlan.nextDueOn, RejectionCode.INSTALLMENT_NOT_OVERDUE);
+}
+
+atomic calculate defaultPlan(CollectionPlan) {
+    collectionPlan.status = PlanStatus.DEFAULTED;
+}
+
+atomic check checkReage(DelinquencyState, CollectionPlan, ReageRun) {
+    require(collectionPlan.kind == PlanKind.WORKOUT && collectionPlan.status == PlanStatus.COMPLETED
+        && reageRun.settledInstallments == collectionPlan.installmentCount,
+        RejectionCode.WORKOUT_NOT_COMPLETED);
+    require(reageRun.asOf != null && reageRun.asOf >= collectionPlan.lastPaidOn && (delinquencyState.reageCount == 0
+        || reageRun.asOf >= delinquencyState.reagedOn + REAGE_INTERVAL_DAYS days), RejectionCode.REAGE_NOT_DUE);
+}
+
+atomic calculate applyReage(DelinquencyState, CollectionPlan, ReageRun, StageEvent) {
+    stageEvent.accountId = delinquencyState.accountId;
+    stageEvent.fromStage = delinquencyState.stage;
+    stageEvent.toStage = DelinquencyStage.CURRENT;
+    stageEvent.occurredOn = reageRun.asOf;
+    delinquencyState.stageChanges = delinquencyState.stageChanges + 1;
+    stageEvent.seqNo = delinquencyState.stageChanges;
+    delinquencyState.dpd = 0;
+    stageEvent.dpd = delinquencyState.dpd;
+    delinquencyState.bucket = AgeBucket.CURRENT;
+    delinquencyState.stage = DelinquencyStage.CURRENT;
+    delinquencyState.reageCount = delinquencyState.reageCount + 1;
+    delinquencyState.reagedOn = reageRun.asOf;
+    if (delinquencyState.penaltyStatus == PenaltyStatus.NOTICE_SENT) {
+        delinquencyState.penaltyStatus = PenaltyStatus.NONE;
+    }
+    collectionPlan.status = PlanStatus.REAGED;
+}
+
+atomic check checkAgencyPlacement(DelinquencyState, AgencyPlacement, AgencyAssignment) {
+    require(!agencyPlacement, RejectionCode.AGENCY_ALREADY_ASSIGNED);
+    require(agencyAssignment.agencyId != BLANK && agencyAssignment.placedOn != null, RejectionCode.INVALID_AGENCY_PLACEMENT);
+    require(delinquencyState.stage == DelinquencyStage.LATE_COLLECTIONS
+        || delinquencyState.stage == DelinquencyStage.CHARGE_OFF_ELIGIBLE
+        || (delinquencyState.stage == DelinquencyStage.CHARGED_OFF
+            && delinquencyState.recoveredTotal < delinquencyState.chargedOffTotal), RejectionCode.AGENCY_NOT_ELIGIBLE);
+}
+
+atomic calculate assignAgency(DelinquencyState, AgencyPlacement, AgencyAssignment) {
+    agencyPlacement.accountId = delinquencyState.accountId;
+    agencyPlacement = agencyAssignment;
+}
+
+Scenario serial openCollectionPlan(DelinquencyState, CollectionPlan, PlanTerms) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    checkAgeable;
+    checkDelinquent;
+    findCollectionPlan by DelinquencyState;
+    checkPlanTerms;
+    startPlan;
+    if (collectionPlan) {
+        transaction {
+            updateCollectionPlan;
+        }
+    } else {
+        transaction {
+            insertCollectionPlan;
+        }
+    }
+}
+
+// The front end posts collections payments through cardpayment before recording a qualifying installment.
+Scenario serial recordPlanInstallment(DelinquencyState, CollectionPlan, Payment, PlanInstallment, PlanReview) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    checkAgeable;
+    findCollectionPlan by DelinquencyState;
+    identify(collectionPlan);
+    checkActivePlan;
+    findPayment;
+    identify(payment);
+    findPlanInstallment by Payment;
+    checkInstallment;
+    countInstallment;
+    transaction {
+        insertPlanInstallment;
+        updateCollectionPlan;
+    }
+}
+
+Scenario serial defaultCollectionPlan(CollectionPlan, PlanReview) {
+    findCollectionPlan;
+    identify(collectionPlan);
+    checkActivePlan;
+    checkMissedInstallment;
+    defaultPlan;
+    transaction {
+        updateCollectionPlan;
+    }
+}
+
+// The front end confirms that the completed workout's installments are settled before requesting re-aging.
+Scenario serial reageAccount(DelinquencyState, CollectionPlan, ReageRun, StageEvent) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    checkAgeable;
+    checkDelinquent;
+    findCollectionPlan by DelinquencyState;
+    identify(collectionPlan);
+    checkReage;
+    applyReage;
+    transaction {
+        updateDelinquencyState;
+        updateCollectionPlan;
+        insertStageEvent;
+    }
+}
+
+Scenario serial placeWithAgency(DelinquencyState, AgencyPlacement, AgencyAssignment) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    findAgencyPlacement by DelinquencyState;
+    checkAgencyPlacement;
+    assignAgency;
+    transaction {
+        insertAgencyPlacement;
+    }
 }

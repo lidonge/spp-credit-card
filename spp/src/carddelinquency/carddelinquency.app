@@ -50,6 +50,15 @@ tables entities {
     table CHARGE_OFF_RECORD(ChargeOffRecord) {
         primarykey(ChargeOffRecord.accountId);
     }
+    table COLLECTION_PLAN(CollectionPlan) {
+        primarykey(CollectionPlan.accountId);
+    }
+    table PLAN_INSTALLMENT(PlanInstallment) {
+        primarykey(PlanInstallment.paymentId);
+    }
+    table AGENCY_PLACEMENT(AgencyPlacement) {
+        primarykey(AgencyPlacement.accountId);
+    }
     table RECOVERY_ENTRY(RecoveryEntry) {
         primarykey(RecoveryEntry.accountId, RecoveryEntry.seqNo);
     }

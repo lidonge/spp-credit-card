@@ -108,3 +108,16 @@ Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing req
 that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads
 the field. Expected: an unset `long` or `int` reads as 0 like an unset `boolean` reads as false, or a compile warning that
 lists the requests missing the field. Workaround: the three configuration tests now set the new terms to 0.
+
+## Basic main A-369 rejects the platform's scenario spelling
+
+Reproduced with the public Basic SDK at `b0fe660e` and the unchanged platform at
+`2fb8f63`. Build the Basic CLI as in CI, then run
+`java -jar "$BASIC_CLI_JAR" check --source spp/src --environment testing`.
+The compilation stops at `spp/src/cardaccount/model.spp:180:10` on
+`Scenario serial`. A-369 requires `Scenario name(...)` for default serial
+execution. The same legacy spelling occurs across the platform.
+
+For local verification, build the same public Basic CLI at `4fbebfe1`,
+which predates A-369 and includes G1–G4. On the unchanged platform,
+`scripts/build-test.sh` passes all 219 tests, including 27 delinquency cases.

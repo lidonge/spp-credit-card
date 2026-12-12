@@ -150,10 +150,10 @@ and that no bounded position went negative.
 | --- | --- | --- | --- | --- |
 | Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day from `AgeingInput` facts passed with the request (`carddelinquency`); deriving them from billing statements and applied payments is not built | LR; SD | built (facts derivation open) | P3 |
 | Delinquent / Contact | Contact schedule and notices | SD | design | P3 |
-| Delinquent / Payment | Payment arrangements while delinquent | SD | design | P5 |
-| Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off; one update writes every billed bucket to the owned `ChargeOffLoss` and returns the line to the issuer pool | FN `LoanChargeOffBehaviour`; SD | built | P5 |
-| Collections / PaymentTerms | Workout plan, re-aging | FN re-age events (`LoanReAgeBusinessEvent`); SD | port | P5 |
-| Collections / Assignment | Placement with an external agency | agency | out (adapter) | P5 |
+| Delinquent / Payment | Payment arrangements while delinquent | SD | built (`openCollectionPlan`, posted installments, missed-payment default) | P5 |
+| Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off; one update writes every billed bucket to the owned `ChargeOffLoss` and returns the line to the issuer pool | FN `LoanChargeOffBehaviour`; SD | built (charge-off closes the active plan and records the loss-book link for recoveries) | P5 |
+| Collections / PaymentTerms | Workout plan, re-aging | FN re-age events (`LoanReAgeBusinessEvent`); SD | built (settled installments, 365-day interval between re-agings, ageing cutoff and stage event) | P5 |
+| Collections / Assignment | Placement with an external agency | SD; agency adapter | built (issuer-side assignment record for eligible accounts, agency delivery via adapter) | P5 |
 
 ### Reward Points Account (CR `RewardPointsLog`) and Reward Points Awards and Redemption (CR `RewardPointsTransaction`)
 
