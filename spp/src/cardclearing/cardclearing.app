@@ -23,16 +23,20 @@ tables entities {
     }
     table CLEARING_RECORD(ClearingRecord) {
         primarykey(ClearingRecord.networkId, ClearingRecord.recordRef);
-        index byFile(ClearingRecord.fileId);
+        index byFile(ClearingRecord.fileId, ClearingRecord.networkId);
+        index byOriginal(ClearingRecord.networkId, ClearingRecord.originalRef);
     }
     table SETTLEMENT_RECORD(SettlementRecord) {
         primarykey(SettlementRecord.settlementId);
+        index settlementByFile(SettlementRecord.networkId, SettlementRecord.fileId);
     }
 }
 
 scope {
     local(in requestContext, out responseContext) {
-        repository clearingRecords where (networkId == reversalOf.networkId and recordRef == reversalOf.recordRef) using records findOriginalRecord;
+        query clearingRecords using mybatis "mappers/cardclearing.xml#reversalHistory" findReversalHistory;
+        query fileTotals using mybatis "mappers/cardclearing.xml#clearingControl" sumClearingFile;
+        query fileTotals using mybatis "mappers/cardclearing.xml#settlementControl" sumSettlementFile;
         query fileSummaries using mybatis "mappers/cardclearing.xml#fileSummary" summarizeFile;
     }
 }

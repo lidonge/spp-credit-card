@@ -156,3 +156,65 @@ test "A GL account is opened once" scenario openGlAccount {
     request { glAccount = { glCode = "1100"; name = "Card receivable"; kind = ASSET }; maintenance = { maintainedBy = "ops" } }
     expect rejected GL_ACCOUNT_EXISTS;
 }
+
+test "Exact reversal uses historical journal legs even after a rule change" scenario reverseCardEvent {
+    use busyDay;
+    request maintainPostingRule {
+        postingRule = { eventType = "PURCHASE_POSTED" };
+        ruleChange = { debitCode = "1300"; creditCode = "4100" }
+    }
+    expect accepted;
+    request {
+        glJournal = { eventId = "R1"; amount = 1 }; glReversal = { originalEventId = "E1" };
+        bookingDay = { businessDate = "2026-12-11" }
+    }
+    expect accepted;
+    expect transfer GlAccount "1100".balance -> GlAccount "2100".balance : 12345;
+    expect GlJournal "R1".originalEventId == "E1";
+    expect GlJournal "R1".sourceRef == "T1";
+    request {
+        glJournal = { eventId = "R2" }; glReversal = { originalEventId = "E1" };
+        bookingDay = { businessDate = "2026-12-11" }
+    }
+    expect rejected REVERSAL_EXISTS;
+    request {
+        glJournal = { eventId = "R2" }; glReversal = { originalEventId = "R1" };
+        bookingDay = { businessDate = "2026-12-11" }
+    }
+    expect rejected INVALID_REVERSAL;
+    request verifyGlBalanced { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+}
+
+test "A reversal cannot target a closed day or an absent original" scenario reverseCardEvent {
+    use busyDay;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request {
+        glJournal = { eventId = "R1" }; glReversal = { originalEventId = "E1" };
+        bookingDay = { businessDate = "2026-12-10" }
+    }
+    expect rejected PERIOD_CLOSED;
+    request {
+        glJournal = { eventId = "R1" }; glReversal = { originalEventId = "MISSING" };
+        bookingDay = { businessDate = "2026-12-11" }
+    }
+    expect rejected ORIGINAL_EVENT_NOT_FOUND;
+}
+
+test "Network settlement GL reconciliation detects differences in the control account" scenario reconcileSettlementGl {
+    use chart;
+    request cardledger.openNetworkPosition {
+        networkSettlement = { networkId = "NET" }; positionOpening = { openedOn = "2026-12-10" }
+    }
+    expect accepted;
+    request { settlementGlCheck = { networkId = "NET"; glCode = "2100" } }
+    expect accepted;
+    request bookCardEvent {
+        glJournal = { eventId = "E1"; eventType = "PURCHASE_POSTED"; amount = 100 };
+        bookingDay = { businessDate = "2026-12-10" }
+    }
+    expect accepted;
+    request { settlementGlCheck = { networkId = "NET"; glCode = "2100" } }
+    expect rejected SETTLEMENT_GL_MISMATCH;
+}

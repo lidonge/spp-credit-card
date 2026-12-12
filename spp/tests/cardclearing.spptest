@@ -298,3 +298,81 @@ test "The file summary counts records and amounts per outcome" scenario ingestPr
     expect reply.fileSummaries.size == 2;
 }
 
+
+test "File control counts rejected lines and scopes a reused file ID by network" scenario verifyClearingFile {
+    use network;
+    request openClearingNetwork {
+        networkClearing = { networkId = "SECOND" };
+        networkOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request ingestPresentment {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "IN1"; recordType = PRESENTMENT;
+            cardNumber = "4000"; amount = 1000 }
+    }
+    expect accepted;
+    request ingestPresentment {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "IN1"; recordType = REVERSAL;
+            cardNumber = "4000"; amount = 200; originalRef = "MISSING" }
+    }
+    expect accepted;
+    request ingestPresentment {
+        clearingRecord = { networkId = "SECOND"; recordRef = "R1"; fileId = "IN1"; recordType = PRESENTMENT;
+            cardNumber = "4000"; amount = 700 }
+    }
+    expect accepted;
+    request { fileControl = { networkId = "VISA"; fileId = "IN1"; expectedCount = 2; expectedGross = 1200 } }
+    expect accepted;
+    expect reply.fileTotals.rejectedCount == 1;
+    expect NetworkClearing "VISA".cleared == 1000;
+    request { fileControl = { networkId = "VISA"; fileId = "IN1"; expectedCount = 3; expectedGross = 1900 } }
+    expect rejected FILE_CONTROL_MISMATCH;
+    request { fileControl = { networkId = "VISA"; fileId = "MISSING"; expectedCount = 1; expectedGross = 1200 } }
+    expect rejected FILE_CONTROL_MISMATCH;
+}
+
+test "A presentment can only be reversed once even under another record reference" scenario ingestPresentment {
+    use network;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "IN1"; recordType = PRESENTMENT;
+            cardNumber = "4000"; amount = 1000 }
+    }
+    expect accepted;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R2"; fileId = "IN1"; recordType = REVERSAL;
+            cardNumber = "4000"; amount = 1000; originalRef = "R1" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == REVERSE;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "R3"; fileId = "IN2"; recordType = REVERSAL;
+            cardNumber = "4000"; amount = 1000; originalRef = "R1" }
+    }
+    expect accepted;
+    expect reply.clearingRecord.reason == ORIGINAL_NOT_CLEARED;
+    expect reply.postingRequest.kind == NONE;
+    expect NetworkClearing "VISA".cleared == 0;
+}
+
+test "Settlement file control compares pay and receive totals independently" scenario verifySettlementFile {
+    use owed;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; fileId = "CASH1";
+            direction = PAY_NETWORK; amount = 1200 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S2"; networkId = "VISA"; fileId = "CASH1";
+            direction = PAY_NETWORK; amount = 2700 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    request { fileControl = { networkId = "VISA"; fileId = "CASH1"; expectedCount = 2; expectedPaid = 3900 } }
+    expect accepted;
+    expect reply.fileTotals.receivedAmount == 0;
+    request { fileControl = { networkId = "VISA"; fileId = "CASH1"; expectedCount = 2; expectedPaid = 4000; expectedReceived = 100 } }
+    expect rejected FILE_CONTROL_MISMATCH;
+}

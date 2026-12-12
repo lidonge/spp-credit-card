@@ -703,3 +703,52 @@ test "Cash advance, balance transfer and foreign transaction fees are a share of
     expect BillingAccount "A1".firstYearFees == 0;
     expect BillingAccount "A1".cycleFees == 3400;
 }
+
+test "Clearing FX rounds minor units half up and uses the account's foreign fee for posting" scenario quoteCardholderBilling {
+    use feeBooks;
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 1; cycleFees = 0; ytdFees = 0 };
+    request {
+        fxQuote = { accountId = "A1"; transactionCurrency = "EUR"; billingCurrency = "USD";
+            sourceAmount = 10000; minorRatePpm = 1100050 };
+        billingTerms = { productCode = "IGNORED" }
+    }
+    expect accepted;
+    expect reply.fxQuote.billingAmount == 11001;
+    expect reply.fxQuote.foreignFee == 330;
+    request assessFee {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = FOREIGN; baseAmount = 11001; assessedOn = "2026-03-08" }
+    }
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 330;
+}
+
+test "Domestic billing leaves the amount unchanged and charges no foreign fee" scenario quoteCardholderBilling {
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT" };
+    request { fxQuote = { accountId = "A1"; transactionCurrency = "USD"; billingCurrency = "USD"; sourceAmount = 10000 } }
+    expect accepted;
+    expect reply.fxQuote.billingAmount == 10000;
+    expect reply.fxQuote.foreignFee == 0;
+    request {
+        fxQuote = { accountId = "A1"; transactionCurrency = "USD"; billingCurrency = "USD";
+            sourceAmount = 10000; minorRatePpm = 1100000 }
+    }
+    expect rejected INVALID_FX_QUOTE;
+}
+
+test "A foreign quote rejects missing rates and out-of-range converted amounts" scenario quoteCardholderBilling {
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT" };
+    request { fxQuote = { accountId = "A1"; transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 1 } }
+    expect rejected INVALID_FX_QUOTE;
+    request {
+        fxQuote = { accountId = "A1"; transactionCurrency = "EUR"; billingCurrency = "USD";
+            sourceAmount = 1; minorRatePpm = 499999 }
+    }
+    expect rejected BILLING_AMOUNT_OUT_OF_RANGE;
+    request {
+        fxQuote = { accountId = "A1"; transactionCurrency = "EUR"; billingCurrency = "USD";
+            sourceAmount = 9000000000000000000; minorRatePpm = 2000000 }
+    }
+    expect rejected BILLING_AMOUNT_OUT_OF_RANGE;
+}

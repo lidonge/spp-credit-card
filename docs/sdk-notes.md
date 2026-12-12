@@ -108,3 +108,22 @@ Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing req
 that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads
 the field. Expected: an unset `long` or `int` reads as 0 like an unset `boolean` reads as false, or a compile warning that
 lists the requests missing the field. Workaround: the three configuration tests now set the new terms to 0.
+
+## Public Basic A-369 rejects the P1–P3 scenario declarations
+
+Public Basic `b0fe660` fails the compile step of `scripts/build-test.sh` on
+platform `2fb8f63`. Reproduce with
+`spp-basic check --source spp/src --environment testing --format text`.
+The first diagnostic is `SPP_LEGACY_SYNTAX` at
+`spp/src/cardaccount/model.spp:180:10`: `Scenario serial` is now written
+`Scenario`. The baseline has 82 declarations using the former spelling.
+The compiler rejects them before generation or native tests.
+
+A-369 changes the accepted S++ syntax. Keep the platform sources intact
+when diagnosing this failure. Basic `fa4ebf7` includes the same-domain role
+update (G1) and predates the syntax restriction. The same platform commit
+passes `scripts/build-test.sh` on that revision, with 219 native tests passing.
+
+## P4 APP repository predicates on Basic fa4ebf7
+
+An APP binding using `repository clearingRecords where (networkId == reversalOf.networkId and (recordRef == reversalOf.recordRef or originalRef == reversalOf.recordRef)) using records findReversalHistory;` fails `spp-basic check` with `mismatched input '==' expecting ','` on the nested predicate. The clearing-history read uses the same predicate in its MyBatis mapper.

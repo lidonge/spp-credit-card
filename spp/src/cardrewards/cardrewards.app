@@ -39,6 +39,9 @@ tables entities {
     table REWARD_LOT(RewardLot) {
         primarykey(RewardLot.accountId, RewardLot.expiryDay, RewardLot.txnId);
     }
+    table REWARD_AWARD(RewardAward) {
+        primarykey(RewardAward.productCode, RewardAward.awardCode);
+    }
     table REWARD_REDEMPTION(RewardRedemption) {
         primarykey(RewardRedemption.redemptionId);
         index byAccount(RewardRedemption.accountId);
@@ -48,6 +51,7 @@ tables entities {
 scope {
     local(in requestContext, out responseContext) {
         repository rewardRules where (productCode == rewardRule.productCode) using records findRulesOfProduct;
+        repository rewardLots where (accountId == rewardRedemption.accountId) using records findRedemptionLots;
         repository rewardLots where (accountId == rewardLot.accountId) using records findLotsOfAccount;
     }
 }

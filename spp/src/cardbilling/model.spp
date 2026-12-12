@@ -1,6 +1,8 @@
 domain cardbilling;
 
 Enum RejectionCode {
+    INVALID_FX_QUOTE,
+    BILLING_AMOUNT_OUT_OF_RANGE,
     ACCOUNT_ID_REQUIRED,
     ACCOUNT_EXISTS,
     PRODUCT_REQUIRED,
@@ -516,9 +518,14 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
         amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
     }
     if (feeRequest.feeType == FeeType.FOREIGN) {
-        amount = feeRequest.baseAmount * billingTerms.foreignFeeBp / BASIS_POINT_DIVISOR;
+        computeForeignFee;
+        amount = feeRequest.feeAmount;
     }
     feeRequest.feeAmount = amount;
+}
+
+atomic calculate computeForeignFee(BillingTerms, FeeRequest) {
+    feeRequest.feeAmount = feeRequest.baseAmount * billingTerms.foreignFeeBp / BASIS_POINT_DIVISOR;
 }
 
 atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {

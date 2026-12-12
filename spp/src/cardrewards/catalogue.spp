@@ -1,0 +1,80 @@
+domain cardrewards;
+
+Entity RewardAward {
+    business("Product whose cardholders may redeem the award") String productCode;
+    business("Catalogue item to fulfil") String awardCode;
+    business("Price in points for one item") long pointCost;
+    boolean enabled;
+}
+
+Contract AwardTerms {
+    long pointCost;
+    boolean enabled;
+}
+
+atomic check checkAwardTerms(RewardAward, AwardTerms) {
+    require(rewardAward.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(rewardAward.awardCode != BLANK, RejectionCode.AWARD_CODE_REQUIRED);
+    require(awardTerms.pointCost > 0, RejectionCode.POINTS_NOT_POSITIVE);
+}
+
+atomic calculate applyAwardTerms(RewardAward, AwardTerms) {
+    rewardAward.pointCost = awardTerms.pointCost;
+    rewardAward.enabled = awardTerms.enabled;
+}
+
+atomic calculate selectAward(PointsBalance, RewardRedemption, RewardAward) {
+    rewardAward.productCode = pointsBalance.productCode;
+    rewardAward.awardCode = rewardRedemption.awardCode;
+}
+
+atomic check checkAwardAvailable(RewardAward) {
+    require(rewardAward && rewardAward.enabled, RejectionCode.AWARD_UNAVAILABLE);
+}
+
+atomic calculate priceAward(RewardAward, RewardRedemption) {
+    rewardRedemption.points = rewardAward.pointCost;
+    rewardRedemption.credit = 0;
+}
+
+Scenario maintainRewardAward(RewardAward, AwardTerms) {
+    checkAwardTerms;
+    findRewardAward;
+    applyAwardTerms;
+    if (!rewardAward) {
+        transaction {
+            insertRewardAward;
+        }
+    } else {
+        transaction {
+            updateRewardAward;
+        }
+    }
+}
+
+Scenario redeemRewardAward(RewardRedemption, RewardAward, RewardLot[], PointsBalance,
+        PointsPool, RewardProgram, PointsMove) {
+    findRewardRedemption;
+    checkRedemptionAbsent;
+    findPointsBalance by rewardRedemption;
+    identify(pointsBalance);
+    findPointsPool;
+    identify(pointsPool);
+    findRewardProgram;
+    identify(rewardProgram);
+    selectAward;
+    findRewardAward;
+    checkAwardAvailable;
+    priceAward;
+    checkRedemption;
+    findRedemptionLots;
+    allocateRedemptionLots;
+    checkLotsCoverRedemption;
+    transaction {
+        insertRewardRedemption;
+        updateRewardLot;
+        returnPoints bounds {
+            pointsBalance.points: [0, null];
+        };
+    }
+}

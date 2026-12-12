@@ -1,0 +1,78 @@
+domain cardgl;
+
+Role NetworkSettlement;
+
+Contract SettlementGlCheck {
+    business("Card network with its own GL control account") String networkId;
+    business("Ledger control account for that network") String glCode;
+}
+
+take SettlementGlCheck as GlAccount { mapsame; }
+take SettlementGlCheck as NetworkSettlement { mapsame; }
+
+atomic query findOriginalJournal(GlReversal, GlJournal[]);
+
+atomic check checkReversalReference(GlReversal) {
+    require(glReversal.originalEventId != BLANK, RejectionCode.ORIGINAL_EVENT_REQUIRED);
+}
+
+atomic check checkReversalAbsent(GlReversal) {
+    require(!glReversal, RejectionCode.REVERSAL_EXISTS);
+}
+
+atomic check checkOriginalJournal(GlJournal[], BookingDay) {
+    require(glJournals.length > 0, RejectionCode.ORIGINAL_EVENT_NOT_FOUND);
+    for (GlJournal original : glJournals) {
+        require(original.eventType != REVERSAL_EVENT && original.businessDay <= bookingDay.businessDay,
+            RejectionCode.INVALID_REVERSAL);
+    }
+}
+
+atomic calculate prepareJournalReversal(GlJournal, GlJournal[], GlReversal) {
+    for (GlJournal original : glJournals) {
+        glJournal.eventType = REVERSAL_EVENT;
+        glJournal.originalEventId = original.eventId;
+        glJournal.debitCode = original.creditCode;
+        glJournal.creditCode = original.debitCode;
+        glJournal.amount = original.amount;
+        glJournal.sourceRef = original.sourceRef;
+    }
+    glReversal.eventId = glJournal.eventId;
+}
+
+atomic check checkSettlementGl(GlAccount, NetworkSettlement) {
+    require(glAccount.balance == networkSettlement.position, RejectionCode.SETTLEMENT_GL_MISMATCH);
+}
+
+Scenario reverseCardEvent(GlJournal, GlJournal[], GlReversal, BookingDay, GlDayClose, GlAccount[]) {
+    checkEventId;
+    checkReversalReference;
+    findGlReversal;
+    checkReversalAbsent;
+    findGlJournal(glJournal);
+    checkEventAbsent;
+    computeDay;
+    stampJournalDay;
+    findGlDayClose;
+    checkDayOpen;
+    findOriginalJournal;
+    checkOriginalJournal;
+    prepareJournalReversal;
+    findAllGlAccounts;
+    checkAccountsExist;
+    transaction {
+        insertGlReversal;
+        insertGlJournal(glJournal);
+        postJournal bounds {
+            glAccounts.balance: [null, null];
+        };
+    }
+}
+
+readonly Scenario reconcileSettlementGl(SettlementGlCheck, GlAccount, NetworkSettlement) {
+    findGlAccount by settlementGlCheck;
+    identify(glAccount);
+    findNetworkSettlement by settlementGlCheck;
+    identify(networkSettlement);
+    checkSettlementGl;
+}
