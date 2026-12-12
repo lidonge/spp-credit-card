@@ -559,6 +559,7 @@ test "A statement is late only after its due date" scenario ageAccount {
     expect accepted;
     expect reply.delinquencyState.dpd == 0;
     expect reply.delinquencyState.lastCountedCycle == 0;
+}
 
 // Reg Z 1026.59: an active penalty APR is reviewed at least every six months.
 test "A review that finds the factors still justify the penalty APR keeps it and schedules the next one" scenario reviewPenaltyApr {
