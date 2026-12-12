@@ -292,7 +292,7 @@ quantum update settleNetwork(IssuerFunding, NetworkSettlement, SettlementMove) {
     networkSettlement.position -> issuerFunding.position : settlementMove.receive;
 }
 
-Scenario serial openClearingNetwork(NetworkClearing, NetworkOpening) {
+Scenario openClearingNetwork(NetworkClearing, NetworkOpening) {
     checkOpening;
     findNetworkClearing;
     checkNetworkAbsent;
@@ -302,7 +302,7 @@ Scenario serial openClearingNetwork(NetworkClearing, NetworkOpening) {
     }
 }
 
-Scenario serial openIssuerFunding(IssuerFunding, NetworkOpening) {
+Scenario openIssuerFunding(IssuerFunding, NetworkOpening) {
     findIssuerFunding;
     checkFundAbsent;
     stampFunding;
@@ -311,7 +311,7 @@ Scenario serial openIssuerFunding(IssuerFunding, NetworkOpening) {
     }
 }
 
-Scenario serial ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
+Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
         PostingRequest) {
     checkRecordInput;
     findClearingRecord(clearingRecord);
@@ -339,7 +339,7 @@ Scenario serial ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, 
     }
 }
 
-Scenario serial settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFunding, NetworkSettlement, SettlementMove) {
+Scenario settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFunding, NetworkSettlement, SettlementMove) {
     checkSettlementInput;
     findSettlementRecord;
     checkSettlementAbsent;
@@ -347,7 +347,7 @@ Scenario serial settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFundi
     identify(networkClearing);
     findIssuerFunding;
     identify(issuerFunding);
-    findNetworkSettlement by NetworkClearing;
+    findNetworkSettlement by networkClearing;
     checkSettlementDue;
     prepareSettlement;
     transaction {
@@ -360,14 +360,14 @@ Scenario serial settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFundi
     }
 }
 
-readonly Scenario serial reconcileNetwork(NetworkClearing, NetworkSettlement) {
+readonly Scenario reconcileNetwork(NetworkClearing, NetworkSettlement) {
     findNetworkClearing;
     identify(networkClearing);
-    findNetworkSettlement by NetworkClearing;
+    findNetworkSettlement by networkClearing;
     identify(networkSettlement);
     checkReconciled;
 }
 
-readonly Scenario serial viewClearingFileSummary(FileQuery, FileSummary[]) {
+readonly Scenario viewClearingFileSummary(FileQuery, FileSummary[]) {
     summarizeFile;
 }

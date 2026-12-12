@@ -177,7 +177,7 @@ quantum update unsettleHold(CardLine, LineMove) {
     cardLine.used -> cardLine.held : lineMove.amount;
 }
 
-Scenario serial openIssuerPool(IssuerPool, PoolOpening) {
+Scenario openIssuerPool(IssuerPool, PoolOpening) {
     findIssuerPool;
     checkPoolAbsent;
     stampPool;
@@ -186,7 +186,7 @@ Scenario serial openIssuerPool(IssuerPool, PoolOpening) {
     }
 }
 
-Scenario serial openCardAccount(CardAccount, CardLine, IssuerPool, LineMove) {
+Scenario openCardAccount(CardAccount, CardLine, IssuerPool, LineMove) {
     checkAccountOpening;
     findCardAccount;
     checkAccountAbsent;
@@ -202,16 +202,16 @@ Scenario serial openCardAccount(CardAccount, CardLine, IssuerPool, LineMove) {
     }
 }
 
-readonly Scenario serial viewCardAccount(CardAccount, CardLine) {
+readonly Scenario viewCardAccount(CardAccount, CardLine) {
     findCardAccount;
     identify(cardAccount);
-    findCardLine by CardAccount;
+    findCardLine by cardAccount;
 }
 
-Scenario serial changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
+Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
     findCardAccount;
     identify(cardAccount);
-    findCardLine by CardAccount;
+    findCardLine by cardAccount;
     findIssuerPool;
     identify(issuerPool);
     checkLimitChange;
@@ -228,10 +228,10 @@ Scenario serial changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange
     }
 }
 
-Scenario serial changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange) {
+Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange) {
     findCardAccount;
     identify(cardAccount);
-    findCardLine by CardAccount;
+    findCardLine by cardAccount;
     findIssuerPool;
     identify(issuerPool);
     checkStatusChange;

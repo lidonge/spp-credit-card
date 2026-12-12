@@ -193,7 +193,7 @@ atomic calculate applyHolderCorrection(Card, HolderCorrection) {
     card.expiresOn = holderCorrection.expiresOn;
 }
 
-Scenario serial issueCard(Card, CardIssue, CardAccount, PanParts, LuhnState) {
+Scenario issueCard(Card, CardIssue, CardAccount, PanParts, LuhnState) {
     findCardAccount;
     identify(cardAccount);
     checkIssueRequest;
@@ -207,8 +207,8 @@ Scenario serial issueCard(Card, CardIssue, CardAccount, PanParts, LuhnState) {
     }
 }
 
-Scenario serial replaceCard(Card, CardIssue, CardAccount, PanParts, LuhnState, CardReplacement, OldCard) {
-    findOldCard by CardReplacement;
+Scenario replaceCard(Card, CardIssue, CardAccount, PanParts, LuhnState, CardReplacement, OldCard) {
+    findOldCard by cardReplacement;
     identify(oldCard);
     findCardAccount;
     identify(cardAccount);
@@ -226,7 +226,7 @@ Scenario serial replaceCard(Card, CardIssue, CardAccount, PanParts, LuhnState, C
     }
 }
 
-Scenario serial activateCard(Card, Activation) {
+Scenario activateCard(Card, Activation) {
     findCard;
     identify(card);
     checkActivation;
@@ -236,7 +236,7 @@ Scenario serial activateCard(Card, Activation) {
     }
 }
 
-Scenario serial reportCardStatus(Card, CardStatusReport) {
+Scenario reportCardStatus(Card, CardStatusReport) {
     findCard;
     identify(card);
     checkStatusReport;
@@ -246,7 +246,7 @@ Scenario serial reportCardStatus(Card, CardStatusReport) {
     }
 }
 
-Scenario serial correctCard(Card, HolderCorrection) {
+Scenario correctCard(Card, HolderCorrection) {
     findCard;
     identify(card);
     checkHolderCorrection;
@@ -256,13 +256,13 @@ Scenario serial correctCard(Card, HolderCorrection) {
     }
 }
 
-readonly Scenario serial viewCard(Card) {
+readonly Scenario viewCard(Card) {
     findCard;
     identify(card);
 }
 
 atomic query findCardsOfAccount(Card, Card[]);
 
-readonly Scenario serial listCards(Card, Card[]) {
+readonly Scenario listCards(Card, Card[]) {
     findCardsOfAccount;
 }

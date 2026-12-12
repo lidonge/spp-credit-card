@@ -62,7 +62,7 @@ atomic calculate resolvePricing(CardProduct, PricingRequest, PricingTerms) {
     }
 }
 
-Scenario serial registerCardProduct(CardProduct, ProductRegistration) {
+Scenario registerCardProduct(CardProduct, ProductRegistration) {
     checkProductTerms;
     stampRegistration;
     findCardProduct;
@@ -72,7 +72,7 @@ Scenario serial registerCardProduct(CardProduct, ProductRegistration) {
     }
 }
 
-readonly Scenario serial priceCardProduct(CardProduct, PricingRequest, PricingTerms) {
+readonly Scenario priceCardProduct(CardProduct, PricingRequest, PricingTerms) {
     findCardProduct;
     identify(cardProduct);
     resolvePricing;

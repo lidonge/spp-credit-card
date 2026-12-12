@@ -177,7 +177,7 @@ atomic query findHoldsOfAccount(PendingAuthorization, PendingAuthorization[]);
 
 atomic query findDueHolds(ExpiryRun, PendingAuthorization[]);
 
-Scenario serial authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove) {
+Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove) {
     checkAuthorizationRequest;
     findPendingAuthorization;
     checkAuthorizationAbsent;
@@ -203,7 +203,7 @@ Scenario serial authorize(PendingAuthorization, Card, CardAccount, CardLine, Hol
     }
 }
 
-Scenario serial expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, ExpiryRun) {
+Scenario expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, ExpiryRun) {
     findPendingAuthorization;
     identify(pendingAuthorization);
     checkHoldDue;
@@ -220,12 +220,12 @@ Scenario serial expireHold(PendingAuthorization, CardAccount, CardLine, LineMove
     }
 }
 
-readonly Scenario serial listDueHolds(ExpiryRun, PendingAuthorization[]) {
+readonly Scenario listDueHolds(ExpiryRun, PendingAuthorization[]) {
     prepareDueRun;
     findDueHolds;
 }
 
-Scenario serial flagFraud(PendingAuthorization, FraudResult) {
+Scenario flagFraud(PendingAuthorization, FraudResult) {
     findPendingAuthorization;
     identify(pendingAuthorization);
     toggleFraud;
@@ -234,11 +234,11 @@ Scenario serial flagFraud(PendingAuthorization, FraudResult) {
     }
 }
 
-readonly Scenario serial listPendingAuthorizations(PendingAuthorization, PendingAuthorization[]) {
+readonly Scenario listPendingAuthorizations(PendingAuthorization, PendingAuthorization[]) {
     findHoldsOfAccount;
 }
 
-readonly Scenario serial viewAuthorization(PendingAuthorization) {
+readonly Scenario viewAuthorization(PendingAuthorization) {
     findPendingAuthorization;
     identify(pendingAuthorization);
 }

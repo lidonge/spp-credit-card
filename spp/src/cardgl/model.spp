@@ -181,8 +181,8 @@ atomic check checkAccountsExist(GlJournal, GlAccount[]) {
 
 // The credit account gives, the debit account receives: the sum of the space stays zero.
 quantum update postJournal(GlJournal, GlAccount[]) {
-    GlAccount debit = pick glAccounts by glCode = glJournal.debitCode;
-    GlAccount credit = pick glAccounts by glCode = glJournal.creditCode;
+    GlAccount debit = glAccounts[glCode == glJournal.debitCode].one;
+    GlAccount credit = glAccounts[glCode == glJournal.creditCode].one;
     credit.balance -> debit.balance : glJournal.amount;
 }
 
@@ -226,7 +226,7 @@ atomic check checkAccountsInSync(GlAccount[], TrialLine[]) {
     require(inSync, RejectionCode.ACCOUNT_OUT_OF_SYNC);
 }
 
-Scenario serial openGlAccount(GlAccount, Maintenance) {
+Scenario openGlAccount(GlAccount, Maintenance) {
     checkAccountNew;
     findGlAccount;
     checkAccountAbsent;
@@ -235,7 +235,7 @@ Scenario serial openGlAccount(GlAccount, Maintenance) {
     }
 }
 
-Scenario serial maintainPostingRule(PostingRule, RuleChange) {
+Scenario maintainPostingRule(PostingRule, RuleChange) {
     checkRule;
     findPostingRule;
     applyRuleChange;
@@ -250,7 +250,7 @@ Scenario serial maintainPostingRule(PostingRule, RuleChange) {
     }
 }
 
-Scenario serial bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount[]) {
+Scenario bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount[]) {
     checkEvent;
     computeDay;
     stampJournalDay;
@@ -272,7 +272,7 @@ Scenario serial bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, Gl
     }
 }
 
-Scenario serial closeGlDay(GlDayClose, BookingDay, GlDailyBalance[]) {
+Scenario closeGlDay(GlDayClose, BookingDay, GlDailyBalance[]) {
     computeDay;
     stampCloseDay;
     findGlDayClose;
@@ -287,12 +287,12 @@ Scenario serial closeGlDay(GlDayClose, BookingDay, GlDailyBalance[]) {
     }
 }
 
-readonly Scenario serial viewTrialBalance(BookingDay, TrialLine[]) {
+readonly Scenario viewTrialBalance(BookingDay, TrialLine[]) {
     computeDay;
     trialBalanceLines;
 }
 
-readonly Scenario serial verifyGlBalanced(BookingDay, TrialTotal, TrialLine[], GlAccount[]) {
+readonly Scenario verifyGlBalanced(BookingDay, TrialTotal, TrialLine[], GlAccount[]) {
     computeDay;
     trialBalanceTotal;
     checkBookBalanced;

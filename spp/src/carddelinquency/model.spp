@@ -340,7 +340,7 @@ quantum update recordRecovery(ChargeOffLoss, RecoveryRequest) {
     chargeOffLoss.total -> chargeOffLoss.recovered : recoveryRequest.amount;
 }
 
-Scenario serial openChargeOffLoss(ChargeOffLoss, LossOpening) {
+Scenario openChargeOffLoss(ChargeOffLoss, LossOpening) {
     findChargeOffLoss;
     checkLossAbsent;
     stampLoss;
@@ -349,7 +349,7 @@ Scenario serial openChargeOffLoss(ChargeOffLoss, LossOpening) {
     }
 }
 
-Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent) {
+Scenario ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent) {
     checkAccountId;
     findDelinquencyState;
     if (!delinquencyState) {
@@ -385,13 +385,13 @@ Scenario serial ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRu
     }
 }
 
-Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool) {
+Scenario chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool) {
     findDelinquencyState;
     identify(delinquencyState);
     checkChargeOffEligible;
-    findCardLine by DelinquencyState;
+    findCardLine by delinquencyState;
     identify(cardLine);
-    findCardBalance by DelinquencyState;
+    findCardBalance by delinquencyState;
     identify(cardBalance);
     findIssuerPool;
     identify(issuerPool);
@@ -414,7 +414,7 @@ Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, Charg
     }
 }
 
-Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss) {
+Scenario recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss) {
     findDelinquencyState;
     identify(delinquencyState);
     findChargeOffLoss;
@@ -430,7 +430,7 @@ Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, Recover
     }
 }
 
-readonly Scenario serial viewDelinquency(DelinquencyState) {
+readonly Scenario viewDelinquency(DelinquencyState) {
     findDelinquencyState;
     identify(delinquencyState);
 }

@@ -301,7 +301,7 @@ quantum update settleDispute(Resolution, DisputeSuspense, CardBalance, CardLine,
     cardLine.used -> cardLine.available : resolution.creditedInterest + resolution.creditedFees;
 }
 
-Scenario serial openDisputeSuspense(DisputeSuspense, Opening) {
+Scenario openDisputeSuspense(DisputeSuspense, Opening) {
     findDisputeSuspense;
     checkSuspenseAbsent;
     stampSuspense;
@@ -310,18 +310,18 @@ Scenario serial openDisputeSuspense(DisputeSuspense, Opening) {
     }
 }
 
-Scenario serial openDispute(DisputeCase, DisputeState, CardTransaction, DisputeSuspense, CardBalance, CardLine, LiabilityTerms) {
+Scenario openDispute(DisputeCase, DisputeState, CardTransaction, DisputeSuspense, CardBalance, CardLine, LiabilityTerms) {
     checkOpeningInput;
     findDisputeCase;
     checkDisputeAbsent;
     findCardTransaction;
     checkTransaction;
     checkNoticeWindow;
-    findCardBalance by DisputeCase;
+    findCardBalance by disputeCase;
     identify(cardBalance);
     findDisputeSuspense;
     identify(disputeSuspense);
-    findCardLine by DisputeCase;
+    findCardLine by disputeCase;
     identify(cardLine);
     planDeadlines;
     planLiability;
@@ -335,7 +335,7 @@ Scenario serial openDispute(DisputeCase, DisputeState, CardTransaction, DisputeS
     }
 }
 
-Scenario serial acknowledgeDispute(DisputeCase, DisputeState, Acknowledgement) {
+Scenario acknowledgeDispute(DisputeCase, DisputeState, Acknowledgement) {
     findDisputeCase;
     identify(disputeCase);
     findDisputeState;
@@ -347,7 +347,7 @@ Scenario serial acknowledgeDispute(DisputeCase, DisputeState, Acknowledgement) {
     }
 }
 
-Scenario serial raiseChargeback(DisputeState, ChargebackFiling) {
+Scenario raiseChargeback(DisputeState, ChargebackFiling) {
     findDisputeState;
     identify(disputeState);
     checkChargebackFiling;
@@ -357,7 +357,7 @@ Scenario serial raiseChargeback(DisputeState, ChargebackFiling) {
     }
 }
 
-Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, DisputeSuspense, CardBalance, CardLine,
+Scenario resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, DisputeSuspense, CardBalance, CardLine,
         InterestIncome, FeeIncome) {
     findDisputeCase;
     identify(disputeCase);
@@ -366,9 +366,9 @@ Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolu
     findDisputeOutcome;
     checkOutcomeAbsent;
     checkResolvable;
-    findCardBalance by DisputeCase;
+    findCardBalance by disputeCase;
     identify(cardBalance);
-    findCardLine by DisputeCase;
+    findCardLine by disputeCase;
     identify(cardLine);
     findDisputeSuspense;
     identify(disputeSuspense);
@@ -392,7 +392,7 @@ Scenario serial resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolu
     }
 }
 
-readonly Scenario serial viewDispute(DisputeCase, DisputeState) {
+readonly Scenario viewDispute(DisputeCase, DisputeState) {
     findDisputeCase;
     identify(disputeCase);
     findDisputeState;

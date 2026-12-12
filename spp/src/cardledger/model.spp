@@ -259,14 +259,14 @@ atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
 
 atomic query findAllTransactionTypes(TransactionType[]);
 
-Scenario serial postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
+Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
         PendingAuthorization, PostingPlan) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
     findCard;
     findCardAccount;
-    findCardLine by CardTransaction;
+    findCardLine by cardTransaction;
     findCardBalance;
     identify(cardBalance);
     findNetworkSettlement;
@@ -302,12 +302,12 @@ Scenario serial postTransaction(CardTransaction, Card, CardAccount, CardLine, Ca
     }
 }
 
-Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan) {
+Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
     findCardAccount;
-    findCardLine by CardTransaction;
+    findCardLine by cardTransaction;
     identify(cardAccount);
     findCardBalance;
     identify(cardBalance);
@@ -324,13 +324,13 @@ Scenario serial postMerchantCredit(CardTransaction, CardAccount, CardLine, CardB
     }
 }
 
-Scenario serial reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
+Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
         PendingAuthorization, PostingPlan) {
     findCardTransaction;
     identify(cardTransaction);
     checkReversible;
     findCardAccount;
-    findCardLine by CardTransaction;
+    findCardLine by cardTransaction;
     identify(cardAccount);
     findCardBalance;
     identify(cardBalance);
@@ -361,22 +361,22 @@ Scenario serial reverseTransaction(CardTransaction, CardAccount, CardLine, CardB
     }
 }
 
-readonly Scenario serial verifyDailyTransaction(CardTransaction, Card, CardAccount, VerificationResult) {
+readonly Scenario verifyDailyTransaction(CardTransaction, Card, CardAccount, VerificationResult) {
     findCard;
     findCardAccount;
     verifyLinks;
 }
 
-readonly Scenario serial browseTransactions(CardTransaction, CardTransaction[]) {
+readonly Scenario browseTransactions(CardTransaction, CardTransaction[]) {
     findTransactionsOfAccount;
 }
 
-readonly Scenario serial viewTransaction(CardTransaction) {
+readonly Scenario viewTransaction(CardTransaction) {
     findCardTransaction;
     identify(cardTransaction);
 }
 
-Scenario serial openLedgerPosition(CardBalance, PositionOpening) {
+Scenario openLedgerPosition(CardBalance, PositionOpening) {
     findCardBalance;
     checkPositionAbsentBalance;
     stampBalance;
@@ -385,7 +385,7 @@ Scenario serial openLedgerPosition(CardBalance, PositionOpening) {
     }
 }
 
-Scenario serial openNetworkPosition(NetworkSettlement, PositionOpening) {
+Scenario openNetworkPosition(NetworkSettlement, PositionOpening) {
     findNetworkSettlement;
     checkPositionAbsentNetwork;
     stampNetwork;
@@ -394,7 +394,7 @@ Scenario serial openNetworkPosition(NetworkSettlement, PositionOpening) {
     }
 }
 
-Scenario serial maintainTransactionType(TransactionType, TypeChange) {
+Scenario maintainTransactionType(TransactionType, TypeChange) {
     checkTypeCode;
     findTransactionType;
     applyTypeChange;
@@ -409,6 +409,6 @@ Scenario serial maintainTransactionType(TransactionType, TypeChange) {
     }
 }
 
-readonly Scenario serial listTransactionTypes(TransactionType[]) {
+readonly Scenario listTransactionTypes(TransactionType[]) {
     findAllTransactionTypes;
 }

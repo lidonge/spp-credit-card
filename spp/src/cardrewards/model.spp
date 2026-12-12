@@ -235,7 +235,7 @@ atomic calculate selectRate(RewardLot, RewardRule[], EarnRate) {
 
 atomic calculate planAward(RewardLot, RewardProgram, EarnRate, EarnEvent, PointsMove) {
     rewardLot.multiplierPct = earnRate.multiplierPct;
-    rewardLot.earned = roundDown(rewardLot.amount * earnRate.multiplierPct / 10000, 0);
+    rewardLot.earned = (rewardLot.amount * earnRate.multiplierPct / 10000).roundDown(0);
     rewardLot.remaining = rewardLot.earned;
     rewardLot.refunded = 0;
     rewardLot.clawed = 0;
@@ -267,7 +267,7 @@ atomic calculate planReversal(RewardLot[], PointsReversal) {
                     || item.refunded + pointsReversal.refundAmount > item.amount) {
                 pointsReversal.claw = -2;
             } else {
-                long due = roundDown(item.earned * (item.refunded + pointsReversal.refundAmount) / item.amount, 0)
+                long due = (item.earned * (item.refunded + pointsReversal.refundAmount) / item.amount).roundDown(0)
                     - item.clawed - item.unrecovered;
                 long taken = min(due, item.remaining);
                 item.refunded = item.refunded + pointsReversal.refundAmount;
@@ -309,7 +309,7 @@ atomic check checkRedemptionAbsent(RewardRedemption) {
 
 // Statement credit = floor(points * value of 100 points / 100). The oldest lots are used first.
 atomic calculate planRedemption(RewardRedemption, RewardProgram, RewardLot[], PointsMove) {
-    rewardRedemption.credit = roundDown(rewardRedemption.points * rewardProgram.minorPer100Points / 100, 0);
+    rewardRedemption.credit = (rewardRedemption.points * rewardProgram.minorPer100Points / 100).roundDown(0);
     pointsMove.points = rewardRedemption.points;
     long need = rewardRedemption.points;
     for (RewardLot item : rewardLots) {
@@ -361,7 +361,7 @@ quantum update redeemForCredit(PointsBalance, PointsPool, PointsMove, RewardRede
     cardLine.used -> cardLine.available : rewardRedemption.credit;
 }
 
-Scenario serial maintainRewardProgram(RewardProgram, ProgramChange) {
+Scenario maintainRewardProgram(RewardProgram, ProgramChange) {
     checkProgram;
     findRewardProgram;
     applyProgramChange;
@@ -376,7 +376,7 @@ Scenario serial maintainRewardProgram(RewardProgram, ProgramChange) {
     }
 }
 
-Scenario serial maintainRewardRule(RewardRule, RuleChange) {
+Scenario maintainRewardRule(RewardRule, RuleChange) {
     checkRule;
     findRewardRule;
     applyRuleChange;
@@ -391,7 +391,7 @@ Scenario serial maintainRewardRule(RewardRule, RuleChange) {
     }
 }
 
-Scenario serial openPointsPool(PointsPool, PoolOpening) {
+Scenario openPointsPool(PointsPool, PoolOpening) {
     findPointsPool;
     checkPoolAbsent;
     stampPool;
@@ -400,7 +400,7 @@ Scenario serial openPointsPool(PointsPool, PoolOpening) {
     }
 }
 
-Scenario serial openRewardsExpense(RewardsExpense, PoolOpening) {
+Scenario openRewardsExpense(RewardsExpense, PoolOpening) {
     findRewardsExpense;
     checkExpenseAbsent;
     stampExpense;
@@ -409,7 +409,7 @@ Scenario serial openRewardsExpense(RewardsExpense, PoolOpening) {
     }
 }
 
-Scenario serial openPointsAccount(PointsBalance, PoolOpening) {
+Scenario openPointsAccount(PointsBalance, PoolOpening) {
     checkPointsAccountNew;
     findPointsBalance;
     checkPointsAccountAbsent;
@@ -419,7 +419,7 @@ Scenario serial openPointsAccount(PointsBalance, PoolOpening) {
     }
 }
 
-Scenario serial awardPoints(RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram, RewardRule,
+Scenario awardPoints(RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram, RewardRule,
         RewardRule[], EarnRate, EarnEvent, PointsMove) {
     findPointsBalance;
     identify(pointsBalance);
@@ -442,7 +442,7 @@ Scenario serial awardPoints(RewardLot, RewardLot[], PointsBalance, PointsPool, R
     }
 }
 
-Scenario serial reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
+Scenario reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
     checkReversalInput;
     findPointsBalance;
     identify(pointsBalance);
@@ -460,7 +460,7 @@ Scenario serial reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBala
     }
 }
 
-Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram,
+Scenario redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram,
         RewardsExpense, CardBalance, CardLine, PointsMove) {
     findRewardRedemption;
     checkRedemptionAbsent;
@@ -472,9 +472,9 @@ Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBal
     identify(rewardProgram);
     findRewardsExpense;
     identify(rewardsExpense);
-    findCardBalance by RewardRedemption;
+    findCardBalance by rewardRedemption;
     identify(cardBalance);
-    findCardLine by RewardRedemption;
+    findCardLine by rewardRedemption;
     identify(cardLine);
     checkRedemption;
     findLotsOfAccount;
@@ -491,7 +491,7 @@ Scenario serial redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBal
     }
 }
 
-Scenario serial expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
+Scenario expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
     findPointsBalance;
     identify(pointsBalance);
     findPointsPool;
@@ -507,11 +507,11 @@ Scenario serial expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance
     }
 }
 
-readonly Scenario serial viewPointsBalance(PointsBalance) {
+readonly Scenario viewPointsBalance(PointsBalance) {
     findPointsBalance;
     identify(pointsBalance);
 }
 
-readonly Scenario serial listRewardLots(RewardLot, RewardLot[]) {
+readonly Scenario listRewardLots(RewardLot, RewardLot[]) {
     findLotsOfAccount;
 }

@@ -277,7 +277,7 @@ quantum update payOutCredit(PaymentClearing, CardBalance, RefundPlan) {
     paymentClearing.position -> cardBalance.creditBalance : refundPlan.refund;
 }
 
-Scenario serial openPaymentClearing(PaymentClearing, Opening) {
+Scenario openPaymentClearing(PaymentClearing, Opening) {
     findPaymentClearing;
     checkClearingAbsent;
     stampClearing;
@@ -286,7 +286,7 @@ Scenario serial openPaymentClearing(PaymentClearing, Opening) {
     }
 }
 
-Scenario serial openPaymentAccount(PaymentAccount, Opening) {
+Scenario openPaymentAccount(PaymentAccount, Opening) {
     findPaymentAccount;
     checkAccountAbsent;
     initAccount;
@@ -295,15 +295,15 @@ Scenario serial openPaymentAccount(PaymentAccount, Opening) {
     }
 }
 
-Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms) {
+Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms) {
     findPayment;
     checkPaymentAbsent;
     findPaymentClearing;
     identify(paymentClearing);
-    findPaymentAccount by Payment;
+    findPaymentAccount by payment;
     identify(paymentAccount);
-    findCardBalance by Payment;
-    findCardLine by Payment;
+    findCardBalance by payment;
+    findCardLine by payment;
     findBillingAccount;
     identify(billingAccount);
     findBillingTerms;
@@ -333,16 +333,16 @@ Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAc
     }
 }
 
-Scenario serial reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
+Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
         ReturnRequest, ReturnOutcome) {
     findPayment;
     identify(payment);
     findPaymentClearing;
     identify(paymentClearing);
-    findPaymentAccount by Payment;
+    findPaymentAccount by payment;
     identify(paymentAccount);
-    findCardBalance by Payment;
-    findCardLine by Payment;
+    findCardBalance by payment;
+    findCardLine by payment;
     findBillingAccount;
     identify(billingAccount);
     checkReturnable;
@@ -357,12 +357,12 @@ Scenario serial reversePayment(Payment, PaymentClearing, PaymentAccount, CardBal
     }
 }
 
-Scenario serial refundCreditBalance(PaymentClearing, PaymentAccount, CardBalance, RefundRequest, RefundPlan) {
+Scenario refundCreditBalance(PaymentClearing, PaymentAccount, CardBalance, RefundRequest, RefundPlan) {
     findPaymentClearing;
     identify(paymentClearing);
     findPaymentAccount;
     identify(paymentAccount);
-    findCardBalance by PaymentAccount;
+    findCardBalance by paymentAccount;
     checkRefund;
     planRefund;
     transaction {
@@ -373,7 +373,7 @@ Scenario serial refundCreditBalance(PaymentClearing, PaymentAccount, CardBalance
     }
 }
 
-readonly Scenario serial viewPayment(Payment) {
+readonly Scenario viewPayment(Payment) {
     findPayment;
     identify(payment);
 }

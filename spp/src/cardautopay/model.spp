@@ -100,7 +100,7 @@ atomic calculate countOutcome(AutopayInstruction, AutopayOutcome) {
     }
 }
 
-Scenario serial setupAutopay(AutopayInstruction, AutopayChange) {
+Scenario setupAutopay(AutopayInstruction, AutopayChange) {
     checkSetup;
     findAutopayInstruction;
     checkAbsent;
@@ -110,7 +110,7 @@ Scenario serial setupAutopay(AutopayInstruction, AutopayChange) {
     }
 }
 
-Scenario serial cancelAutopay(AutopayInstruction, AutopayChange) {
+Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
     findAutopayInstruction;
     identify(autopayInstruction);
     checkCancel;
@@ -119,7 +119,7 @@ Scenario serial cancelAutopay(AutopayInstruction, AutopayChange) {
     }
 }
 
-Scenario serial planAutopay(AutopayInstruction, BillingAccount, AutopayRun) {
+Scenario planAutopay(AutopayInstruction, BillingAccount, AutopayRun) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
@@ -132,7 +132,7 @@ Scenario serial planAutopay(AutopayInstruction, BillingAccount, AutopayRun) {
     }
 }
 
-Scenario serial recordAutopayOutcome(AutopayInstruction, AutopayOutcome) {
+Scenario recordAutopayOutcome(AutopayInstruction, AutopayOutcome) {
     findAutopayInstruction;
     identify(autopayInstruction);
     countOutcome;

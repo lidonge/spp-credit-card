@@ -319,9 +319,9 @@ atomic check checkStatementAbsent(Statement) {
 // interest; a balance still on the last statement after a revolving cycle bears
 // trailing interest until it is paid.
 atomic calculate computeInterest(BillingAccount, BillingTerms, InterestResult) {
-    BigDecimal(18,0,HALF_UP) interestPurchase;
-    BigDecimal(18,0,HALF_UP) interestCash;
-    BigDecimal(18,0,HALF_UP) interestTransfer;
+    decimal(18,0,HALF_UP) interestPurchase;
+    decimal(18,0,HALF_UP) interestCash;
+    decimal(18,0,HALF_UP) interestTransfer;
     long purchaseBase = billingAccount.sumBilledPurchase + billingAccount.sumCyclePurchase;
     interestResult.graceApplied = billingAccount.graceRestored;
     if (billingAccount.graceRestored) {
@@ -342,9 +342,9 @@ atomic calculate computeInterest(BillingAccount, BillingTerms, InterestResult) {
         interestResult.interestTopUp = billingTerms.minInterest - interestResult.interestTotal;
         interestResult.interestTotal = billingTerms.minInterest;
     }
-    BigDecimal(18,0,HALF_UP) adbPurchase;
-    BigDecimal(18,0,HALF_UP) adbCash;
-    BigDecimal(18,0,HALF_UP) adbTransfer;
+    decimal(18,0,HALF_UP) adbPurchase;
+    decimal(18,0,HALF_UP) adbCash;
+    decimal(18,0,HALF_UP) adbTransfer;
     interestResult.adbPurchase = 0;
     interestResult.adbCash = 0;
     interestResult.adbTransfer = 0;
@@ -366,7 +366,7 @@ atomic calculate computeMinimumPayment(CardBalance, BillingTerms, InterestResult
         + cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer;
     long charges = cardBalance.interest + cardBalance.fees + interestResult.interestTotal;
     minimumPayment.newBalance = principal + charges + cardBalance.creditBalance;
-    BigDecimal(18,0,HALF_UP) wanted;
+    decimal(18,0,HALF_UP) wanted;
     if (billingTerms.minPaymentPlusCharges) {
         wanted = principal * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR + charges;
     } else {
@@ -593,7 +593,7 @@ quantum update billBuckets(CardBalance) {
     cardBalance.cycleTransfer -> cardBalance.billedTransfer : cardBalance.cycleTransfer;
 }
 
-Scenario serial configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
+Scenario configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
     findRegulatoryLimits;
     checkLimitsAbsent;
     stampLimits;
@@ -602,7 +602,7 @@ Scenario serial configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
     }
 }
 
-Scenario serial configureBillingTerms(BillingTerms, RegulatoryLimits, BookOpening) {
+Scenario configureBillingTerms(BillingTerms, RegulatoryLimits, BookOpening) {
     findRegulatoryLimits;
     identify(regulatoryLimits);
     findBillingTerms;
@@ -614,7 +614,7 @@ Scenario serial configureBillingTerms(BillingTerms, RegulatoryLimits, BookOpenin
     }
 }
 
-Scenario serial openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
+Scenario openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
     stampInterestIncome;
     stampFeeIncome;
     transaction {
@@ -624,7 +624,7 @@ Scenario serial openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
 }
 
 // The balance buckets are opened by cardledger (openLedgerPosition) with the account.
-Scenario serial openBillingAccount(BillingAccount, BillingTerms, BookOpening) {
+Scenario openBillingAccount(BillingAccount, BillingTerms, BookOpening) {
     checkOpeningInput;
     findBillingAccount;
     checkAccountAbsent;
@@ -637,10 +637,10 @@ Scenario serial openBillingAccount(BillingAccount, BillingTerms, BookOpening) {
     }
 }
 
-Scenario serial captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCapture) {
+Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCapture) {
     findBillingAccount;
     identify(billingAccount);
-    findCardBalance by BillingAccount;
+    findCardBalance by billingAccount;
     findDayCapture;
     checkDayNew;
     captureBalances;
@@ -651,12 +651,12 @@ Scenario serial captureDailyBalance(BillingAccount, CardBalance, DayCapture, Dai
     }
 }
 
-Scenario serial closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
+Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
         InterestResult, MinimumPayment) {
     findBillingAccount;
     identify(billingAccount);
-    findCardBalance by BillingAccount;
-    findCardLine by BillingAccount;
+    findCardBalance by billingAccount;
+    findCardLine by billingAccount;
     findBillingTerms;
     identify(billingTerms);
     findInterestIncome;
@@ -684,11 +684,11 @@ Scenario serial closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, 
     }
 }
 
-Scenario serial assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest) {
+Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest) {
     findBillingAccount;
     identify(billingAccount);
-    findCardBalance by BillingAccount;
-    findCardLine by BillingAccount;
+    findCardBalance by billingAccount;
+    findCardLine by billingAccount;
     findBillingTerms;
     identify(billingTerms);
     findRegulatoryLimits;
@@ -709,16 +709,16 @@ Scenario serial assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, R
     }
 }
 
-Scenario serial settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
+Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
         Statement, DueDateRun) {
     findBillingAccount;
     identify(billingAccount);
     findStatement;
     identify(statement);
-    findPaymentAccount by BillingAccount;
+    findPaymentAccount by billingAccount;
     identify(paymentAccount);
-    findCardBalance by BillingAccount;
-    findCardLine by BillingAccount;
+    findCardBalance by billingAccount;
+    findCardLine by billingAccount;
     findBillingTerms;
     identify(billingTerms);
     findRegulatoryLimits;
