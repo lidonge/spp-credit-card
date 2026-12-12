@@ -151,3 +151,15 @@ Validation reports `localJdbc services declare different database/schema submiss
 applications have no calls between them and each application uses one database. Changing the logical
 resource name gives the same result. Keep matching PHY defaults in the joint build and supply
 `cardplatform.url` separately when deploying the stand-in application on its own process.
+
+## Cross-domain collection results need a repository-predicate query (Basic main 5e34bb28)
+
+A consumer binds a provider's array query with `bind q to provider.q;`. The consumer's empty result array is filled only when
+the provider's query is a repository-predicate query (`repository rows where (...) using records q;`). A provider query mapped
+to SQL (`query rows using mybatis "mappers/x.xml#q" q;`) binds and compiles, but its rows are treated as "existing collection
+members only" (ParticipantRoleBindings: a non-repository query adds the argument index to the existing collections), so rows not
+already in the consumer's array are dropped and the consumer sees an empty array, silently. A provider-side result type must
+also be a persisted entity with an APP primary key (`collection requires provider APP primary keys`; a Contract is refused),
+so an aggregate across domains cannot be returned as a Contract. carddelinquency therefore reads the payments themselves
+(`cardpayment.paymentsOf`, repository predicate) and sums in its calculate. Also: a `fake` names a service of another domain
+only (`fake carddelinquency.q` in a carddelinquency test is refused).

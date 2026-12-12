@@ -88,9 +88,16 @@ amounts, written once at resolution).
 | `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`; opened by `openDisputeSuspense`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` (cardbilling) | `holdProvisional`: billed purchases to the suspense, line used back to available. `settleDispute`: suspense to network recoverable, absorbed or back to the billed purchases; finance charge from the income book to `interest`; related interest and fees back to the income books; the line follows |
 | `carddelinquency` | `ChargeOffLoss` (`total`, `recovered`; opened by `openChargeOffLoss`) | `CardBalance`, `CardLine`, `IssuerPool` | `writeOff`: every billed bucket whole to `total`, the line in use and open to buy to `IssuerPool.unassigned`. `recordRecovery`: `total -> recovered` |
 
-The ageing facts (`AgeingInput`: `hasDue`, `oldestUnpaidDueOn`, `overdueMinimum`, `lastDueCycle`, `lastDuePaidOnTime`)
-are a contract of the request; the front end derives them from billing statements and applied payments. That derivation
-is not built (billing keeps the last statement only).
+The ageing facts (`AgeingInput`: `hasDue`, `oldestUnpaidDueOn`, `overdueMinimum`, `lastDueCycle`, `lastDuePaidOnTime`) are
+derived inside `ageAccount`, `planDelinquencyContact` and `recordDelinquencyContact` by `deriveAgeing`; the request carries
+only the run day (`AgeingRun.asOf`). The inputs are two cross-domain queries bound in the APP: `cardbilling.statementsOf`
+(the account's statements) and `cardpayment.paymentsOf` (its payments that were not returned). A statement is satisfied when
+the minimum payments counted toward it (`Payment.minimumApplied` per `statementId`) reach its `minimumDue`; a statement is
+late only after its due date. The minimum of a later statement is figured on the whole balance, so a satisfied statement
+also settles the arrears before it: the oldest unpaid minimum is the oldest due statement after the latest satisfied one
+(statements due before a re-aging do not count). A statement's minimum is "paid on time" when the part credited by its due
+date (`creditedAfterDue = false`) reaches it; that is the cure rule's input. Tests fake both queries; the cardaccount journey
+(step 11) runs them for real.
 
 `cardbilling.closeCycle` reads `DelinquencyState.penaltyStatus`. While it is ACTIVE and the terms carry `penaltyAprBp`
 (0 = none), each bucket bears the higher of its own APR and the penalty APR; the statement records the rates used and

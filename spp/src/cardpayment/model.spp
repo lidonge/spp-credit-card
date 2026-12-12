@@ -32,6 +32,7 @@ Enum RejectionCode {
     INVALID_RECEIPT_TIME, INVALID_PAYMENT_CUTOFF, INVALID_NEXT_BUSINESS_DATE
 }
 
+const boolean NOT_RETURNED = false;
 const int REFUND_MINIMUM = 100;
 const int CUTOFF_FLOOR = 1020;
 const int MINUTES_PER_DAY = 1440;
@@ -84,6 +85,9 @@ Entity PaymentAccount {
     business("The account holds a credit balance") boolean holdingCredit;
     business("Day the credit balance appeared") Date creditSince;
 }
+
+// The payments of an account that were not returned, read by carddelinquency to age the account.
+atomic query paymentsOf(PaymentAccount, Payment[]);
 
 Entity Payment {
     business("Payment identifier assigned by the receiving channel") String paymentId;

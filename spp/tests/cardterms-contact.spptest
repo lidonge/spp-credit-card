@@ -3,41 +3,47 @@ application cardplatform;
 
 test "Contact is timed from the oldest overdue due date and recorded once per milestone" scenario planDelinquencyContact {
     given DelinquencyState "A1" { accountId = "A1"; stage = EARLY };
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-10" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" }
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-10" }
     }
     expect accepted;
     expect reply.contactRun.due == false;
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-11" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" }
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" }
     }
     expect accepted;
     expect reply.contactRun.due == true;
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-11" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" };
         contactDelivery = { deliveredOn = "2027-01-11"; deliveryReference = "MAIL-1" }
     }
     expect accepted;
     expect reply.delinquencyContact.contactKind == EARLY_REMINDER;
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-12" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-12" };
         contactDelivery = { deliveredOn = "2027-01-12"; deliveryReference = "MAIL-2" }
     }
     expect rejected CONTACT_NOT_DUE;
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-31" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-31" };
         contactDelivery = { deliveredOn = "2027-01-31"; deliveryReference = "MAIL-3" }
     }
     expect accepted;
     expect reply.delinquencyContact.contactKind == FOLLOW_UP;
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-04-01" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-01" };
         contactDelivery = { deliveredOn = "2027-04-01"; deliveryReference = "MAIL-4" }
     }
     expect accepted;
@@ -47,15 +53,17 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
 test "Current and charged-off accounts have no delinquency contact" scenario planDelinquencyContact {
     given DelinquencyState "A1" { accountId = "A1"; stage = CHARGED_OFF };
     given DelinquencyState "A2" { accountId = "A2"; stage = CURRENT };
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
     request {
-        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-05-01" };
-        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" }
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-01" }
     }
     expect accepted;
     expect reply.contactRun.due == false;
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S1"; minimumApplied = 400; creditedAfterDue = true }] }
     request {
-        delinquencyState = { accountId = "A2" }; contactRun = { asOf = "2027-05-01" };
-        ageingInput = { hasDue = true; overdueMinimum = 0; oldestUnpaidDueOn = "2027-01-01" }
+        delinquencyState = { accountId = "A2" }; ageingRun = { asOf = "2027-05-01" }
     }
     expect accepted;
     expect reply.contactRun.due == false;

@@ -10,6 +10,9 @@ header responseContext {
 }
 
 
+bind statementsOf to cardbilling.statementsOf;
+bind paymentsOf to cardpayment.paymentsOf;
+
 play CardBalance by cardledger.CardBalance {
     accountId = accountId;
     cyclePurchase = cyclePurchase;

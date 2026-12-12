@@ -245,6 +245,9 @@ Entity Statement {
     business("Fees charged year to date, Reg Z 1026.7(b)(6)") long ytdFees;
 }
 
+// The statements of an account, read by carddelinquency to age it.
+atomic query statementsOf(BillingAccount, Statement[]);
+
 Contract BookOpening {
     Date openedOn;
 }

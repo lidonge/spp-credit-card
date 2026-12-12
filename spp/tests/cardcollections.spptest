@@ -161,14 +161,14 @@ test "Three settled workout installments allow re-aging, and old minimums stay b
     expect reply.stageEvent.toStage == CURRENT;
     request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-12" } }
     expect rejected AGE_BEFORE_REAGE;
-    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-14" }; ageingInput = {
-        hasDue = true; oldestUnpaidDueOn = "2027-02-13"; overdueMinimum = 2500; lastDueCycle = 7
-    } }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S7"; cycleNo = 7; dueOn = "2027-02-13"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-14" } }
     expect accepted;
     expect DelinquencyState "A1".dpd == 0;
-    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-15" }; ageingInput = {
-        hasDue = true; oldestUnpaidDueOn = "2027-03-14"; overdueMinimum = 2500; lastDueCycle = 8
-    } }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S8"; cycleNo = 8; dueOn = "2027-03-14"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-15" } }
     expect accepted;
     expect DelinquencyState "A1".dpd == 1;
     expect DelinquencyState "A1".stage == EARLY;

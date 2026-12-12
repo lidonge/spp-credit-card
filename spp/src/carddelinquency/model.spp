@@ -43,11 +43,11 @@ Enum RejectionCode {
     CONTACT_DELIVERY_REQUIRED
 }
 
-// Ageing facts of the account as of the run day, derived by the front end from billing (statements) and payment
-// (payments applied) and handed over with the request. hasDue is false for an account with no statement yet.
-// oldestUnpaidDueOn and overdueMinimum describe the oldest statement whose minimum payment is not yet satisfied
-// (overdueMinimum is what is still owed on it, zero when none). lastDueCycle is the number of the latest statement whose
-// due date has passed; lastDuePaidOnTime says that its minimum was received on or before that due date.
+// Ageing facts of the account as of the run day, derived from the statements of cardbilling and the payments of
+// cardpayment (queries statementsOf and paidPerStatement) by deriveAgeing; the request carries none of them. hasDue is false when no
+// statement has reached its due date. oldestUnpaidDueOn and overdueMinimum describe the oldest statement whose minimum
+// payment is not yet satisfied (still owed on it, zero when none). lastDueCycle is the number of the latest statement
+// whose due date has passed; lastDuePaidOnTime says that its minimum was received on or before that due date.
 Contract AgeingInput {
     boolean hasDue;
     Date oldestUnpaidDueOn;
@@ -55,6 +55,21 @@ Contract AgeingInput {
     long lastDueCycle;
     boolean lastDuePaidOnTime;
 }
+
+Reference BillingAccount from cardbilling.BillingAccount { business("Card account number") String accountId; }
+Reference PaymentAccount from cardpayment.PaymentAccount { business("Card account number") String accountId; }
+take DelinquencyState as BillingAccount { mapsame; }
+take DelinquencyState as PaymentAccount { mapsame; }
+
+Reference Statement from cardbilling.Statement {
+    business("Statement identifier") String statementId;
+    int cycleNo;
+    Date dueOn;
+    long minimumDue;
+}
+
+atomic query statementsOf(BillingAccount, Statement[]);
+atomic query paymentsOf(PaymentAccount, Payment[]);
 
 // Positions of other domains, played in the APP from their owners (one quantum store): the balance buckets, the credit
 // line and the issuer pool the line is drawn from. The loss book is owned here.
@@ -68,6 +83,9 @@ Reference Payment from cardpayment.Payment {
     long amount;
     Date receivedOn;
     boolean returned;
+    business("Statement the payment counts toward") String statementId;
+    business("Part of the amount counted as the minimum payment") long minimumApplied;
+    boolean creditedAfterDue;
 }
 
 Entity ChargeOffLoss {
@@ -251,6 +269,37 @@ atomic calculate initState(DelinquencyState) {
     delinquencyState.chargedOffTotal = 0;
     delinquencyState.recoveredTotal = 0;
     delinquencyState.recoveryCount = 0;
+}
+
+// A statement is satisfied when its minimum was received; its minimum is figured on the whole balance, so it also settles the
+// arrears before it. The oldest unpaid minimum is the oldest due statement after the latest satisfied one, ignoring
+// statements due before a re-aging.
+atomic calculate keyAccounts(DelinquencyState, BillingAccount, PaymentAccount) {
+    billingAccount = delinquencyState;
+    paymentAccount = delinquencyState;
+}
+
+atomic calculate deriveAgeing(DelinquencyState, Statement[], Payment[], AgeingRun, AgeingInput) {
+    long cured = 0;
+    for (Statement s : statements) {
+        if (s.dueOn < ageingRun.asOf) {
+            ageingInput.hasDue = true;
+            if (s.cycleNo > ageingInput.lastDueCycle) {
+                ageingInput.lastDueCycle = s.cycleNo;
+                ageingInput.lastDuePaidOnTime = payments[statementId == s.statementId && creditedAfterDue == false].minimumApplied.sum >= s.minimumDue;
+            }
+            if (payments[statementId == s.statementId].minimumApplied.sum >= s.minimumDue && s.cycleNo > cured) {
+                cured = s.cycleNo;
+            }
+        }
+    }
+    for (Statement s : statements) {
+        if (s.dueOn < ageingRun.asOf && s.cycleNo > cured && (delinquencyState.reageCount == 0 || s.dueOn > delinquencyState.reagedOn)
+            && (ageingInput.overdueMinimum == 0 || s.dueOn < ageingInput.oldestUnpaidDueOn)) {
+            ageingInput.oldestUnpaidDueOn = s.dueOn;
+            ageingInput.overdueMinimum = s.minimumDue - payments[statementId == s.statementId].minimumApplied.sum;
+        }
+    }
 }
 
 // Days past due, bucket and stage, then the penalty APR rules.
@@ -462,7 +511,7 @@ Scenario openChargeOffLoss(ChargeOffLoss, LossOpening) {
     }
 }
 
-Scenario ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent) {
+Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent) {
     checkAccountId;
     findDelinquencyState;
     if (!delinquencyState) {
@@ -474,6 +523,10 @@ Scenario ageAccount(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun, Pena
         keyNotice;
         findPenaltyNotice;
     }
+    keyAccounts;
+    statementsOf;
+    paymentsOf;
+    deriveAgeing;
     assessStage;
     assessPenalty;
     if (delinquencyState) {
@@ -749,30 +802,27 @@ Entity DelinquencyContact {
     business("Receipt of mailing or delivery from the correspondence channel") String deliveryReference;
 }
 
-Contract ContactRun {
-    Date asOf;
-    boolean due;
-}
+Contract ContactRun { boolean due; }
 
 Contract ContactDelivery {
     Date deliveredOn;
     business("Receipt of mailing or delivery from the correspondence channel") String deliveryReference;
 }
 
-atomic calculate planContact(DelinquencyState, AgeingInput, ContactRun, DelinquencyContact) {
+atomic calculate planContact(DelinquencyState, AgeingInput, AgeingRun, ContactRun, DelinquencyContact) {
     contactRun.due = false;
     delinquencyContact.milestoneDays = 0;
     delinquencyContact.accountId = delinquencyState.accountId;
     delinquencyContact.oldestUnpaidDueOn = ageingInput.oldestUnpaidDueOn;
     if (ageingInput.hasDue && ageingInput.overdueMinimum > 0 && ageingInput.oldestUnpaidDueOn != null
-        && contactRun.asOf != null && delinquencyState.stage != DelinquencyStage.CHARGED_OFF) {
-        if (contactRun.asOf >= ageingInput.oldestUnpaidDueOn + COLLECTION_NOTICE_DAY days) {
+        && ageingRun.asOf != null && delinquencyState.stage != DelinquencyStage.CHARGED_OFF) {
+        if (ageingRun.asOf >= ageingInput.oldestUnpaidDueOn + COLLECTION_NOTICE_DAY days) {
             delinquencyContact.milestoneDays = COLLECTION_NOTICE_DAY;
             delinquencyContact.contactKind = ContactKind.COLLECTION_NOTICE;
-        } else if (contactRun.asOf >= ageingInput.oldestUnpaidDueOn + FOLLOW_UP_DAY days) {
+        } else if (ageingRun.asOf >= ageingInput.oldestUnpaidDueOn + FOLLOW_UP_DAY days) {
             delinquencyContact.milestoneDays = FOLLOW_UP_DAY;
             delinquencyContact.contactKind = ContactKind.FOLLOW_UP;
-        } else if (contactRun.asOf >= ageingInput.oldestUnpaidDueOn + FIRST_CONTACT_DAY days) {
+        } else if (ageingRun.asOf >= ageingInput.oldestUnpaidDueOn + FIRST_CONTACT_DAY days) {
             delinquencyContact.milestoneDays = FIRST_CONTACT_DAY;
             delinquencyContact.contactKind = ContactKind.EARLY_REMINDER;
         }
@@ -784,9 +834,9 @@ atomic calculate suppressDeliveredContact(ContactRun, DelinquencyContact) {
     contactRun.due = !delinquencyContact;
 }
 
-atomic check checkContactDelivery(ContactRun, DelinquencyContact, ContactDelivery) {
+atomic check checkContactDelivery(AgeingRun, ContactRun, DelinquencyContact, ContactDelivery) {
     require(contactRun.due && !delinquencyContact, RejectionCode.CONTACT_NOT_DUE);
-    require(contactDelivery.deliveryReference != BLANK && contactDelivery.deliveredOn == contactRun.asOf,
+    require(contactDelivery.deliveryReference != BLANK && contactDelivery.deliveredOn == ageingRun.asOf,
         RejectionCode.CONTACT_DELIVERY_REQUIRED);
 }
 
@@ -795,9 +845,13 @@ atomic calculate stampContactDelivery(DelinquencyContact, ContactDelivery) {
     delinquencyContact.deliveryReference = contactDelivery.deliveryReference;
 }
 
-readonly Scenario planDelinquencyContact(DelinquencyState, AgeingInput, ContactRun, DelinquencyContact) {
+readonly Scenario planDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact) {
     findDelinquencyState;
     identify(delinquencyState);
+    keyAccounts;
+    statementsOf;
+    paymentsOf;
+    deriveAgeing;
     planContact;
     if (contactRun.due) {
         findDelinquencyContact;
@@ -805,9 +859,13 @@ readonly Scenario planDelinquencyContact(DelinquencyState, AgeingInput, ContactR
     }
 }
 
-Scenario recordDelinquencyContact(DelinquencyState, AgeingInput, ContactRun, DelinquencyContact, ContactDelivery) {
+Scenario recordDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact, ContactDelivery) {
     findDelinquencyState;
     identify(delinquencyState);
+    keyAccounts;
+    statementsOf;
+    paymentsOf;
+    deriveAgeing;
     planContact;
     if (contactRun.due) {
         findDelinquencyContact;
