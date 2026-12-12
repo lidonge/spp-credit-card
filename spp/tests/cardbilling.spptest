@@ -456,6 +456,41 @@ test "Missing the minimum payment charges the first late fee, capped by the safe
     expect BillingAccount "A1".lastLateCycle == 3;
 }
 
+test "A credit date after the due date excludes that receipt from the grace and late-fee decision" scenario settleDueDate {
+    use books;
+    fake cardpayment.findPaymentAccount returns {
+        accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 151918; paidAfterDue = 150918
+    }
+    given BillingAccount "A1" {
+        accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
+        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+    };
+    given Statement "S-A1-2" {
+        statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2026-12-31"; daysInCycle = 31; dueOn = "2027-01-25";
+        previousBalance = 0; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
+        interestPurchase = 0; interestCash = 0; interestTransfer = 0; interestTopUp = 0; interestTotal = 0; feesCharged = 0;
+        newBalance = 151918; minimumDue = 3418; aprPurchaseBp = 2000; aprCashBp = 3000; aprTransferBp = 1000;
+        adbPurchase = 0; adbCash = 0; adbTransfer = 0; graceApplied = false; lateFeeIfLate = 3000; ytdInterest = 0; ytdFees = 0
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 150000; interest = 1918; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 150000; interest = 1918; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
+        dueDateRun = { processedOn = "2027-01-26" }
+    }
+    // Late fee = min(configured 3000, safe harbour 3200, minimum due 3418) = 3000.
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 3000;
+    expect transfer CardLine "A1".available -> CardLine "A1".used : 3000;
+    expect FeeIncome "FEE".total == -3000;
+    expect CardBalance "A1".fees == 3000;
+    expect BillingAccount "A1".graceRestored == false;
+    expect BillingAccount "A1".cycleFees == 3000;
+    expect BillingAccount "A1".lastLateCycle == 3;
+}
+
 test "A repeat late fee within six cycles uses the repeat amount" scenario settleDueDate {
     use books;
     given BillingAccount "A1" {

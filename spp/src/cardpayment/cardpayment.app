@@ -14,9 +14,11 @@ play CardBalance by cardledger.CardBalance {
     cyclePurchase = cyclePurchase;
     cycleCash = cycleCash;
     cycleTransfer = cycleTransfer;
+    cyclePromo = cyclePromo;
     billedPurchase = billedPurchase;
     billedCash = billedCash;
     billedTransfer = billedTransfer;
+    billedPromo = billedPromo;
     interest = interest;
     fees = fees;
     creditBalance = creditBalance;
@@ -31,7 +33,7 @@ play CardLine by cardaccount.CardLine {
 tables entities {
     table PAYMENT(Payment) {
         primarykey(Payment.paymentId);
-        index byAccount(Payment.accountId);
+        index byAccount(Payment.accountId, Payment.returned, Payment.receiptSequence);
     }
     table PAYMENT_ACCOUNT(PaymentAccount) {
         primarykey(PaymentAccount.accountId);
@@ -43,5 +45,8 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        repository payments where (accountId == replayBalance.accountId and returned == replayBalance.returned
+            and receiptSequence > replayBalance.paymentWatermark) using records findReplayPayments;
+        persist payments update keys (paymentId) storeReplayPayments;
     }
 }

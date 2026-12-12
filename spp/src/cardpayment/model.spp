@@ -28,10 +28,15 @@ Enum RejectionCode {
     NO_CREDIT_BALANCE,
     REFUND_ABOVE_CREDIT,
     REFUND_NOT_DUE,
-    REFUND_BELOW_MINIMUM
+    REFUND_BELOW_MINIMUM,
+    INVALID_RECEIPT_TIME, INVALID_PAYMENT_CUTOFF, INVALID_NEXT_BUSINESS_DATE
 }
 
 const int REFUND_MINIMUM = 100;
+const int CUTOFF_FLOOR = 1020;
+const int MINUTES_PER_DAY = 1440;
+const int SATURDAY = 6;
+const String BRANCH_CHANNEL = "BRANCH";
 
 Role CardBalance;
 Role CardLine;
@@ -41,6 +46,8 @@ Reference BillingAccount from cardbilling.BillingAccount {
     business("Product code") String productCode;
     business("Statement the minimum belongs to") String lastStatementId;
     long lastMinimumDue;
+    Date lastDueOn;
+    int cycleNo;
 }
 
 Reference BillingTerms from cardbilling.BillingTerms {
@@ -48,6 +55,7 @@ Reference BillingTerms from cardbilling.BillingTerms {
     int purchaseAprBp;
     int cashAprBp;
     int transferAprBp;
+    int promoAprBp;
 }
 
 Entity PaymentClearing {
@@ -62,6 +70,9 @@ Entity PaymentAccount {
     business("Card account number") String accountId;
     business("Statement the payments below count toward") String statementId;
     business("Payments received toward that statement, net of returned payments") long paidOnStatement;
+    business("Part of paidOnStatement credited after the due date") long paidAfterDue;
+    long receiptSequence;
+    long allocationRevision;
     business("The account holds a credit balance") boolean holdingCredit;
     business("Day the credit balance appeared") Date creditSince;
 }
@@ -71,6 +82,11 @@ Entity Payment {
     business("Account the payment is made to") String accountId;
     business("Amount received in minor units") long amount;
     Date receivedOn;
+    Date creditedOn;
+    String statementId;
+    boolean creditedAfterDue;
+    long receiptSequence;
+    int cycleNo;
     business("Channel the payment came through, for example ACH, CARD, BRANCH") String channel;
     long toFees;
     long toInterest;
@@ -80,15 +96,74 @@ Entity Payment {
     long toCycleCash;
     long toBilledTransfer;
     long toCycleTransfer;
+    long toBilledPromo;
+    long toCyclePromo;
     business("Part of the amount above the balance, held as credit balance") long toCredit;
     business("Part of the amount counted as the minimum payment") long minimumApplied;
     business("The payment was returned") boolean returned;
+    long basisFees;
+    long basisInterest;
+    long basisBilledPurchase;
+    long basisCyclePurchase;
+    long basisBilledCash;
+    long basisCycleCash;
+    long basisBilledTransfer;
+    long basisCycleTransfer;
+    long basisBilledPromo;
+    long basisCyclePromo;
+    int purchaseAprBp;
+    int cashAprBp;
+    int transferAprBp;
+    int promoAprBp;
     Date returnedOn;
+    String clearingId;
 }
+
+// Running difference between the historical and revised account balances.
+Contract ReplayBalance {
+    business("Account whose later allocations are being replayed") String accountId;
+    long paymentWatermark;
+    Date postedOn;
+    boolean legacyPosting;
+    boolean returned;
+    int cycleNo;
+    int currentCycle;
+    long deltaFees;
+    long deltaInterest;
+    long deltaBilledPurchase;
+    long deltaCyclePurchase;
+    long deltaBilledCash;
+    long deltaCycleCash;
+    long deltaBilledTransfer;
+    long deltaCycleTransfer;
+    long deltaBilledPromo;
+    long deltaCyclePromo;
+    long creditDelta;
+    Date newCreditSince;
+}
+
+take CardBalance as Payment {
+    basisFees = fees;
+    basisInterest = interest;
+    basisBilledPurchase = billedPurchase;
+    basisCyclePurchase = cyclePurchase;
+    basisBilledCash = billedCash;
+    basisCycleCash = cycleCash;
+    basisBilledTransfer = billedTransfer;
+    basisCycleTransfer = cycleTransfer;
+    basisBilledPromo = billedPromo;
+    basisCyclePromo = cyclePromo;
+}
+take BillingTerms as Payment { mapsame; }
+
+atomic query findReplayPayments(ReplayBalance, Payment[]);
+atomic update storeReplayPayments(Payment[]);
 
 take Payment as CardBalance { mapsame; }
 take Payment as CardLine { mapsame; }
 take Payment as PaymentAccount { mapsame; }
+take Payment as PaymentClearing { mapsame; }
+take Payment as BillingAccount { mapsame; }
 take PaymentAccount as CardBalance { mapsame; }
 
 Contract Opening {
@@ -97,6 +172,9 @@ Contract Opening {
 
 Contract PaymentRequest {
     business("Pay the whole balance; the amount is set from the buckets (CardDemo COBIL00C)") boolean wholeBalance;
+    business("Local minute after midnight of receipt") int receiptMinute;
+    business("Disclosed local cut-off, or branch closing time for in-person payments, in minutes after midnight") int cutoffMinute;
+    business("Optional next working date from the receiving channel calendar, including holidays") Date nextBusinessOn;
 }
 
 Contract ReturnRequest {
@@ -148,11 +226,39 @@ atomic calculate initAccount(PaymentAccount) {
     paymentAccount.holdingCredit = false;
 }
 
+atomic check checkReceipt(Payment, PaymentRequest) {
+    require(payment.receivedOn != null, RejectionCode.INVALID_RECEIPT_TIME);
+    require(paymentRequest.receiptMinute >= 0 && paymentRequest.receiptMinute < MINUTES_PER_DAY, RejectionCode.INVALID_RECEIPT_TIME);
+    int floor = payment.channel == BRANCH_CHANNEL ? 0 : CUTOFF_FLOOR;
+    require(paymentRequest.cutoffMinute == 0 || (paymentRequest.cutoffMinute >= floor
+        && paymentRequest.cutoffMinute < MINUTES_PER_DAY), RejectionCode.INVALID_PAYMENT_CUTOFF);
+    require(paymentRequest.nextBusinessOn == null || paymentRequest.nextBusinessOn > payment.receivedOn,
+        RejectionCode.INVALID_NEXT_BUSINESS_DATE);
+}
+
+atomic calculate creditReceipt(Payment, PaymentRequest, BillingAccount, PaymentClearing) {
+    payment.creditedOn = payment.receivedOn;
+    int cutoff = paymentRequest.cutoffMinute > 0 ? paymentRequest.cutoffMinute : CUTOFF_FLOOR;
+    if (paymentRequest.receiptMinute > cutoff) {
+        payment.creditedOn = paymentRequest.nextBusinessOn;
+        if (payment.creditedOn == null) {
+            payment.creditedOn = payment.receivedOn + 1 day;
+            while (payment.creditedOn.dayOfWeek >= SATURDAY) {
+                payment.creditedOn = payment.creditedOn + 1 day;
+            }
+        }
+    }
+    payment.statementId = billingAccount.lastStatementId;
+    payment.clearingId = paymentClearing.clearingId;
+    payment.creditedAfterDue = billingAccount.lastDueOn != null && payment.creditedOn > billingAccount.lastDueOn;
+    payment.cycleNo = billingAccount.cycleNo;
+}
+
 // Pay the whole balance: every bucket, less a credit balance already held.
 atomic calculate planWholeBalance(Payment, CardBalance) {
     payment.amount = cardBalance.cyclePurchase + cardBalance.cycleCash + cardBalance.cycleTransfer
         + cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer
-        + cardBalance.interest + cardBalance.fees + cardBalance.creditBalance;
+        + cardBalance.cyclePromo + cardBalance.billedPromo + cardBalance.interest + cardBalance.fees + cardBalance.creditBalance;
 }
 
 atomic check checkSomethingOwed(Payment) {
@@ -162,49 +268,135 @@ atomic check checkSomethingOwed(Payment) {
 // Payment allocation (12 CFR 1026.53(a)). The part of the payment that covers the
 // minimum still due may be applied in any order; this platform applies it lowest
 // APR first. The rest goes to the highest APR first. Fees and interest bear the
-// purchase APR, so there are three segments: purchases (fees, interest, then
-// purchases), cash advances, balance transfers; equal APRs are taken in that order.
+// purchase APR. APR ties go to purchases (fees and interest first), cash advances,
+// balance transfers, then promotional principal.
 // Inside a segment the billed balance is paid before the open-cycle balance. What
 // no bucket can take becomes a credit balance.
 atomic calculate allocatePayment(Payment, PaymentAccount, BillingAccount, BillingTerms, CardBalance) {
     if (paymentAccount.statementId != billingAccount.lastStatementId) {
         paymentAccount.statementId = billingAccount.lastStatementId;
         paymentAccount.paidOnStatement = 0;
+        paymentAccount.paidAfterDue = 0;
     }
     long minPart = min(payment.amount, max(billingAccount.lastMinimumDue - paymentAccount.paidOnStatement, 0));
-    long excess = payment.amount - minPart;
     paymentAccount.paidOnStatement = paymentAccount.paidOnStatement + payment.amount;
-    long aprP = billingTerms.purchaseAprBp;
-    long aprC = billingTerms.cashAprBp;
-    long aprT = billingTerms.transferAprBp;
-    long balP = cardBalance.fees + cardBalance.interest + cardBalance.billedPurchase + cardBalance.cyclePurchase;
-    long balC = cardBalance.billedCash + cardBalance.cycleCash;
-    long balT = cardBalance.billedTransfer + cardBalance.cycleTransfer;
+    if (payment.creditedAfterDue) {
+        paymentAccount.paidAfterDue = paymentAccount.paidAfterDue + payment.amount;
+    }
+    paymentAccount.receiptSequence = paymentAccount.receiptSequence + 1;
+    payment.receiptSequence = paymentAccount.receiptSequence;
+    payment.minimumApplied = minPart;
+    payment = cardBalance;
+    payment = billingTerms;
+    allocateBuckets(payment);
+    // an overpayment starts the six-month clock of 1026.11(c)
+    if (payment.toCredit > 0 && !paymentAccount.holdingCredit) {
+        paymentAccount.holdingCredit = true;
+        paymentAccount.creditSince = payment.creditedOn;
+    }
+}
+
+// The snapshot carries the rates, minimum portion and balances seen at receipt.
+atomic calculate allocateBuckets(Payment) {
+    long minPart = payment.minimumApplied;
+    long excess = payment.amount - minPart;
+    long aprP = payment.purchaseAprBp;
+    long aprC = payment.cashAprBp;
+    long aprT = payment.transferAprBp;
+    long aprM = payment.promoAprBp;
+    long balP = payment.basisFees + payment.basisInterest + payment.basisBilledPurchase + payment.basisCyclePurchase;
+    long balC = payment.basisBilledCash + payment.basisCycleCash;
+    long balT = payment.basisBilledTransfer + payment.basisCycleTransfer;
+    long balM = payment.basisBilledPromo + payment.basisCyclePromo;
     // minimum portion: a segment gets what the lower-APR segments before it leave
-    long minP = (minPart - (aprC < aprP ? balC : 0) - (aprT < aprP ? balT : 0)).clamp(0, balP);
-    long minC = (minPart - (aprP <= aprC ? balP : 0) - (aprT < aprC ? balT : 0)).clamp(0, balC);
-    long minT = (minPart - (aprP <= aprT ? balP : 0) - (aprC <= aprT ? balC : 0)).clamp(0, balT);
+    long minP = (minPart - (aprC < aprP ? balC : 0) - (aprT < aprP ? balT : 0) - (aprM < aprP ? balM : 0)).clamp(0, balP);
+    long minC = (minPart - (aprP <= aprC ? balP : 0) - (aprT < aprC ? balT : 0) - (aprM < aprC ? balM : 0)).clamp(0, balC);
+    long minT = (minPart - (aprP <= aprT ? balP : 0) - (aprC <= aprT ? balC : 0) - (aprM < aprT ? balM : 0)).clamp(0, balT);
+    long minM = (minPart - (aprP <= aprM ? balP : 0) - (aprC <= aprM ? balC : 0) - (aprT <= aprM ? balT : 0)).clamp(0, balM);
     // excess: the same on what is left, higher APR first
     long remP = balP - minP;
     long remC = balC - minC;
     long remT = balT - minT;
-    long takeP = minP + (excess - (aprC > aprP ? remC : 0) - (aprT > aprP ? remT : 0)).clamp(0, remP);
-    long takeC = minC + (excess - (aprP >= aprC ? remP : 0) - (aprT > aprC ? remT : 0)).clamp(0, remC);
-    long takeT = minT + (excess - (aprP >= aprT ? remP : 0) - (aprC >= aprT ? remC : 0)).clamp(0, remT);
-    payment.toFees = min(takeP, cardBalance.fees);
-    payment.toInterest = min(takeP - payment.toFees, cardBalance.interest);
-    payment.toBilledPurchase = min(takeP - payment.toFees - payment.toInterest, cardBalance.billedPurchase);
+    long remM = balM - minM;
+    long takeP = minP + (excess - (aprC > aprP ? remC : 0) - (aprT > aprP ? remT : 0) - (aprM > aprP ? remM : 0)).clamp(0, remP);
+    long takeC = minC + (excess - (aprP >= aprC ? remP : 0) - (aprT > aprC ? remT : 0) - (aprM > aprC ? remM : 0)).clamp(0, remC);
+    long takeT = minT + (excess - (aprP >= aprT ? remP : 0) - (aprC >= aprT ? remC : 0) - (aprM > aprT ? remM : 0)).clamp(0, remT);
+    long takeM = minM + (excess - (aprP >= aprM ? remP : 0) - (aprC >= aprM ? remC : 0) - (aprT >= aprM ? remT : 0)).clamp(0, remM);
+    payment.toFees = min(takeP, payment.basisFees);
+    payment.toInterest = min(takeP - payment.toFees, payment.basisInterest);
+    payment.toBilledPurchase = min(takeP - payment.toFees - payment.toInterest, payment.basisBilledPurchase);
     payment.toCyclePurchase = takeP - payment.toFees - payment.toInterest - payment.toBilledPurchase;
-    payment.toBilledCash = min(takeC, cardBalance.billedCash);
+    payment.toBilledCash = min(takeC, payment.basisBilledCash);
     payment.toCycleCash = takeC - payment.toBilledCash;
-    payment.toBilledTransfer = min(takeT, cardBalance.billedTransfer);
+    payment.toBilledTransfer = min(takeT, payment.basisBilledTransfer);
     payment.toCycleTransfer = takeT - payment.toBilledTransfer;
-    payment.toCredit = payment.amount - takeP - takeC - takeT;
-    payment.minimumApplied = minPart;
-    // an overpayment starts the six-month clock of 1026.11(c)
-    if (payment.toCredit > 0 && !paymentAccount.holdingCredit) {
-        paymentAccount.holdingCredit = true;
-        paymentAccount.creditSince = payment.receivedOn;
+    payment.toBilledPromo = min(takeM, payment.basisBilledPromo);
+    payment.toCyclePromo = takeM - payment.toBilledPromo;
+    payment.toCredit = payment.amount - takeP - takeC - takeT - takeM;
+}
+
+atomic calculate rollReplay(ReplayBalance) {
+    replayBalance.deltaBilledPurchase = replayBalance.deltaBilledPurchase + replayBalance.deltaCyclePurchase;
+    replayBalance.deltaCyclePurchase = 0;
+    replayBalance.deltaBilledCash = replayBalance.deltaBilledCash + replayBalance.deltaCycleCash;
+    replayBalance.deltaCycleCash = 0;
+    replayBalance.deltaBilledTransfer = replayBalance.deltaBilledTransfer + replayBalance.deltaCycleTransfer;
+    replayBalance.deltaCycleTransfer = 0;
+    replayBalance.deltaBilledPromo = replayBalance.deltaBilledPromo + replayBalance.deltaCyclePromo;
+    replayBalance.deltaCyclePromo = 0;
+}
+
+atomic calculate replayOne(Payment, ReplayBalance) {
+    long previousCredit = payment.toCredit;
+    payment.basisFees = max(payment.basisFees + replayBalance.deltaFees, 0);
+    replayBalance.deltaFees = replayBalance.deltaFees + payment.toFees;
+    payment.basisInterest = max(payment.basisInterest + replayBalance.deltaInterest, 0);
+    replayBalance.deltaInterest = replayBalance.deltaInterest + payment.toInterest;
+    payment.basisBilledPurchase = max(payment.basisBilledPurchase + replayBalance.deltaBilledPurchase, 0);
+    replayBalance.deltaBilledPurchase = replayBalance.deltaBilledPurchase + payment.toBilledPurchase;
+    payment.basisCyclePurchase = max(payment.basisCyclePurchase + replayBalance.deltaCyclePurchase, 0);
+    replayBalance.deltaCyclePurchase = replayBalance.deltaCyclePurchase + payment.toCyclePurchase;
+    payment.basisBilledCash = max(payment.basisBilledCash + replayBalance.deltaBilledCash, 0);
+    replayBalance.deltaBilledCash = replayBalance.deltaBilledCash + payment.toBilledCash;
+    payment.basisCycleCash = max(payment.basisCycleCash + replayBalance.deltaCycleCash, 0);
+    replayBalance.deltaCycleCash = replayBalance.deltaCycleCash + payment.toCycleCash;
+    payment.basisBilledTransfer = max(payment.basisBilledTransfer + replayBalance.deltaBilledTransfer, 0);
+    replayBalance.deltaBilledTransfer = replayBalance.deltaBilledTransfer + payment.toBilledTransfer;
+    payment.basisCycleTransfer = max(payment.basisCycleTransfer + replayBalance.deltaCycleTransfer, 0);
+    replayBalance.deltaCycleTransfer = replayBalance.deltaCycleTransfer + payment.toCycleTransfer;
+    payment.basisBilledPromo = max(payment.basisBilledPromo + replayBalance.deltaBilledPromo, 0);
+    replayBalance.deltaBilledPromo = replayBalance.deltaBilledPromo + payment.toBilledPromo;
+    payment.basisCyclePromo = max(payment.basisCyclePromo + replayBalance.deltaCyclePromo, 0);
+    replayBalance.deltaCyclePromo = replayBalance.deltaCyclePromo + payment.toCyclePromo;
+    allocateBuckets;
+    replayBalance.deltaFees = replayBalance.deltaFees - payment.toFees;
+    replayBalance.deltaInterest = replayBalance.deltaInterest - payment.toInterest;
+    replayBalance.deltaBilledPurchase = replayBalance.deltaBilledPurchase - payment.toBilledPurchase;
+    replayBalance.deltaCyclePurchase = replayBalance.deltaCyclePurchase - payment.toCyclePurchase;
+    replayBalance.deltaBilledCash = replayBalance.deltaBilledCash - payment.toBilledCash;
+    replayBalance.deltaCycleCash = replayBalance.deltaCycleCash - payment.toCycleCash;
+    replayBalance.deltaBilledTransfer = replayBalance.deltaBilledTransfer - payment.toBilledTransfer;
+    replayBalance.deltaCycleTransfer = replayBalance.deltaCycleTransfer - payment.toCycleTransfer;
+    replayBalance.deltaBilledPromo = replayBalance.deltaBilledPromo - payment.toBilledPromo;
+    replayBalance.deltaCyclePromo = replayBalance.deltaCyclePromo - payment.toCyclePromo;
+    replayBalance.creditDelta = replayBalance.creditDelta + previousCredit - payment.toCredit;
+    if (payment.toCredit > previousCredit && replayBalance.newCreditSince == null) {
+        replayBalance.newCreditSince = payment.creditedOn;
+    }
+}
+
+atomic calculate replayAllocations(ReplayBalance, Payment[]) {
+    for (Payment receipt : payments) {
+        if (!replayBalance.legacyPosting || receipt.receivedOn >= replayBalance.postedOn) {
+            if (receipt.cycleNo > replayBalance.cycleNo) {
+                rollReplay;
+                replayBalance.cycleNo = receipt.cycleNo;
+            }
+            replayOne(receipt, replayBalance);
+        }
+    }
+    if (replayBalance.currentCycle > replayBalance.cycleNo) {
+        rollReplay;
     }
 }
 
@@ -218,8 +410,12 @@ atomic calculate applyReturn(Payment, PaymentAccount, BillingAccount, ReturnRequ
     payment.returned = true;
     payment.returnedOn = returnRequest.returnedOn;
     returnOutcome.minimumDueBeforeReturn = billingAccount.lastMinimumDue;
-    if (paymentAccount.statementId == billingAccount.lastStatementId) {
+    if (paymentAccount.statementId == billingAccount.lastStatementId
+        && (payment.receiptSequence == 0 || payment.statementId == paymentAccount.statementId)) {
         paymentAccount.paidOnStatement = max(paymentAccount.paidOnStatement - payment.amount, 0);
+        if (payment.creditedAfterDue) {
+            paymentAccount.paidAfterDue = max(paymentAccount.paidAfterDue - payment.amount, 0);
+        }
     }
 }
 
@@ -256,19 +452,23 @@ quantum update receivePayment(Payment, PaymentClearing, CardBalance, CardLine) {
     cardBalance.cycleCash -> paymentClearing.position : payment.toCycleCash;
     cardBalance.billedTransfer -> paymentClearing.position : payment.toBilledTransfer;
     cardBalance.cycleTransfer -> paymentClearing.position : payment.toCycleTransfer;
+    cardBalance.billedPromo -> paymentClearing.position : payment.toBilledPromo;
+    cardBalance.cyclePromo -> paymentClearing.position : payment.toCyclePromo;
     cardBalance.creditBalance -> paymentClearing.position : payment.toCredit;
     cardLine.used -> cardLine.available : payment.amount - payment.toCredit;
 }
 
-quantum update returnPayment(Payment, PaymentClearing, CardBalance, CardLine) {
+quantum update returnPayment(Payment, PaymentClearing, CardBalance, CardLine, BillingAccount) {
     paymentClearing.position -> cardBalance.fees : payment.toFees;
     paymentClearing.position -> cardBalance.interest : payment.toInterest;
-    paymentClearing.position -> cardBalance.billedPurchase : payment.toBilledPurchase;
-    paymentClearing.position -> cardBalance.cyclePurchase : payment.toCyclePurchase;
-    paymentClearing.position -> cardBalance.billedCash : payment.toBilledCash;
-    paymentClearing.position -> cardBalance.cycleCash : payment.toCycleCash;
-    paymentClearing.position -> cardBalance.billedTransfer : payment.toBilledTransfer;
-    paymentClearing.position -> cardBalance.cycleTransfer : payment.toCycleTransfer;
+    paymentClearing.position -> cardBalance.billedPurchase : payment.toBilledPurchase + (billingAccount.cycleNo > payment.cycleNo ? payment.toCyclePurchase : 0);
+    paymentClearing.position -> cardBalance.cyclePurchase : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCyclePurchase;
+    paymentClearing.position -> cardBalance.billedCash : payment.toBilledCash + (billingAccount.cycleNo > payment.cycleNo ? payment.toCycleCash : 0);
+    paymentClearing.position -> cardBalance.cycleCash : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCycleCash;
+    paymentClearing.position -> cardBalance.billedTransfer : payment.toBilledTransfer + (billingAccount.cycleNo > payment.cycleNo ? payment.toCycleTransfer : 0);
+    paymentClearing.position -> cardBalance.cycleTransfer : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCycleTransfer;
+    paymentClearing.position -> cardBalance.billedPromo : payment.toBilledPromo + (billingAccount.cycleNo > payment.cycleNo ? payment.toCyclePromo : 0);
+    paymentClearing.position -> cardBalance.cyclePromo : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCyclePromo;
     paymentClearing.position -> cardBalance.creditBalance : payment.toCredit;
     cardLine.available -> cardLine.used : payment.amount - payment.toCredit;
 }
@@ -304,7 +504,7 @@ Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAc
     identify(paymentAccount);
     findCardBalance by Payment;
     findCardLine by Payment;
-    findBillingAccount;
+    findBillingAccount by Payment;
     identify(billingAccount);
     findBillingTerms;
     identify(billingTerms);
@@ -314,6 +514,8 @@ Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAc
         checkSomethingOwed;
     }
     checkPaymentInput;
+    checkReceipt;
+    creditReceipt;
     allocatePayment;
     transaction {
         insertPayment;
@@ -327,6 +529,8 @@ Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAc
             cardBalance.cycleCash: [0, null];
             cardBalance.billedTransfer: [0, null];
             cardBalance.cycleTransfer: [0, null];
+            cardBalance.billedPromo: [0, null];
+            cardBalance.cyclePromo: [0, null];
             cardBalance.creditBalance: [null, 0];
             cardLine.used: [0, null];
         };
@@ -337,13 +541,17 @@ Scenario serial reversePayment(Payment, PaymentClearing, PaymentAccount, CardBal
         ReturnRequest, ReturnOutcome) {
     findPayment;
     identify(payment);
-    findPaymentClearing;
+    if (payment.clearingId != BLANK) {
+        findPaymentClearing by Payment;
+    } else {
+        findPaymentClearing;
+    }
     identify(paymentClearing);
     findPaymentAccount by Payment;
     identify(paymentAccount);
     findCardBalance by Payment;
     findCardLine by Payment;
-    findBillingAccount;
+    findBillingAccount by Payment;
     identify(billingAccount);
     checkReturnable;
     applyReturn;

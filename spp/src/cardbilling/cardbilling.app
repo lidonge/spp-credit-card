@@ -14,9 +14,11 @@ play CardBalance by cardledger.CardBalance {
     cyclePurchase = cyclePurchase;
     cycleCash = cycleCash;
     cycleTransfer = cycleTransfer;
+    cyclePromo = cyclePromo;
     billedPurchase = billedPurchase;
     billedCash = billedCash;
     billedTransfer = billedTransfer;
+    billedPromo = billedPromo;
     interest = interest;
     fees = fees;
     creditBalance = creditBalance;

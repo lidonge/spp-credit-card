@@ -108,3 +108,16 @@ Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing req
 that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads
 the field. Expected: an unset `long` or `int` reads as 0 like an unset `boolean` reads as false, or a compile warning that
 lists the requests missing the field. Workaround: the three configuration tests now set the new terms to 0.
+
+## A-369 syntax compatibility with the P2 baseline
+
+Public Basic main `b0fe660e` fails the platform check at credit-card commit
+`2fb8f63`. Reproduce with `scripts/build-test.sh` using a CLI built at that
+Basic revision. The first diagnostics are on the `Scenario serial`
+declarations in `spp/src/cardaccount/model.spp`. The new compiler expects
+an ordinary `Scenario` declaration because serial execution is now the
+default. This failure precedes generation and native test execution.
+
+For local testing of the unchanged platform, build the public Basic SDK at
+`b1876a01` and use that CLI and its matching Maven artifacts. On that
+revision, the same gate passes all 219 native tests.

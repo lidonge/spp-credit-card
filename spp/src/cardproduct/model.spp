@@ -9,13 +9,21 @@ Enum RejectionCode {
     LIMIT_NOT_POSITIVE
 }
 
-Enum BalanceSegment { PURCHASE, CASH }
+Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
+
+const int APR_CEILING_BP = 10000;
+const int GRACE_CEILING_DAYS = 90;
 
 Entity CardProduct {
     business("Card product code, the key of the product directory") String productCode;
     String name;
     business("Purchase APR in basis points, 1999 means 19.99 percent") int purchaseAprBp;
     business("Cash advance APR in basis points") int cashAprBp;
+    int transferAprBp;
+    int promoAprBp;
+    int cashGraceDays;
+    int transferGraceDays;
+    int promoGraceDays;
     business("Days between statement date and payment due date with no interest on new purchases") int graceDays;
     business("Annual fee in minor units") long annualFee;
     business("Credit limit offered when no other limit is requested") long defaultCreditLimit;
@@ -38,9 +46,14 @@ Contract PricingTerms {
 atomic check checkProductTerms(CardProduct) {
     require(cardProduct.productCode != BLANK, RejectionCode.PRODUCT_CODE_REQUIRED);
     require(cardProduct.name != BLANK, RejectionCode.PRODUCT_NAME_REQUIRED);
-    require(cardProduct.purchaseAprBp >= 0 && cardProduct.purchaseAprBp <= 10000, RejectionCode.APR_OUT_OF_RANGE);
-    require(cardProduct.cashAprBp >= 0 && cardProduct.cashAprBp <= 10000, RejectionCode.APR_OUT_OF_RANGE);
-    require(cardProduct.graceDays >= 0 && cardProduct.graceDays <= 90, RejectionCode.GRACE_DAYS_INVALID);
+    require(cardProduct.purchaseAprBp >= 0 && cardProduct.purchaseAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.cashAprBp >= 0 && cardProduct.cashAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.transferAprBp >= 0 && cardProduct.transferAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.promoAprBp >= 0 && cardProduct.promoAprBp <= APR_CEILING_BP, RejectionCode.APR_OUT_OF_RANGE);
+    require(cardProduct.graceDays >= 0 && cardProduct.graceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
+    require(cardProduct.cashGraceDays >= 0 && cardProduct.cashGraceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
+    require(cardProduct.transferGraceDays >= 0 && cardProduct.transferGraceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
+    require(cardProduct.promoGraceDays >= 0 && cardProduct.promoGraceDays <= GRACE_CEILING_DAYS, RejectionCode.GRACE_DAYS_INVALID);
     require(cardProduct.defaultCreditLimit > 0, RejectionCode.LIMIT_NOT_POSITIVE);
 }
 
@@ -56,7 +69,13 @@ atomic calculate resolvePricing(CardProduct, PricingRequest, PricingTerms) {
     pricingTerms.graceDays = cardProduct.graceDays;
     if (pricingRequest.segment == BalanceSegment.CASH) {
         pricingTerms.aprBp = cardProduct.cashAprBp;
-        pricingTerms.graceDays = 0;
+        pricingTerms.graceDays = cardProduct.cashGraceDays;
+    } else if (pricingRequest.segment == BalanceSegment.BALANCE_TRANSFER) {
+        pricingTerms.aprBp = cardProduct.transferAprBp;
+        pricingTerms.graceDays = cardProduct.transferGraceDays;
+    } else if (pricingRequest.segment == BalanceSegment.PROMOTIONAL) {
+        pricingTerms.aprBp = cardProduct.promoAprBp;
+        pricingTerms.graceDays = cardProduct.promoGraceDays;
     } else {
         pricingTerms.aprBp = cardProduct.purchaseAprBp;
     }

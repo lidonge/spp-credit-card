@@ -345,3 +345,52 @@ test "Without a credit balance there is nothing to refund" scenario refundCredit
     }
     expect rejected NO_CREDIT_BALANCE;
 }
+
+test "Receipt through five local time counts on the due date, late receipts use the next business date" scenario applyPayment {
+    use statementOpen;
+    fake cardbilling.findBillingAccount returns {
+        accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000; lastDueOn = "2026-12-04"
+    }
+    request {
+        payment = { paymentId = "EARLY"; accountId = "A1"; amount = 1000; receivedOn = "2026-12-04"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 1019 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "EARLY".creditedOn == "2026-12-04";
+    request {
+        payment = { paymentId = "AT-FIVE"; accountId = "A1"; amount = 1000; receivedOn = "2026-12-04"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 1020; cutoffMinute = 1020 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "AT-FIVE".creditedOn == "2026-12-04";
+    request {
+        payment = { paymentId = "LATE"; accountId = "A1"; amount = 6000; receivedOn = "2026-12-04"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 1021 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "LATE".receivedOn == "2026-12-04";
+    expect Payment "LATE".creditedOn == "2026-12-07";
+    expect PaymentAccount "A1".paidOnStatement == 8000;
+    expect PaymentAccount "A1".paidAfterDue == 6000;
+
+}
+
+test "A branch closing before five is valid for a payment made in person" scenario applyPayment {
+    use statementOpen;
+    request {
+        payment = { paymentId = "BRANCH"; accountId = "A1"; amount = 1000; receivedOn = "2026-12-04"; channel = "BRANCH" };
+        paymentRequest = { receiptMinute = 960; cutoffMinute = 960 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "BRANCH".creditedOn == "2026-12-04";
+    request {
+        payment = { paymentId = "ONLINE"; accountId = "A1"; amount = 1000; receivedOn = "2026-12-04"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 960; cutoffMinute = 960 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected INVALID_PAYMENT_CUTOFF;
+}
