@@ -51,7 +51,7 @@ to dispute, chosen by value for that journey:
 | 2 | Card renewal and replacement, retiring the old number | `carddevice` | built |
 | 3 | Autopay (standing payment instruction) | `cardautopay` (new) | built |
 | 4 | Lifecycle journey: open, activate, issue, annual fee, purchases, statement, short payment, late fee, replacement, dispute | `spp/tests/cardjourney.spptest` (one test, all domains) | built |
-| later | Over-limit authorization opt-in, delinquency contact schedule and notices, cardholder agreement and product versioning, credit-limit decrease notice | `cardauth`, `carddelinquency`, `cardproduct` | design |
+| later | Over-limit authorization consent, delinquency contact, issuer claims, cardholder agreements, product revisions and credit-limit decrease notices | `cardauth`, `carddelinquency`, `carddispute`, `cardproduct`, `cardaccount` | built |
 
 The journey is ONE native test of the `cardplatform` deployment (account A1, limit 500000): every step requests the real scenario of
 its own domain and every cross-domain read and move runs for real, with no `fake` and no seeded row (Basic fix for sdk-notes G3).
@@ -73,7 +73,7 @@ and that no bounded position went negative.
 | FraudCheck | Fraud scoring | external scoring engine | out (adapter) | P5 |
 | Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built | P1 |
 | Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | built | P1 |
-| Authorization | Over-limit authorization only with cardholder opt-in | RZ §1026.56 | design | P3 |
+| Authorization | Over-limit authorization only with evidenced cardholder opt-in. Revocation stops new over-limit holds. Existing holds remain valid for clearing | RZ §1026.56 | built | P3 |
 | StandIn | Stand-in limits when the issuer host is unavailable | SD | design | P5 |
 | Authentication | PIN, CVV, 3-D Secure verification | HSM / ACS | out (adapter) | P5 |
 
@@ -96,7 +96,7 @@ and that no bounded position went negative.
 | --- | --- | --- | --- | --- |
 | (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built | P1 |
 | (CR) | Account lifecycle: open, activate, freeze, close (`changeAccountStatus`, `cardaccount`); reopen not built | LR; SD | built | P1 / P3 |
-| (CR) | Credit limit increase and decrease, drawn from or returned to the issuer pool (`changeCreditLimit`); the notice for a decrease is not built | CD COACTUPC (limit field); RZ §1026.9(c), §1026.51 | built | P3 |
+| (CR) | Credit limit increase and decrease, drawn from or returned to the issuer pool (`changeCreditLimit`). `recordCreditLimitNotice` records delivery and the 45-day wait for a fee caused solely by a reduction | CD COACTUPC (limit field); RZ §1026.9(c)(2)(vi), §1026.51 | built | P3 |
 | CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | design | P2 |
 | Interest | Monthly interest per category balance and disclosure group (baseline) | CD CBACT04C | translated | P2 |
 | Interest | Average daily balance method, daily periodic rate, minimum interest charge | RZ §1026.7(b)(4), §1026.14; SD | implemented (cardbilling) | P2 |
@@ -131,7 +131,7 @@ and that no bounded position went negative.
 | Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed; finance charge on a lost dispute, forfeit of up to 50.00 on a missed deadline (`carddispute`) | RZ §1026.13(b), (c), (d), (e), (f), (g) | built; every event is one quantum update over the played balance, line and income positions and the owned `DisputeSuspense` | P3 |
 | Chargeback | Provisional credit and chargeback to the acquirer; re-debit of the upheld part when the dispute is lost (`carddispute`) | SD; RZ §1026.13(e), (f) | built (`DisputeSuspense.position` to `networkRecoverable` or `absorbed`); settling the receivable with the network in `cardclearing` is not built | P3 |
 | Arbitration | Network arbitration | network specific | out | - |
-| Consolidation | Claims and defenses against the card issuer | RZ §1026.12(c) | design | P3 |
+| Consolidation | Claims and defenses against the card issuer. Eligible balances go into suspense and count against the credit line until an evidenced finding | RZ §1026.12(c) | built (`carddispute`) | P3 |
 | (CR) | Unauthorized-use liability cap (50.00 or a lower issuer cap; zero without the (b)(2) conditions or after notice) | RZ §1026.12(b) | built | P3 |
 
 ### Card Clearing (CR `CardClearingProcedure`) and Card Financial Settlement (CR `CardFinancialSettlementProcedure`)
@@ -149,7 +149,7 @@ and that no bounded position went negative.
 | SD / BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
 | Delinquent / Assessment | Days past due, delinquency buckets, collection stages with a stage-change log, aging per account and day from `AgeingInput` facts passed with the request (`carddelinquency`); deriving them from billing statements and applied payments is not built | LR; SD | built (facts derivation open) | P3 |
-| Delinquent / Contact | Contact schedule and notices | SD | design | P3 |
+| Delinquent / Contact | Notices at 10, 30 and 90 days past the oldest unpaid minimum. One delivery record per due date and milestone | SD | built (`carddelinquency`) | P3 |
 | Delinquent / Payment | Payment arrangements while delinquent | SD | design | P5 |
 | Collections / Resolution | Charge-off at 180 days past due (configurable), recoveries after charge-off; one update writes every billed bucket to the owned `ChargeOffLoss` and returns the line to the issuer pool | FN `LoanChargeOffBehaviour`; SD | built | P5 |
 | Collections / PaymentTerms | Workout plan, re-aging | FN re-age events (`LoanReAgeBusinessEvent`); SD | port | P5 |
@@ -168,10 +168,10 @@ and that no bounded position went negative.
 | SD (CR) | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
 | Product Directory (`ProductDirectoryEntry`) | Card product parameters: APRs per balance segment, fees, grace days, minimum-payment rule, hold expiry | CD CBACT04C (disclosure groups); SD | built | P1 |
-| Product Design (`ProductorServiceSpecification`) | Product versioning and change of terms | RZ §1026.9(c) | design | P3 |
-| Sales Product Agreement (`SalesProductAgreement`) | Cardholder agreement terms and account-opening disclosures | RZ §1026.6, §1026.58, §1026.60 | design | P3 |
+| Product Design (`ProductorServiceSpecification`) | Immutable product revisions, 45-day change notices and recorded cardholder rejection. Billing uses the active agreement revision. Increases require a completed first year and a fresh billing cycle with no protected balances | RZ §1026.9(c), §1026.55; SD | built (`cardproduct`) | P3 |
+| Sales Product Agreement (`SalesProductAgreement`) | Versioned agreement resource and billing terms, recorded opening disclosure delivery and cardholder acceptance, agreement retrieval | RZ §1026.6, §1026.58, §1026.60 | built for issuance and account servicing (`cardproduct`) | P3 |
 | Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Customer master referenced by the card account | CD CBCUS01C, COACTUPC (customer part) | translated | P1 |
-| Correspondence (`CorrespondenceOperatingSession`) | Statement and notice rendering (Outbound) | CD CBSTM03A, CBSTM03B; RZ §1026.9 | translated (statement) / design (notices) | P2 / P3 |
+| Correspondence (`CorrespondenceOperatingSession`) | Statement and outbound notices. Delinquency, terms and credit-limit notices expose structured facts and delivery evidence to correspondence | CD CBSTM03A, CBSTM03B; RZ §1026.9; SD | translated (statement) / built (notice facts) / design (rendering and delivery) | P2 / P3 |
 | Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | General-ledger postings for card events (accrual basis), daily summary and trial balance as SQL queries, balancing check; cash basis not built ([notes](p2-rewards-gl-clearing.md)) | FN `fineract-accounting` (journal-entry rules); SD | built (accrual) | P4 |
 | Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account (`cardautopay`): minimum, statement balance or fixed amount capped at the balance, once per statement, suspended after two returned payments; the plan feeds `cardpayment.applyPayment` | SD | built | P3 |
 | Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (hook only) | P5 |

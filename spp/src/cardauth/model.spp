@@ -6,6 +6,9 @@ Enum AuthOutcome { APPROVED, DECLINED }
 Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
 Enum FraudOutcome { REPORTED, REMOVED }
 
+const String APPROVED_RESPONSE_CODE = "00";
+const String DECLINED_RESPONSE_CODE = "05";
+
 Enum DeclineReason {
     NONE,
     INVALID_CARD,
@@ -22,7 +25,10 @@ Enum RejectionCode {
     AMOUNT_NOT_POSITIVE,
     AUTHORIZATION_EXISTS,
     HOLD_NOT_OPEN,
-    HOLD_NOT_DUE
+    HOLD_NOT_DUE,
+    CONSENT_ACCOUNT_CLOSED,
+    CONSENT_EVIDENCE_REQUIRED,
+    CONSENT_CHANGE_OUT_OF_ORDER
 }
 
 Reference CardAccount from cardaccount.CardAccount {
@@ -66,6 +72,23 @@ Entity PendingAuthorization {
     Date expiresOn;
     business("Set when the cardholder or an analyst reports the authorization as fraudulent") boolean fraud;
 }
+
+Entity OverLimitConsent {
+    business("Account for which its holder provided a consent instruction") String accountId;
+    boolean optedIn;
+    Date disclosureDeliveredOn;
+    Date recordedOn;
+    Date confirmationDeliveredOn;
+}
+
+Contract ConsentInstruction {
+    boolean optedIn;
+    Date disclosureDeliveredOn;
+    Date recordedOn;
+    Date confirmationDeliveredOn;
+}
+
+take CardAccount as OverLimitConsent { mapsame; }
 
 Contract ExpiryRun {
     business("Business date of the purge run") Date today;
@@ -118,13 +141,37 @@ atomic calculate assessDevice(PendingAuthorization, Card, CardAccount) {
     }
 }
 
-atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine) {
+atomic check checkConsentInstruction(CardAccount, OverLimitConsent, ConsentInstruction) {
+    require(cardAccount.status != AccountStatus.CLOSED, RejectionCode.CONSENT_ACCOUNT_CLOSED);
+    require(consentInstruction.recordedOn != null, RejectionCode.CONSENT_EVIDENCE_REQUIRED);
+    require(!overLimitConsent || consentInstruction.recordedOn >= overLimitConsent.recordedOn,
+        RejectionCode.CONSENT_CHANGE_OUT_OF_ORDER);
+    if (consentInstruction.optedIn) {
+        require(consentInstruction.disclosureDeliveredOn != null && consentInstruction.confirmationDeliveredOn != null,
+            RejectionCode.CONSENT_EVIDENCE_REQUIRED);
+        require(consentInstruction.disclosureDeliveredOn <= consentInstruction.recordedOn
+            && consentInstruction.confirmationDeliveredOn >= consentInstruction.recordedOn,
+            RejectionCode.CONSENT_EVIDENCE_REQUIRED);
+    }
+}
+
+atomic calculate recordConsent(CardAccount, OverLimitConsent, ConsentInstruction) {
+    overLimitConsent.accountId = cardAccount.accountId;
+    overLimitConsent.optedIn = consentInstruction.optedIn;
+    overLimitConsent.recordedOn = consentInstruction.recordedOn;
+    overLimitConsent.disclosureDeliveredOn = consentInstruction.disclosureDeliveredOn;
+    overLimitConsent.confirmationDeliveredOn = consentInstruction.confirmationDeliveredOn;
+}
+
+atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverLimitConsent) {
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         if (cardAccount.status == AccountStatus.CLOSED) {
             pendingAuthorization.reason = DeclineReason.ACCOUNT_CLOSED;
         } else if (cardAccount.status != AccountStatus.ACTIVE) {
             pendingAuthorization.reason = DeclineReason.ACCOUNT_NOT_ACTIVE;
-        } else if (pendingAuthorization.amount > cardLine.available) {
+        } else if (pendingAuthorization.amount > cardLine.available &&
+            (!overLimitConsent || !overLimitConsent.optedIn || overLimitConsent.confirmationDeliveredOn == null
+                || overLimitConsent.confirmationDeliveredOn > pendingAuthorization.authorizedOn)) {
             pendingAuthorization.reason = DeclineReason.INSUFFICIENT_FUNDS;
         } else if (pendingAuthorization.cash && pendingAuthorization.amount > cardAccount.cashLimit) {
             pendingAuthorization.reason = DeclineReason.CASH_LIMIT_EXCEEDED;
@@ -137,14 +184,14 @@ atomic calculate decideAuthorization(PendingAuthorization, HoldPolicy, LineMove)
     pendingAuthorization.heldAmount = 0;
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         pendingAuthorization.outcome = AuthOutcome.APPROVED;
-        pendingAuthorization.responseCode = "00";
+        pendingAuthorization.responseCode = APPROVED_RESPONSE_CODE;
         pendingAuthorization.holdStatus = HoldStatus.OPEN;
         pendingAuthorization.heldAmount = pendingAuthorization.amount;
         pendingAuthorization.expiresOn = pendingAuthorization.authorizedOn + holdPolicy.holdDays days;
         lineMove.amount = pendingAuthorization.amount;
     } else {
         pendingAuthorization.outcome = AuthOutcome.DECLINED;
-        pendingAuthorization.responseCode = "05";
+        pendingAuthorization.responseCode = DECLINED_RESPONSE_CODE;
         pendingAuthorization.holdStatus = HoldStatus.DECLINED;
         pendingAuthorization.expiresOn = pendingAuthorization.authorizedOn;
     }
@@ -177,7 +224,21 @@ atomic query findHoldsOfAccount(PendingAuthorization, PendingAuthorization[]);
 
 atomic query findDueHolds(ExpiryRun, PendingAuthorization[]);
 
-Scenario serial authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove) {
+Scenario serial setOverLimitConsent(CardAccount, OverLimitConsent, ConsentInstruction) {
+    findCardAccount;
+    identify(cardAccount);
+    findOverLimitConsent by CardAccount;
+    checkConsentInstruction;
+    if (overLimitConsent) {
+        recordConsent;
+        transaction { updateOverLimitConsent; }
+    } else {
+        recordConsent;
+        transaction { insertOverLimitConsent; }
+    }
+}
+
+Scenario serial authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove, OverLimitConsent) {
     checkAuthorizationRequest;
     findPendingAuthorization;
     checkAuthorizationAbsent;
@@ -186,15 +247,20 @@ Scenario serial authorize(PendingAuthorization, Card, CardAccount, CardLine, Hol
     linkLine;
     findCardLine;
     assessDevice;
+    if (pendingAuthorization.reason == DeclineReason.NONE && pendingAuthorization.amount > cardLine.available) {
+        findOverLimitConsent by CardAccount;
+    }
     assessCredit;
     resolveHoldPolicy;
     decideAuthorization;
     if (pendingAuthorization.outcome == AuthOutcome.APPROVED) {
         transaction {
             insertPendingAuthorization;
-            placeHold bounds {
-                cardLine.available: [0, null];
-            };
+            if (pendingAuthorization.amount > cardLine.available) {
+                placeHold bounds { cardLine.available: [null, null]; };
+            } else {
+                placeHold bounds { cardLine.available: [0, null]; };
+            }
         }
     } else {
         transaction {

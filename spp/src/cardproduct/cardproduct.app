@@ -31,7 +31,47 @@ header responseContext {
     String status(Default = "OK");
 }
 
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    used = used;
+    held = held;
+}
+
+play CurrentTerms by cardbilling.BillingTerms {
+    productCode = productCode;
+    purchaseAprBp = purchaseAprBp;
+    cashAprBp = cashAprBp;
+    transferAprBp = transferAprBp;
+    graceDays = graceDays;
+    minInterest = minInterest;
+    minPaymentFloor = minPaymentFloor;
+    minPaymentPctBp = minPaymentPctBp;
+    minPaymentPlusCharges = minPaymentPlusCharges;
+    lateFeeFirst = lateFeeFirst;
+    lateFeeRepeat = lateFeeRepeat;
+    returnedFeeFirst = returnedFeeFirst;
+    returnedFeeRepeat = returnedFeeRepeat;
+    overLimitFee = overLimitFee;
+    annualFee = annualFee;
+    cashFeeBp = cashFeeBp;
+    cashFeeMin = cashFeeMin;
+    transferFeeBp = transferFeeBp;
+    foreignFeeBp = foreignFeeBp;
+}
+
 tables entities {
+    table PRODUCT_REVISION(ProductRevision) {
+        primarykey(ProductRevision.productCode, ProductRevision.revisionNo);
+    }
+    table OPENING_DISCLOSURE(OpeningDisclosure) {
+        primarykey(OpeningDisclosure.accountId);
+    }
+    table CARD_AGREEMENT(CardAgreement) {
+        primarykey(CardAgreement.accountId);
+    }
+    table TERMS_CHANGE(TermsChange) {
+        primarykey(TermsChange.accountId, TermsChange.revisionNo);
+    }
     table CARD_PRODUCT(CardProduct) {
         primarykey(CardProduct.productCode);
     }

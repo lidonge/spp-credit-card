@@ -43,6 +43,14 @@ Reference BillingAccount from cardbilling.BillingAccount {
     long lastMinimumDue;
 }
 
+Reference CardAgreement from cardproduct.CardAgreement {
+    business("Card account number") String accountId;
+    String billingTermsCode;
+}
+
+take BillingAccount as CardAgreement { mapsame; }
+take CardAgreement as BillingTerms { mapsame; String productCode = billingTermsCode; }
+
 Reference BillingTerms from cardbilling.BillingTerms {
     business("Product code") String productCode;
     int purchaseAprBp;
@@ -135,8 +143,8 @@ atomic check checkAccountAbsent(PaymentAccount) {
     require(!paymentAccount, RejectionCode.ACCOUNT_EXISTS);
 }
 
-atomic check checkTermsOfAccount(BillingAccount, BillingTerms) {
-    require(billingAccount.productCode == billingTerms.productCode, RejectionCode.PRODUCT_MISMATCH);
+atomic check checkTermsOfAccount(BillingAccount, BillingTerms, CardAgreement) {
+    require(((cardAgreement && cardAgreement.billingTermsCode != BLANK) ? cardAgreement.billingTermsCode : billingAccount.productCode) == billingTerms.productCode, RejectionCode.PRODUCT_MISMATCH);
 }
 
 atomic calculate stampClearing(PaymentClearing, Opening) {
@@ -295,7 +303,7 @@ Scenario serial openPaymentAccount(PaymentAccount, Opening) {
     }
 }
 
-Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms) {
+Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement) {
     findPayment;
     checkPaymentAbsent;
     findPaymentClearing;
@@ -306,7 +314,12 @@ Scenario serial applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAc
     findCardLine by Payment;
     findBillingAccount;
     identify(billingAccount);
-    findBillingTerms;
+    findCardAgreement by BillingAccount;
+    if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+        findBillingTerms by CardAgreement;
+    } else {
+        findBillingTerms;
+    }
     identify(billingTerms);
     checkTermsOfAccount;
     if (paymentRequest.wholeBalance) {

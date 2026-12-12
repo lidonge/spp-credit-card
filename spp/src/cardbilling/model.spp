@@ -20,6 +20,7 @@ Enum RejectionCode {
     NO_FEE_DUE,
     MULTIPLE_PENALTY_FEES,
     OVER_LIMIT_NOT_OPTED_IN,
+    CREDIT_LIMIT_NOTICE_REQUIRED,
     OVER_LIMIT_FEE_ALREADY_CHARGED,
     ANNUAL_FEE_ALREADY_CHARGED
 }
@@ -45,6 +46,60 @@ Reference PaymentAccount from cardpayment.PaymentAccount {
     long paidOnStatement;
 }
 take BillingAccount as PaymentAccount { mapsame; }
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    long creditLimit;
+    Date lastLimitDecreaseOn;
+    long limitBeforeDecrease;
+}
+
+Reference CreditLimitNotice from cardaccount.CreditLimitNotice {
+    business("Card account number") String accountId;
+    Date reductionOn;
+    long reducedCreditLimit;
+    Date chargeAllowedFrom;
+}
+
+Reference OverLimitConsent from cardauth.OverLimitConsent {
+    business("Card account number") String accountId;
+    boolean optedIn;
+    Date recordedOn;
+    Date confirmationDeliveredOn;
+}
+
+take BillingAccount as OverLimitConsent { mapsame; }
+take BillingAccount as CardAccount { mapsame; }
+take CardAccount as CreditLimitNotice { mapsame; Date reductionOn = lastLimitDecreaseOn; }
+
+atomic calculate identifyReductionFee(CardAccount, CardLine, FeeRequest) {
+    if (cardAccount && cardAccount.creditLimit > 0) {
+        long excess = cardLine.used - cardAccount.creditLimit;
+        if (feeRequest.overLimitAmount > excess) {
+            feeRequest.overLimitAmount = excess;
+        }
+    }
+    if (cardAccount && cardAccount.limitBeforeDecrease > cardAccount.creditLimit
+        && cardLine.used > cardAccount.creditLimit && cardLine.used <= cardAccount.limitBeforeDecrease) {
+        feeRequest.reductionOnly = true;
+    }
+}
+
+atomic check checkReductionNotice(CardAccount, CreditLimitNotice, FeeRequest) {
+    require(cardAccount && creditLimitNotice && feeRequest.assessedOn != null
+        && creditLimitNotice.reducedCreditLimit == cardAccount.creditLimit
+        && feeRequest.assessedOn >= creditLimitNotice.reductionOn
+        && feeRequest.assessedOn >= creditLimitNotice.chargeAllowedFrom,
+        RejectionCode.CREDIT_LIMIT_NOTICE_REQUIRED);
+}
+
+Reference CardAgreement from cardproduct.CardAgreement {
+    business("Card account number") String accountId;
+    String billingTermsCode;
+}
+
+take BillingAccount as CardAgreement { mapsame; }
+take CardAgreement as BillingTerms { mapsame; String productCode = billingTermsCode; }
 
 Entity RegulatoryLimits {
     business("Regime the limits belong to, for example US-REGZ") String regimeCode;
@@ -178,6 +233,7 @@ Contract DueDateRun {
 }
 
 Contract FeeRequest {
+    boolean reductionOnly;
     FeeType feeType;
     business("Minimum payment due, for a late fee; minimum payment due before the return, for a returned payment") long minimumDue;
     business("Amount by which the limit was exceeded, for an over-limit fee") long overLimitAmount;
@@ -280,8 +336,8 @@ atomic calculate initAccount(BillingAccount) {
     billingAccount.lastCycleRevolved = false;
 }
 
-atomic check checkAccountTerms(BillingAccount, BillingTerms) {
-    require(billingAccount.productCode == billingTerms.productCode, RejectionCode.PRODUCT_MISMATCH);
+atomic check checkAccountTerms(BillingAccount, BillingTerms, CardAgreement) {
+    require(((cardAgreement && cardAgreement.billingTermsCode != BLANK) ? cardAgreement.billingTermsCode : billingAccount.productCode) == billingTerms.productCode, RejectionCode.PRODUCT_MISMATCH);
 }
 
 atomic check checkDayNew(DayCapture) {
@@ -444,13 +500,18 @@ atomic calculate rollCycle(BillingAccount, Statement, InterestResult) {
 // safe-harbour amount (first or repeat violation within six cycles), and by the
 // dollar amount of the violation; one penalty fee per event; one over-limit fee
 // per cycle and only with the opt-in (1026.56).
-atomic check checkFeeAllowed(BillingAccount, FeeRequest) {
+atomic check checkFeeAllowed(BillingAccount, FeeRequest, OverLimitConsent) {
     require(!feeRequest.sameEventFeeCharged, RejectionCode.MULTIPLE_PENALTY_FEES);
     if (feeRequest.feeType == FeeType.ANNUAL) {
         require(billingAccount.lastAnnualCycle == 0 || billingAccount.cycleNo - billingAccount.lastAnnualCycle >= YEAR_CYCLES, RejectionCode.ANNUAL_FEE_ALREADY_CHARGED);
     }
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
-        require(billingAccount.overLimitOptIn, RejectionCode.OVER_LIMIT_NOT_OPTED_IN);
+        boolean consent = billingAccount.overLimitOptIn;
+        if (overLimitConsent && overLimitConsent.recordedOn != null) {
+            consent = overLimitConsent.optedIn && overLimitConsent.confirmationDeliveredOn != null
+                && feeRequest.assessedOn != null && overLimitConsent.confirmationDeliveredOn <= feeRequest.assessedOn;
+        }
+        require(consent, RejectionCode.OVER_LIMIT_NOT_OPTED_IN);
         require(billingAccount.lastOverLimitCycle != billingAccount.cycleNo, RejectionCode.OVER_LIMIT_FEE_ALREADY_CHARGED);
     }
 }
@@ -624,11 +685,16 @@ Scenario serial openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
 }
 
 // The balance buckets are opened by cardledger (openLedgerPosition) with the account.
-Scenario serial openBillingAccount(BillingAccount, BillingTerms, BookOpening) {
+Scenario serial openBillingAccount(BillingAccount, BillingTerms, BookOpening, CardAgreement) {
     checkOpeningInput;
     findBillingAccount;
     checkAccountAbsent;
-    findBillingTerms;
+    findCardAgreement by BillingAccount;
+    if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+        findBillingTerms by CardAgreement;
+    } else {
+        findBillingTerms;
+    }
     identify(billingTerms);
     checkAccountTerms;
     initAccount;
@@ -652,12 +718,17 @@ Scenario serial captureDailyBalance(BillingAccount, CardBalance, DayCapture, Dai
 }
 
 Scenario serial closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
-        InterestResult, MinimumPayment) {
+        InterestResult, MinimumPayment, CardAgreement) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by BillingAccount;
     findCardLine by BillingAccount;
-    findBillingTerms;
+    findCardAgreement by BillingAccount;
+    if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+        findBillingTerms by CardAgreement;
+    } else {
+        findBillingTerms;
+    }
     identify(billingTerms);
     findInterestIncome;
     identify(interestIncome);
@@ -684,19 +755,38 @@ Scenario serial closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, 
     }
 }
 
-Scenario serial assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest) {
+Scenario serial assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
+        CardAccount, CreditLimitNotice, CardAgreement, OverLimitConsent) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by BillingAccount;
     findCardLine by BillingAccount;
-    findBillingTerms;
+    findCardAgreement by BillingAccount;
+    if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+        findBillingTerms by CardAgreement;
+    } else {
+        findBillingTerms;
+    }
     identify(billingTerms);
     findRegulatoryLimits;
     identify(regulatoryLimits);
     findFeeIncome;
     identify(feeIncome);
     checkAccountTerms;
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        findOverLimitConsent by BillingAccount;
+    }
     checkFeeAllowed;
+    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+        findCardAccount by BillingAccount;
+        identifyReductionFee;
+        if (feeRequest.reductionOnly) {
+            if (cardAccount && cardAccount.lastLimitDecreaseOn != null) {
+                findCreditLimitNotice by CardAccount;
+            }
+            checkReductionNotice;
+        }
+    }
     computeFee;
     checkFeeDue;
     recordFee;
@@ -710,7 +800,7 @@ Scenario serial assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, R
 }
 
 Scenario serial settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
-        Statement, DueDateRun) {
+        Statement, DueDateRun, CardAgreement) {
     findBillingAccount;
     identify(billingAccount);
     findStatement;
@@ -719,7 +809,12 @@ Scenario serial settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardL
     identify(paymentAccount);
     findCardBalance by BillingAccount;
     findCardLine by BillingAccount;
-    findBillingTerms;
+    findCardAgreement by BillingAccount;
+    if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+        findBillingTerms by CardAgreement;
+    } else {
+        findBillingTerms;
+    }
     identify(billingTerms);
     findRegulatoryLimits;
     identify(regulatoryLimits);

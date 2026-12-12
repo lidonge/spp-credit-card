@@ -13,6 +13,9 @@ bind placeHold to cardaccount.placeHold;
 bind releaseHold to cardaccount.releaseHold;
 
 tables entities {
+    table OVER_LIMIT_CONSENT(OverLimitConsent) {
+        primarykey(OverLimitConsent.accountId);
+    }
     table PENDING_AUTHORIZATION(PendingAuthorization) {
         primarykey(PendingAuthorization.authId);
         index byAccount(PendingAuthorization.accountId);

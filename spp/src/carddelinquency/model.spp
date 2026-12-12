@@ -19,7 +19,9 @@ Enum RejectionCode {
     LEDGER_MISMATCH,
     RECOVERY_NOT_POSITIVE,
     RECOVERY_EXCEEDS_LOSS,
-    LOSS_EXISTS
+    LOSS_EXISTS,
+    CONTACT_NOT_DUE,
+    CONTACT_DELIVERY_REQUIRED
 }
 
 // Ageing facts of the account as of the run day, derived by the front end from billing (statements) and payment
@@ -101,7 +103,11 @@ Entity RecoveryEntry {
 
 Contract LossOpening { Date openedOn; }
 
-Contract ChargeOffRun { business("Day the account is charged off") Date chargedOffOn; }
+Contract ChargeOffRun {
+    business("Day the account is charged off") Date chargedOffOn;
+    long unusedLine;
+    long overLimitDeficit;
+}
 
 Contract RecoveryRequest {
     business("Day the recovery was received") Date receivedOn;
@@ -288,7 +294,9 @@ atomic check checkWritable(CardLine, CardBalance) {
         + cardBalance.fees == cardLine.used, RejectionCode.LEDGER_MISMATCH);
 }
 
-atomic calculate planChargeOff(DelinquencyState, CardBalance, ChargeOffRecord, ChargeOffRun) {
+atomic calculate planChargeOff(DelinquencyState, CardBalance, CardLine, ChargeOffRecord, ChargeOffRun) {
+    chargeOffRun.unusedLine = max(0, cardLine.available);
+    chargeOffRun.overLimitDeficit = max(0, 0 - cardLine.available);
     chargeOffRecord.accountId = delinquencyState.accountId;
     chargeOffRecord.chargedOffOn = chargeOffRun.chargedOffOn;
     chargeOffRecord.principal = cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer;
@@ -326,14 +334,15 @@ atomic calculate stampLoss(ChargeOffLoss, LossOpening) {
 
 // Charge-off in one update: every billed bucket, whole, to the loss book; the line in use and the open to buy go back to
 // the issuer pool (the account is left with a zero limit).
-quantum update writeOff(ChargeOffLoss, CardBalance, CardLine, IssuerPool) {
+quantum update writeOff(ChargeOffLoss, CardBalance, CardLine, IssuerPool, ChargeOffRun) {
     cardBalance.billedPurchase -> chargeOffLoss.total : cardBalance.billedPurchase;
     cardBalance.billedCash -> chargeOffLoss.total : cardBalance.billedCash;
     cardBalance.billedTransfer -> chargeOffLoss.total : cardBalance.billedTransfer;
     cardBalance.interest -> chargeOffLoss.total : cardBalance.interest;
     cardBalance.fees -> chargeOffLoss.total : cardBalance.fees;
     cardLine.used -> issuerPool.unassigned : cardLine.used;
-    cardLine.available -> issuerPool.unassigned : cardLine.available;
+    cardLine.available -> issuerPool.unassigned : chargeOffRun.unusedLine;
+    issuerPool.unassigned -> cardLine.available : chargeOffRun.overLimitDeficit;
 }
 
 quantum update recordRecovery(ChargeOffLoss, RecoveryRequest) {
@@ -410,6 +419,7 @@ Scenario serial chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, Charg
             cardBalance.fees: [0, null];
             cardLine.used: [0, null];
             cardLine.available: [0, null];
+            issuerPool.unassigned: [null, null];
         };
     }
 }
@@ -433,4 +443,88 @@ Scenario serial recoverAfterChargeOff(DelinquencyState, RecoveryRequest, Recover
 readonly Scenario serial viewDelinquency(DelinquencyState) {
     findDelinquencyState;
     identify(delinquencyState);
+}
+
+// Deliver the most recent due milestone. A late run skips earlier reminders.
+const int FIRST_CONTACT_DAY = 10;
+const int FOLLOW_UP_DAY = 30;
+const int COLLECTION_NOTICE_DAY = 90;
+
+Enum ContactKind { EARLY_REMINDER, FOLLOW_UP, COLLECTION_NOTICE }
+
+Entity DelinquencyContact {
+    business("Account receiving the delinquency notice") String accountId;
+    Date oldestUnpaidDueOn;
+    int milestoneDays;
+    ContactKind contactKind;
+    Date deliveredOn;
+    business("Receipt of mailing or delivery from the correspondence channel") String deliveryReference;
+}
+
+Contract ContactRun {
+    Date asOf;
+    boolean due;
+}
+
+Contract ContactDelivery {
+    Date deliveredOn;
+    business("Receipt of mailing or delivery from the correspondence channel") String deliveryReference;
+}
+
+atomic calculate planContact(DelinquencyState, AgeingInput, ContactRun, DelinquencyContact) {
+    contactRun.due = false;
+    delinquencyContact.milestoneDays = 0;
+    delinquencyContact.accountId = delinquencyState.accountId;
+    delinquencyContact.oldestUnpaidDueOn = ageingInput.oldestUnpaidDueOn;
+    if (ageingInput.hasDue && ageingInput.overdueMinimum > 0 && ageingInput.oldestUnpaidDueOn != null
+        && contactRun.asOf != null && delinquencyState.stage != DelinquencyStage.CHARGED_OFF) {
+        if (contactRun.asOf >= ageingInput.oldestUnpaidDueOn + COLLECTION_NOTICE_DAY days) {
+            delinquencyContact.milestoneDays = COLLECTION_NOTICE_DAY;
+            delinquencyContact.contactKind = ContactKind.COLLECTION_NOTICE;
+        } else if (contactRun.asOf >= ageingInput.oldestUnpaidDueOn + FOLLOW_UP_DAY days) {
+            delinquencyContact.milestoneDays = FOLLOW_UP_DAY;
+            delinquencyContact.contactKind = ContactKind.FOLLOW_UP;
+        } else if (contactRun.asOf >= ageingInput.oldestUnpaidDueOn + FIRST_CONTACT_DAY days) {
+            delinquencyContact.milestoneDays = FIRST_CONTACT_DAY;
+            delinquencyContact.contactKind = ContactKind.EARLY_REMINDER;
+        }
+        contactRun.due = delinquencyContact.milestoneDays > 0;
+    }
+}
+
+atomic calculate suppressDeliveredContact(ContactRun, DelinquencyContact) {
+    contactRun.due = !delinquencyContact;
+}
+
+atomic check checkContactDelivery(ContactRun, DelinquencyContact, ContactDelivery) {
+    require(contactRun.due && !delinquencyContact, RejectionCode.CONTACT_NOT_DUE);
+    require(contactDelivery.deliveryReference != BLANK && contactDelivery.deliveredOn == contactRun.asOf,
+        RejectionCode.CONTACT_DELIVERY_REQUIRED);
+}
+
+atomic calculate stampContactDelivery(DelinquencyContact, ContactDelivery) {
+    delinquencyContact.deliveredOn = contactDelivery.deliveredOn;
+    delinquencyContact.deliveryReference = contactDelivery.deliveryReference;
+}
+
+readonly Scenario serial planDelinquencyContact(DelinquencyState, AgeingInput, ContactRun, DelinquencyContact) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    planContact;
+    if (contactRun.due) {
+        findDelinquencyContact;
+        suppressDeliveredContact;
+    }
+}
+
+Scenario serial recordDelinquencyContact(DelinquencyState, AgeingInput, ContactRun, DelinquencyContact, ContactDelivery) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    planContact;
+    if (contactRun.due) {
+        findDelinquencyContact;
+    }
+    checkContactDelivery;
+    stampContactDelivery;
+    transaction { insertDelinquencyContact; }
 }

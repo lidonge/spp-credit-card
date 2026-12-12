@@ -1,0 +1,91 @@
+domain cardaccount;
+application cardplatform;
+
+test "Over-limit purchase requires current consent and a reserved purchase clears after revocation" scenario openIssuerPool {
+    request { issuerPool = { poolId = "POOL"; poolName = "Cards" }; poolOpening = { openedOn = "2026-01-01" } }
+    expect accepted;
+    request openCardAccount {
+        cardAccount = { accountId = "A1"; customerId = "C1"; productCode = "GOLD"; openedOn = "2026-01-01";
+            expiresOn = "2030-01-01"; creditLimit = 5000; cashLimit = 1000 };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+    request changeAccountStatus { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
+    expect accepted;
+    request carddevice.issueCard {
+        card = { accountId = "A1"; holderName = "CARDHOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-01-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    request carddevice.activateCard { card = { cardNumber = "4111110000000013" }; activation = { activatedOn = "2026-01-02" } }
+    expect accepted;
+    request cardledger.openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-01-01" } }
+    expect accepted;
+    request cardledger.openNetworkPosition { networkSettlement = { networkId = "NET1" }; positionOpening = { openedOn = "2026-01-01" } }
+    expect accepted;
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU1"; accountId = "A1"; amount = 6000; authorizedOn = "2026-01-02" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == INSUFFICIENT_FUNDS;
+    request cardauth.setOverLimitConsent {
+        cardAccount = { accountId = "A1" }; consentInstruction = { optedIn = true; recordedOn = "2026-01-02" }
+    }
+    expect rejected CONSENT_EVIDENCE_REQUIRED;
+    request cardauth.setOverLimitConsent {
+        cardAccount = { accountId = "A1" };
+        consentInstruction = { optedIn = true; disclosureDeliveredOn = "2026-01-01"; recordedOn = "2026-01-02";
+            confirmationDeliveredOn = "2026-01-03" }
+    }
+    expect accepted;
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU2"; accountId = "A1"; amount = 6000; cash = true; authorizedOn = "2026-01-03" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == CASH_LIMIT_EXCEEDED;
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU3"; accountId = "A1"; amount = 6000; authorizedOn = "2026-01-03" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == APPROVED;
+    expect CardLine "A1".available == -1000;
+    expect CardLine "A1".held == 6000;
+    request cardauth.setOverLimitConsent {
+        cardAccount = { accountId = "A1" }; consentInstruction = { optedIn = false; recordedOn = "2026-01-04" }
+    }
+    expect accepted;
+    request cardauth.authorize {
+        pendingAuthorization = { authId = "AU4"; accountId = "A1"; amount = 1; authorizedOn = "2026-01-04" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.reason == INSUFFICIENT_FUNDS;
+    request cardledger.postTransaction {
+        cardTransaction = { txnId = "T1"; accountId = "A1"; amount = 6000; postedOn = "2026-01-04"; authId = "AU3" };
+        card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" }; pendingAuthorization = { authId = "AU3" }
+    }
+    expect accepted;
+    expect reply.cardTransaction.status == POSTED;
+    expect CardLine "A1".available == -1000;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".used == 6000;
+    request cardledger.reverseTransaction {
+        cardTransaction = { txnId = "T1" }; cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" }; networkSettlement = { networkId = "NET1" }; pendingAuthorization = { authId = "AU3" }
+    }
+    expect accepted;
+    expect CardLine "A1".held == 6000;
+    request cardauth.expireHold {
+        pendingAuthorization = { authId = "AU3" }; cardAccount = { accountId = "A1" };
+        expiryRun = { today = "2026-01-10" }
+    }
+    expect accepted;
+    expect CardLine "A1".available == 5000;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".used == 0;
+}

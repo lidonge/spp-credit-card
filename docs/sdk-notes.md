@@ -108,3 +108,34 @@ Adding a numeric field to an entity (`BillingTerms.annualFee`) made existing req
 that reads it with `Unsupported physical numeric value null`. Seeded `given` rows are unaffected as long as no service reads
 the field. Expected: an unset `long` or `int` reads as 0 like an unset `boolean` reads as false, or a compile warning that
 lists the requests missing the field. Workaround: the three configuration tests now set the new terms to 0.
+
+## Baseline compatibility with Basic A-369
+
+The public Basic SDK moved to A-369 after the green CI run for card-platform
+`2fb8f63`. Basic `b0fe660e` rejects the existing `Scenario serial` declarations
+with `SPP_LEGACY_SYNTAX` during the first check in `scripts/build-test.sh`.
+The unchanged account model alone reports five instances. The source tree has
+82 such declarations across 13 domains.
+
+Repro from the platform root with JDK 25 and the CLI built from Basic `b0fe660e`
+
+```sh
+java -jar "$BASIC_CLI_JAR" check --source spp/src --environment testing --format text
+```
+
+For a baseline comparison, use Basic `a752774839f9340b0e71fdb7c1210765d185ef3a`,
+the exact revision in the successful CI run for `2fb8f63`. Current Basic
+requires migrating the platform to the new syntax.
+[Successful baseline CI run](https://github.com/lidonge/spp-credit-card/actions/runs/48677306708)
+
+## Empty scalar query fakes in the compatible Basic SDK
+
+In a one-domain functional test against Basic `a7527748`, add
+`fake cardproduct.findCardAgreement returns {}` and call
+`cardbilling.openBillingAccount` for a legacy account. The fake marks the
+keyed reference as found even though it provides no ordinary fields. A
+presence-only branch attempts to read `BillingTerms` with a null product
+code. A real missing row takes the legacy branch. The workflow checks for
+a nonblank billing schedule code before selecting agreement terms and
+requires a recorded consent date before using consent evidence. Real
+cross-domain tests cover both an existing and a missing agreement.

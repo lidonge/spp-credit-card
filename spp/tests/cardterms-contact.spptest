@@ -1,0 +1,82 @@
+domain carddelinquency;
+application cardplatform;
+
+test "Contact is timed from the oldest overdue due date and recorded once per milestone" scenario planDelinquencyContact {
+    given DelinquencyState "A1" { accountId = "A1"; stage = EARLY };
+    request {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-10" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" }
+    }
+    expect accepted;
+    expect reply.contactRun.due == false;
+    request {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-11" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" }
+    }
+    expect accepted;
+    expect reply.contactRun.due == true;
+    request recordDelinquencyContact {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-11" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        contactDelivery = { deliveredOn = "2027-01-11"; deliveryReference = "MAIL-1" }
+    }
+    expect accepted;
+    expect reply.delinquencyContact.contactKind == EARLY_REMINDER;
+    request recordDelinquencyContact {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-12" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        contactDelivery = { deliveredOn = "2027-01-12"; deliveryReference = "MAIL-2" }
+    }
+    expect rejected CONTACT_NOT_DUE;
+    request recordDelinquencyContact {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-01-31" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        contactDelivery = { deliveredOn = "2027-01-31"; deliveryReference = "MAIL-3" }
+    }
+    expect accepted;
+    expect reply.delinquencyContact.contactKind == FOLLOW_UP;
+    request recordDelinquencyContact {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-04-01" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" };
+        contactDelivery = { deliveredOn = "2027-04-01"; deliveryReference = "MAIL-4" }
+    }
+    expect accepted;
+    expect reply.delinquencyContact.contactKind == COLLECTION_NOTICE;
+}
+
+test "Current and charged-off accounts have no delinquency contact" scenario planDelinquencyContact {
+    given DelinquencyState "A1" { accountId = "A1"; stage = CHARGED_OFF };
+    given DelinquencyState "A2" { accountId = "A2"; stage = CURRENT };
+    request {
+        delinquencyState = { accountId = "A1" }; contactRun = { asOf = "2027-05-01" };
+        ageingInput = { hasDue = true; overdueMinimum = 400; oldestUnpaidDueOn = "2027-01-01" }
+    }
+    expect accepted;
+    expect reply.contactRun.due == false;
+    request {
+        delinquencyState = { accountId = "A2" }; contactRun = { asOf = "2027-05-01" };
+        ageingInput = { hasDue = true; overdueMinimum = 0; oldestUnpaidDueOn = "2027-01-01" }
+    }
+    expect accepted;
+    expect reply.contactRun.due == false;
+}
+
+test "Charge-off clears an over-limit line and returns only the original credit limit" scenario chargeOff {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 185; stage = CHARGE_OFF_ELIGIBLE };
+    given CardLine "A1" { accountId = "A1"; available = -200; held = 0; used = 4200 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 4200 };
+    given IssuerPool "POOL" { poolId = "POOL"; unassigned = -4000 };
+    given ChargeOffLoss "LOSS" { lossId = "LOSS"; openedOn = "2026-01-01" };
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = -200; held = 0; used = 4200 }
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 4200 }
+    fake cardaccount.findIssuerPool returns { poolId = "POOL"; unassigned = -4000 }
+    request {
+        delinquencyState = { accountId = "A1" }; chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" }; chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect accepted;
+    expect ChargeOffLoss "LOSS".total == 4200;
+    expect CardLine "A1".available == 0;
+    expect CardLine "A1".used == 0;
+    expect IssuerPool "POOL".unassigned == 0;
+}

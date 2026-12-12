@@ -7,6 +7,9 @@ application cardplatform;
 // (that is APR / 365 / 10,000 per day).
 
 fixture books {
+    fake cardproduct.findCardAgreement returns {}
+    fake cardauth.findOverLimitConsent returns {}
+    fake cardaccount.findCardAccount returns {}
     given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; effectiveFrom = "2026-01-01" };
     given BillingTerms "GOLD" {
         productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
@@ -611,6 +614,7 @@ test "An over-limit fee without the opt-in is rejected" scenario assessFee {
 // ---- fees from the product terms: annual with first-year cap, cash advance, transfer, foreign ----
 
 fixture feeBooks {
+    fake cardproduct.findCardAgreement returns {}
     given RegulatoryLimits "US-FEE" { regimeCode = "US-FEE"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500; effectiveFrom = "2026-01-01" };
     given BillingTerms "PLAT" {
         productCode = "PLAT"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;

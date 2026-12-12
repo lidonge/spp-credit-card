@@ -1,0 +1,165 @@
+domain cardproduct;
+application cardplatform;
+
+fixture productAndTerms {
+    request registerCardProduct {
+        cardProduct = { productCode = "GOLD"; name = "Gold"; purchaseAprBp = 1500; cashAprBp = 2500;
+            graceDays = 25; defaultCreditLimit = 50000 };
+        productRegistration = { effectiveFrom = "2026-01-01" }
+    }
+    expect accepted;
+    request cardbilling.configureRegulatoryLimits {
+        regulatoryLimits = { regimeCode = "US"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500 };
+        bookOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request cardbilling.configureBillingTerms {
+        regulatoryLimits = { regimeCode = "US" };
+        billingTerms = { productCode = "TERMS1"; purchaseAprBp = 1500; cashAprBp = 2500; transferAprBp = 1000; graceDays = 25 };
+        bookOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request cardbilling.configureBillingTerms {
+        regulatoryLimits = { regimeCode = "US" };
+        billingTerms = { productCode = "TERMS2"; purchaseAprBp = 1800; cashAprBp = 2500; transferAprBp = 1000; graceDays = 25; annualFee = 5000 };
+        bookOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request publishProductRevision {
+        productRevision = { productCode = "GOLD"; revisionNo = 1; billingTermsCode = "TERMS1";
+            agreementResource = "GOLD_1" };
+        productRegistration = { effectiveFrom = "2026-01-01" }
+    }
+    expect accepted;
+    request publishProductRevision {
+        productRevision = { productCode = "GOLD"; revisionNo = 2; billingTermsCode = "TERMS2";
+            agreementResource = "GOLD_2" };
+        productRegistration = { effectiveFrom = "2026-03-01" }
+    }
+    expect accepted;
+}
+
+fixture agreedAccount {
+    use productAndTerms;
+    request cardaccount.openIssuerPool {
+        issuerPool = { poolId = "POOL"; poolName = "Cards" }; poolOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request cardaccount.openCardAccount {
+        cardAccount = { accountId = "A1"; customerId = "C1"; productCode = "GOLD"; openedOn = "2026-01-02";
+            expiresOn = "2030-01-02"; creditLimit = 50000; cashLimit = 1000 };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect rejected OPENING_DISCLOSURE_REQUIRED;
+    request offerOpeningDisclosure {
+        openingDisclosure = { accountId = "A1"; productCode = "GOLD"; revisionNo = 1 };
+        disclosureDelivery = { deliveredOn = "2026-01-01"; deliveryReference = "MAIL1" }
+    }
+    expect accepted;
+    expect reply.openingDisclosure.noticeKind == ACCOUNT_OPENING;
+    expect reply.billingTerms.purchaseAprBp == 1500;
+    request cardaccount.openCardAccount {
+        cardAccount = { accountId = "A1"; customerId = "C1"; productCode = "GOLD"; openedOn = "2026-01-02";
+            expiresOn = "2030-01-02"; creditLimit = 50000; cashLimit = 1000 };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+    request cardaccount.changeAccountStatus {
+        cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE }
+    }
+    expect rejected CARD_AGREEMENT_REQUIRED;
+    request recordCardAgreement {
+        cardAgreement = { accountId = "A1" };
+        agreementAcceptance = { acceptedOn = "2026-01-01"; acceptanceReference = "ACCEPT1" }
+    }
+    expect accepted;
+    request cardaccount.changeAccountStatus {
+        cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE }
+    }
+    expect accepted;
+    request cardbilling.openBillingAccount {
+        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 50000 };
+        bookOpening = { openedOn = "2026-01-02" }
+    }
+    expect accepted;
+}
+
+test "A product revision is immutable and reading an agreement returns its opening disclosure terms" scenario publishProductRevision {
+    use agreedAccount;
+    request {
+        productRevision = { productCode = "GOLD"; revisionNo = 1; billingTermsCode = "TERMS2";
+            agreementResource = "OTHER" };
+        productRegistration = { effectiveFrom = "2026-03-01" }
+    }
+    expect rejected REVISION_EXISTS;
+    request viewCardAgreement { cardAgreement = { accountId = "A1" } }
+    expect accepted;
+    expect reply.productRevision.agreementResource == "GOLD_1";
+    expect reply.cardAgreement.revisionNo == 1;
+    expect reply.billingTerms.purchaseAprBp == 1500;
+}
+
+test "Advance notice is 45 days and a cardholder can reject the offered change" scenario scheduleTermsChange {
+    use agreedAccount;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 2; effectiveOn = "2027-02-14" };
+        disclosureDelivery = { deliveredOn = "2027-01-01"; deliveryReference = "MAIL2" }
+    }
+    expect rejected TERMS_NOTICE_REQUIRED;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 2; effectiveOn = "2027-02-15" };
+        disclosureDelivery = { deliveredOn = "2027-01-01"; deliveryReference = "MAIL3" }
+    }
+    expect accepted;
+    expect reply.termsChange.rejectionOffered == true;
+    expect reply.termsChange.noticeKind == CHANGE_OF_TERMS;
+    request rejectTermsChange {
+        termsChange = { accountId = "A1"; revisionNo = 2 }; agreementDate = { asOf = "2027-02-14" }
+    }
+    expect accepted;
+    request applyTermsChange {
+        termsChange = { accountId = "A1"; revisionNo = 2 }; agreementDate = { asOf = "2027-02-15" }
+    }
+    expect rejected TERMS_CHANGE_NOT_SCHEDULED;
+    request viewCardAgreement { cardAgreement = { accountId = "A1" } }
+    expect accepted;
+    expect reply.cardAgreement.revisionNo == 1;
+}
+
+test "A notified increase is blocked in year one and activated only on an unencumbered line" scenario applyTermsChange {
+    use agreedAccount;
+    request scheduleTermsChange {
+        termsChange = { accountId = "A1"; revisionNo = 2; effectiveOn = "2026-04-15" };
+        disclosureDelivery = { deliveredOn = "2026-03-01"; deliveryReference = "MAIL2" }
+    }
+    expect accepted;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 2 }; agreementDate = { asOf = "2026-04-14" }
+    }
+    expect rejected TERMS_CHANGE_NOT_EFFECTIVE;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 2 }; agreementDate = { asOf = "2026-04-15" }
+    }
+    expect rejected FIRST_YEAR_INCREASE;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 2 }; agreementDate = { asOf = "2027-01-02" }
+    }
+    expect accepted;
+    expect reply.cardAgreement.revisionNo == 2;
+    request viewCardAgreement { cardAgreement = { accountId = "A1" } }
+    expect accepted;
+    expect reply.billingTerms.purchaseAprBp == 1800;
+    request cardledger.openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-01-02" } }
+    expect accepted;
+    request cardbilling.openIncomeBooks {
+        interestIncome = { bookId = "INT" }; feeIncome = { bookId = "FEE" }; bookOpening = { openedOn = "2026-01-02" }
+    }
+    expect accepted;
+    request cardbilling.assessFee {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "TERMS1" };
+        regulatoryLimits = { regimeCode = "US" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = ANNUAL; assessedOn = "2027-01-02" }
+    }
+    expect accepted;
+    expect reply.feeRequest.feeAmount == 5000;
+}
