@@ -1,5 +1,5 @@
 domain cardsecured;
-application cardsecuredapp;
+application cardplatform;
 
 fixture positions {
     request cardaccount.openIssuerPool {

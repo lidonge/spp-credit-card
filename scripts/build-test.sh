@@ -11,9 +11,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 work="${SPP_WORK:-$PWD/.work}"
 rm -rf "$work"
 mkdir -p "$work"
-java -Djava.io.tmpdir="${TMPDIR:-/tmp}" -jar "$BASIC_CLI_JAR" check --source src --environment testing --format text
+java -Djava.io.tmpdir="${TMPDIR:-/tmp}" -jar "$BASIC_CLI_JAR" check --source src --environment ${SPP_ENVIRONMENT:-develop} --format text
 java -Djava.io.tmpdir="${TMPDIR:-$work}" -jar "$BASIC_CLI_JAR" generate --source src --output "$work/project" \
-    --package com.servpp.cardplatform --environment testing
+    --package com.servpp.cardplatform --environment ${SPP_ENVIRONMENT:-develop}
 python3 ../scripts/stage-tests.py "$work/project" tests
 # Mapper XML and other runtime resources of the APP layer (query services mapped to SQL)
 if [ -d resources ]; then

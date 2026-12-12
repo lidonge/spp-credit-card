@@ -1,5 +1,5 @@
 domain cardstandin;
-application cardstandinapp;
+application cardplatform;
 
 fixture allowance {
     request openStandInAllowance {
