@@ -376,3 +376,91 @@ test "Settlement file control compares pay and receive totals independently" sce
     request { fileControl = { networkId = "VISA"; fileId = "CASH1"; expectedCount = 2; expectedPaid = 4000; expectedReceived = 100 } }
     expect rejected FILE_CONTROL_MISMATCH;
 }
+
+// Chargebacks raised by carddispute leave a receivable on the dispute suspense (networkRecoverable); the network's
+// answer moves it: credited, it joins the network position, given up, it becomes the issuer's absorbed loss.
+fixture chargebackOwed {
+    use network;
+    given NetworkSettlement "VISA" { networkId = "VISA"; position = -10000; openedOn = "2026-12-01" };
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -10000 }
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; networkRecoverable = 3000; absorbed = 0; openedOn = "2026-12-01" };
+    fake carddispute.findDisputeSuspense returns { suspenseId = "SUSP"; networkRecoverable = 3000; absorbed = 0 }
+}
+
+test "A chargeback credit from the network joins the network position" scenario settleChargebackWithNetwork {
+    use chargebackOwed;
+    request {
+        recoveryRecord = { recoveryId = "C1"; networkId = "VISA"; suspenseId = "SUSP"; kind = RECOVERED; amount = 2000 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect transfer DisputeSuspense "SUSP".networkRecoverable -> NetworkSettlement "VISA".position : 2000;
+    expect DisputeSuspense "SUSP".networkRecoverable == 1000;
+    expect NetworkSettlement "VISA".position == -8000;
+    expect NetworkClearing "VISA".recovered == 2000;
+    expect NetworkClearing "VISA".settled == 0;
+}
+
+test "A chargeback the issuer gives up becomes an absorbed loss" scenario settleChargebackWithNetwork {
+    use chargebackOwed;
+    request {
+        recoveryRecord = { recoveryId = "C1"; networkId = "VISA"; suspenseId = "SUSP"; kind = WRITTEN_OFF; amount = 3000 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect accepted;
+    expect transfer DisputeSuspense "SUSP".networkRecoverable -> DisputeSuspense "SUSP".absorbed : 3000;
+    expect DisputeSuspense "SUSP".networkRecoverable == 0;
+    expect DisputeSuspense "SUSP".absorbed == 3000;
+    expect NetworkClearing "VISA".recovered == 0;
+    expect NetworkSettlement "VISA".position == -10000;
+}
+
+test "A recovery above the receivable, a repeated one or a bad one is rejected" scenario settleChargebackWithNetwork {
+    use chargebackOwed;
+    request {
+        recoveryRecord = { recoveryId = "C1"; networkId = "VISA"; suspenseId = "SUSP"; kind = RECOVERED; amount = 3001 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect rejected AMOUNT_ABOVE_RECOVERABLE;
+    request {
+        recoveryRecord = { recoveryId = "C2"; networkId = "VISA"; suspenseId = "SUSP"; kind = RECOVERED; amount = 3000 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        recoveryRecord = { recoveryId = "C2"; networkId = "VISA"; suspenseId = "SUSP"; kind = RECOVERED; amount = 1 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect rejected RECOVERY_EXISTS;
+    fake carddispute.findDisputeSuspense returns { suspenseId = "SUSP"; networkRecoverable = 0; absorbed = 0 }
+    request {
+        recoveryRecord = { recoveryId = "C3"; networkId = "VISA"; suspenseId = "SUSP"; kind = WRITTEN_OFF; amount = 1 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect rejected NOTHING_RECOVERABLE;
+    request {
+        recoveryRecord = { recoveryId = "C4"; networkId = "VISA"; suspenseId = "SUSP"; kind = RECOVERED; amount = 0 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect rejected AMOUNT_NOT_POSITIVE;
+}
+
+test "Reconciliation allows for chargeback credits from the network" scenario settleChargebackWithNetwork {
+    use chargebackOwed;
+    request ingestPresentment {
+        clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; cardNumber = "4000"; authId = ""; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
+    }
+    expect accepted;
+    request {
+        recoveryRecord = { recoveryId = "C1"; networkId = "VISA"; suspenseId = "SUSP"; kind = RECOVERED; amount = 2000 };
+        networkClearing = { networkId = "VISA" }
+    }
+    expect accepted;
+    // cleared 10000, recovered 2000: the ledger position is -10000 + 2000
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -8000 }
+    request reconcileNetwork { networkClearing = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    expect accepted;
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -10000 }
+    request reconcileNetwork { networkClearing = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
+    expect rejected UNRECONCILED;
+}

@@ -129,7 +129,7 @@ and that no bounded position went negative.
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
 | Resolution | Billing error notice: acknowledge within 30 days, resolve within two cycles and at most 90 days; amount not collected while disputed; finance charge on a lost dispute, forfeit of up to 50.00 on a missed deadline (`carddispute`) | RZ §1026.13(b), (c), (d), (e), (f), (g) | built; every event is one quantum update over the played balance, line and income positions and the owned `DisputeSuspense` | P3 |
-| Chargeback | Provisional credit and chargeback to the acquirer; re-debit of the upheld part when the dispute is lost (`carddispute`) | SD; RZ §1026.13(e), (f) | built (`DisputeSuspense.position` to `networkRecoverable` or `absorbed`); settling the receivable with the network in `cardclearing` is not built | P3 |
+| Chargeback | Provisional credit and chargeback to the acquirer; re-debit of the upheld part when the dispute is lost (`carddispute`) | SD; RZ §1026.13(e), (f) | built (`DisputeSuspense.position` to `networkRecoverable` or `absorbed`); the receivable is settled with the network in `cardclearing.settleChargebackWithNetwork` (credited to the network position, or written off to `absorbed`) | P3 |
 | Arbitration | Network arbitration | network specific | out | - |
 | Consolidation | Claims and defenses against the card issuer. Eligible balances go into suspense and count against the credit line until an evidenced finding | RZ §1026.12(c) | built (`carddispute`) | P3 |
 | (CR) | Unauthorized-use liability cap (50.00 or a lower issuer cap; zero without the (b)(2) conditions or after notice) | RZ §1026.12(b) | built | P3 |

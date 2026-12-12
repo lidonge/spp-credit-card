@@ -19,6 +19,7 @@ Enum Outcome { MATCHED, FORCED, CREDITED, REVERSED, REJECTED }
 Enum PostingKind { POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE, NONE }
 Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
 Enum SettlementDirection { PAY_NETWORK, RECEIVE_FROM_NETWORK }
+Enum RecoveryKind { RECOVERED, WRITTEN_OFF }
 
 Enum RejectReason {
     NONE,
@@ -37,6 +38,11 @@ Enum RejectionCode {
     NETWORK_EXISTS,
     FUND_EXISTS,
     RECORD_EXISTS,
+    RECOVERY_ID_REQUIRED,
+    RECOVERY_EXISTS,
+    RECOVERY_KIND_REQUIRED,
+    NOTHING_RECOVERABLE,
+    AMOUNT_ABOVE_RECOVERABLE,
     SETTLEMENT_ID_REQUIRED,
     SETTLEMENT_EXISTS,
     NOTHING_DUE,
@@ -61,6 +67,8 @@ Reference PendingAuthorization from cardauth.PendingAuthorization {
 }
 
 Role NetworkSettlement;
+// Owner: carddispute. The credit confirmed to cardholders and claimed from the network by chargeback (networkRecoverable).
+Role DisputeSuspense;
 
 // Per network: the tolerance and the control totals. It holds no Date, so it can be updated (see sdk-notes).
 Entity NetworkClearing {
@@ -68,6 +76,7 @@ Entity NetworkClearing {
     business("Percent by which a presentment may exceed its authorization hold and still match it") long tolerancePct;
     business("Net amount cleared: presentments less credits and reversals") long cleared;
     business("Net amount settled in cash: paid to the network less received from it") long settled;
+    business("Chargeback credits the network gave back: moved from the dispute receivable to the network position") long recovered;
 }
 
 take NetworkClearing as NetworkSettlement { mapsame; }
@@ -103,6 +112,25 @@ Entity SettlementRecord {
 }
 
 take SettlementRecord as NetworkClearing { mapsame; }
+
+// The network's answer to chargebacks raised by carddispute: it credits the issuer (RECOVERED, the receivable becomes
+// part of what the network owes, settled in cash by settleWithNetwork) or the issuer gives the claim up (WRITTEN_OFF,
+// the receivable becomes the issuer's absorbed loss). One record per answer, unique by recoveryId.
+Entity RecoveryRecord {
+    business("Recovery identifier, unique") String recoveryId;
+    business("Card network") String networkId;
+    business("Dispute suspense book that holds the receivable") String suspenseId;
+    RecoveryKind kind;
+    long amount;
+}
+
+take RecoveryRecord as NetworkClearing { mapsame; }
+take RecoveryRecord as DisputeSuspense { mapsame; }
+
+Contract RecoveryMove {
+    long recover;
+    long writeOff;
+}
 
 Contract NetworkOpening {
     Date openedOn;
@@ -169,6 +197,7 @@ atomic calculate stampNetwork(NetworkClearing, NetworkOpening) {
     networkClearing.tolerancePct = networkOpening.tolerancePct;
     networkClearing.cleared = 0;
     networkClearing.settled = 0;
+    networkClearing.recovered = 0;
 }
 
 atomic calculate stampFunding(IssuerFunding, NetworkOpening) {
@@ -299,14 +328,46 @@ atomic calculate prepareSettlement(SettlementRecord, NetworkClearing, Settlement
     networkClearing.settled = networkClearing.settled + settlementMove.pay - settlementMove.receive;
 }
 
+// A chargeback credit raises the network position without cash, so it joins the settled side.
 atomic check checkReconciled(NetworkClearing, NetworkSettlement) {
-    require(networkClearing.cleared + networkSettlement.position == networkClearing.settled, RejectionCode.UNRECONCILED);
+    require(networkClearing.cleared + networkSettlement.position
+        == networkClearing.settled + networkClearing.recovered, RejectionCode.UNRECONCILED);
+}
+
+atomic check checkRecoveryInput(RecoveryRecord) {
+    require(recoveryRecord.networkId != BLANK, RejectionCode.NETWORK_REQUIRED);
+    require(recoveryRecord.recoveryId != BLANK, RejectionCode.RECOVERY_ID_REQUIRED);
+    require(recoveryRecord.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+    require(recoveryRecord.kind == RecoveryKind.RECOVERED || recoveryRecord.kind == RecoveryKind.WRITTEN_OFF,
+        RejectionCode.RECOVERY_KIND_REQUIRED);
+}
+
+atomic check checkRecoveryAbsent(RecoveryRecord) {
+    require(!recoveryRecord, RejectionCode.RECOVERY_EXISTS);
+}
+
+atomic check checkRecoverable(RecoveryRecord, DisputeSuspense) {
+    require(disputeSuspense.networkRecoverable > 0, RejectionCode.NOTHING_RECOVERABLE);
+    require(recoveryRecord.amount <= disputeSuspense.networkRecoverable, RejectionCode.AMOUNT_ABOVE_RECOVERABLE);
+}
+
+atomic calculate prepareRecovery(RecoveryRecord, NetworkClearing, RecoveryMove) {
+    boolean recover = recoveryRecord.kind == RecoveryKind.RECOVERED;
+    recoveryMove.recover = recover ? recoveryRecord.amount : 0;
+    recoveryMove.writeOff = recover ? 0 : recoveryRecord.amount;
+    networkClearing.recovered = networkClearing.recovered + recoveryMove.recover;
 }
 
 // Settlement in cash, either way: the leg that does not apply moves zero.
 quantum update settleNetwork(IssuerFunding, NetworkSettlement, SettlementMove) {
     issuerFunding.position -> networkSettlement.position : settlementMove.pay;
     networkSettlement.position -> issuerFunding.position : settlementMove.receive;
+}
+
+// Receivable from the network, either way: the leg that does not apply moves zero.
+quantum update settleChargeback(DisputeSuspense, NetworkSettlement, RecoveryMove) {
+    disputeSuspense.networkRecoverable -> networkSettlement.position : recoveryMove.recover;
+    disputeSuspense.networkRecoverable -> disputeSuspense.absorbed : recoveryMove.writeOff;
 }
 
 Scenario openClearingNetwork(NetworkClearing, NetworkOpening) {
@@ -377,6 +438,28 @@ Scenario settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFunding, Net
         updateNetworkClearing;
         settleNetwork bounds {
             issuerFunding.position: [null, null];
+            networkSettlement.position: [null, null];
+        };
+    }
+}
+
+Scenario settleChargebackWithNetwork(RecoveryRecord, NetworkClearing, DisputeSuspense, NetworkSettlement, RecoveryMove) {
+    checkRecoveryInput;
+    findRecoveryRecord;
+    checkRecoveryAbsent;
+    findNetworkClearing by recoveryRecord;
+    identify(networkClearing);
+    findDisputeSuspense by recoveryRecord;
+    identify(disputeSuspense);
+    findNetworkSettlement by networkClearing;
+    checkRecoverable;
+    prepareRecovery;
+    transaction {
+        insertRecoveryRecord;
+        updateNetworkClearing;
+        settleChargeback bounds {
+            disputeSuspense.networkRecoverable: [0, null];
+            disputeSuspense.absorbed: [null, null];
             networkSettlement.position: [null, null];
         };
     }

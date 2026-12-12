@@ -138,7 +138,7 @@ quantum update receivePayment(Payment, PaymentClearing, CardBalance, CardLine) {
 ```
 | `InterestIncome.total`, `FeeIncome.total` | issuer | Earned interest and fees |
 | `DisputeSuspense.position` | issuer | Provisional credits given during a dispute |
-| `DisputeSuspense.networkRecoverable` | issuer | Credit confirmed to the cardholder and claimed from the network by chargeback, until clearing settles it (P4) |
+| `DisputeSuspense.networkRecoverable` | issuer | Credit confirmed to the cardholder and claimed from the network by chargeback, until `cardclearing.settleChargebackWithNetwork` settles it |
 | `DisputeSuspense.absorbed` | issuer | Dispute losses the issuer bears: chargebacks not raised or not recovered, and amounts forfeited under 1026.13(f) |
 | `ChargeOffLoss.total` | issuer | Principal, interest and fees written off, less recoveries |
 | `ChargeOffLoss.recovered` | issuer | Cash recovered after charge-off, until P4 sweeps it with the payment clearing |
@@ -166,7 +166,7 @@ quanta are bounded `[0, null]`, `CardBalance.creditBalance` is bounded
 | Credit balance refund E | none | `PaymentClearing.position -> CardBalance.creditBalance : E` | RZ §1026.11 |
 | Returned payment | reverse of the payment transfers | reverse of the payment transfers | Then a returned-payment fee, if any |
 | Dispute provisional credit D | `CardLine.used -> CardLine.available : D` | `CardBalance.billedPurchase -> DisputeSuspense.position : D` | RZ §1026.13 |
-| Dispute won by cardholder, credit W confirmed | related interest and fees given back: `CardLine.used -> CardLine.available` | chargeback raised: `DisputeSuspense.position -> DisputeSuspense.networkRecoverable : W`; not raised: `DisputeSuspense.position -> DisputeSuspense.absorbed : W`; related charges: `CardBalance.interest -> InterestIncome.total`, `CardBalance.fees -> FeeIncome.total` | The receivable from the network is settled in P4; see the P2 note below |
+| Dispute won by cardholder, credit W confirmed | related interest and fees given back: `CardLine.used -> CardLine.available` | chargeback raised: `DisputeSuspense.position -> DisputeSuspense.networkRecoverable : W`; not raised: `DisputeSuspense.position -> DisputeSuspense.absorbed : W`; related charges: `CardBalance.interest -> InterestIncome.total`, `CardBalance.fees -> FeeIncome.total` | Settled by `cardclearing.settleChargebackWithNetwork`: `DisputeSuspense.networkRecoverable -> NetworkSettlement.position` (network credit) or `-> DisputeSuspense.absorbed` (written off) |
 | Dispute lost by cardholder (upheld part U, finance charge F) | `CardLine.available -> CardLine.used : U + F` (bound lifted) | `DisputeSuspense.position -> CardBalance.billedPurchase : U`; `InterestIncome.total -> CardBalance.interest : F` | Re-debit after notice; a missed deadline moves up to 50.00 of U + F to `DisputeSuspense.absorbed` instead (1026.13(f)) |
 | Transaction reversal | reverse of the posting transfers | reverse of the posting transfers | Later payment allocations re-run (FN reverse-replay) |
 | Charge-off of balance B | holds already released; `CardLine.used -> IssuerPool.unassigned : used`, `CardLine.available -> IssuerPool.unassigned : available` | every billed bucket and `.interest`, `.fees` `-> ChargeOffLoss.total` (one update) | Open-cycle buckets must be zero (cycle closed first); the front end closes the account afterwards |
