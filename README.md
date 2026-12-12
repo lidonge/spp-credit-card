@@ -14,8 +14,8 @@ step with the code.
 
 Phases P1 to P5: fifteen Community domain packages under `spp/src` plus the distributed `cardadapters` package under `spp/pro/src` (account, card, authorization, posting,
 billing, payment, dispute, delinquency and collections, rewards, clearing, general ledger, autopay,
-product terms, device, secured cards, stand-in limits, and the remote adapter contracts in the Pro package) with 113
-scenarios and 284 native S++ tests, built and run in CI against the public
+product terms, device, secured cards, stand-in limits, and the remote adapter contracts in the Pro package) with 114
+scenarios and 288 native S++ tests, built and run in CI against the public
 [S++ Basic SDK](https://github.com/lidonge/spp-basic) (`scripts/build-test.sh`; the Pro package is checked with `scripts/check-pro.sh`, which needs the Enterprise compiler). Cross-domain reads are
 faked per domain in the tests; the card lifecycle journey is ONE real cross-domain test across the
 deployment (`spp/tests/cardjourney.spptest`, see the [coverage matrix](docs/coverage-matrix.md)). Deliberate departures
