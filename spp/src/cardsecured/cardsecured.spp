@@ -87,13 +87,17 @@ Scenario assessOverdraftInterest(OverdraftCycle, DailyFundingBalance[], Overdraf
         findInterestIncome by overdraftCycle;
         identify(interestIncome);
     }
-    transaction {
-        insertOverdraftCharge;
-        if (overdraftCharge.interestAmount > 0) {
+    if (overdraftCharge.interestAmount > 0) {
+        transaction {
+            insertOverdraftCharge;
             postOverdraftCharge bounds {
                 interestIncome.total: [null, null];
                 cardLine.available: [null, null];
             };
+        }
+    } else {
+        transaction {
+            insertOverdraftCharge;
         }
     }
 }
