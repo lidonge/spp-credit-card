@@ -64,6 +64,7 @@ play CurrentTerms by cardbilling.BillingTerms {
     cashAprBp = cashAprBp;
     transferAprBp = transferAprBp;
     promoAprBp = promoAprBp;
+    penaltyAprBp = penaltyAprBp;
     purchaseNoGrace = purchaseNoGrace;
     cashGrace = cashGrace;
     transferGrace = transferGrace;

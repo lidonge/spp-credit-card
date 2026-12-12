@@ -163,3 +163,46 @@ test "A notified increase is blocked in year one and activated only on an unencu
     expect accepted;
     expect reply.feeRequest.feeAmount == 5000;
 }
+
+// Revisions 3 and 4 differ from revision 1 (TERMS1) only in the penalty APR: 2999 against none, and no difference.
+fixture penaltyRevisions {
+    use agreedAccount;
+    request cardbilling.configureBillingTerms {
+        regulatoryLimits = { regimeCode = "US" };
+        billingTerms = { productCode = "TERMS3"; purchaseAprBp = 1500; cashAprBp = 2500; transferAprBp = 1000; graceDays = 25; penaltyAprBp = 2999 };
+        bookOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request cardbilling.configureBillingTerms {
+        regulatoryLimits = { regimeCode = "US" };
+        billingTerms = { productCode = "TERMS4"; purchaseAprBp = 1500; cashAprBp = 2500; transferAprBp = 1000; graceDays = 25 };
+        bookOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request publishProductRevision {
+        productRevision = { productCode = "GOLD"; revisionNo = 3; billingTermsCode = "TERMS3"; agreementResource = "GOLD_3" };
+        productRegistration = { effectiveFrom = "2026-03-01" }
+    }
+    expect accepted;
+    request publishProductRevision {
+        productRevision = { productCode = "GOLD"; revisionNo = 4; billingTermsCode = "TERMS4"; agreementResource = "GOLD_4" };
+        productRegistration = { effectiveFrom = "2026-03-01" }
+    }
+    expect accepted;
+}
+
+test "A higher penalty APR in a new revision is a price increase, an identical revision is not" scenario scheduleTermsChange {
+    use penaltyRevisions;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 4; effectiveOn = "2027-02-15" };
+        disclosureDelivery = { deliveredOn = "2027-01-01"; deliveryReference = "MAIL4" }
+    }
+    expect accepted;
+    expect reply.termsChange.increasesPrice == false;
+    request {
+        termsChange = { accountId = "A1"; revisionNo = 3; effectiveOn = "2027-02-15" };
+        disclosureDelivery = { deliveredOn = "2027-01-01"; deliveryReference = "MAIL5" }
+    }
+    expect accepted;
+    expect reply.termsChange.increasesPrice == true;
+}
