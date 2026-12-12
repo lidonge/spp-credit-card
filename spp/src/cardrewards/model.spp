@@ -215,13 +215,7 @@ atomic check checkAward(RewardLot, PointsBalance, RewardProgram) {
 }
 
 atomic check checkNotAwarded(RewardLot, RewardLot[]) {
-    boolean seen = false;
-    for (RewardLot item : rewardLots) {
-        if (item.txnId == rewardLot.txnId) {
-            seen = true;
-        }
-    }
-    require(!seen, RejectionCode.TXN_ALREADY_AWARDED);
+    require(rewardLots[txnId == rewardLot.txnId].empty, RejectionCode.TXN_ALREADY_AWARDED);
 }
 
 // Earn rule: the rule of the transaction's merchant category when there is one, else the

@@ -167,8 +167,8 @@ atomic check checkActivation(Card) {
 }
 
 atomic check checkStatusReport(Card, CardStatusReport) {
-    require(cardStatusReport.target == CardStatus.BLOCKED || cardStatusReport.target == CardStatus.LOST || cardStatusReport.target == CardStatus.STOLEN || cardStatusReport.target == CardStatus.REPLACED, RejectionCode.CARD_NOT_REPORTABLE);
-    require(card.status == CardStatus.ISSUED || card.status == CardStatus.ACTIVE || card.status == CardStatus.BLOCKED
+    require(cardStatusReport.target in {CardStatus.BLOCKED, CardStatus.LOST, CardStatus.STOLEN, CardStatus.REPLACED}, RejectionCode.CARD_NOT_REPORTABLE);
+    require(card.status in {CardStatus.ISSUED, CardStatus.ACTIVE, CardStatus.BLOCKED}
             || (cardStatusReport.target == CardStatus.REPLACED && (card.status == CardStatus.LOST || card.status == CardStatus.STOLEN)),
             RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
 }
@@ -185,7 +185,7 @@ atomic calculate recordStatusReport(Card, CardStatusReport) {
 atomic check checkHolderCorrection(Card, HolderCorrection) {
     require(holderCorrection.holderName != BLANK, RejectionCode.HOLDER_REQUIRED);
     require(holderCorrection.expiresOn > card.issuedOn, RejectionCode.EXPIRY_NOT_AFTER_ISSUE);
-    require(card.status != CardStatus.REPLACED && card.status != CardStatus.LOST && card.status != CardStatus.STOLEN, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
+    require(card.status not in {CardStatus.REPLACED, CardStatus.LOST, CardStatus.STOLEN}, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
 }
 
 atomic calculate applyHolderCorrection(Card, HolderCorrection) {

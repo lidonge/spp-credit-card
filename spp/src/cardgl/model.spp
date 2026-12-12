@@ -125,12 +125,11 @@ atomic calculate computeDay(BookingDay) {
         + bookingDay.businessDate.day;
 }
 
+take GlJournal as PostingRule { String eventType = eventType; }
+take BookingDay as GlDayClose { long businessDay = businessDay; }
+
 atomic calculate stampJournalDay(GlJournal, BookingDay, GlDayClose) {
     glJournal.businessDay = bookingDay.businessDay;
-    glDayClose.businessDay = bookingDay.businessDay;
-}
-
-atomic calculate stampCloseDay(GlDayClose, BookingDay) {
     glDayClose.businessDay = bookingDay.businessDay;
 }
 
@@ -175,27 +174,13 @@ atomic check checkDayOpen(GlDayClose) {
     require(!glDayClose, RejectionCode.PERIOD_CLOSED);
 }
 
-atomic calculate selectRule(GlJournal, PostingRule) {
-    postingRule.eventType = glJournal.eventType;
-}
-
 atomic calculate applyRule(GlJournal, PostingRule) {
     glJournal.debitCode = postingRule.debitCode;
     glJournal.creditCode = postingRule.creditCode;
 }
 
 atomic check checkAccountsExist(GlJournal, GlAccount[]) {
-    boolean debitFound = false;
-    boolean creditFound = false;
-    for (GlAccount item : glAccounts) {
-        if (item.glCode == glJournal.debitCode) {
-            debitFound = true;
-        }
-        if (item.glCode == glJournal.creditCode) {
-            creditFound = true;
-        }
-    }
-    require(debitFound && creditFound, RejectionCode.ACCOUNT_NOT_FOUND);
+    require(glAccounts[glCode == glJournal.debitCode].exists && glAccounts[glCode == glJournal.creditCode].exists, RejectionCode.ACCOUNT_NOT_FOUND);
 }
 
 // The credit account gives, the debit account receives: the sum of the space stays zero.
@@ -210,14 +195,9 @@ atomic check checkDayHasActivity(GlDayClose) {
 }
 
 atomic calculate totalDay(GlDayClose, GlDailyBalance[]) {
-    glDayClose.totalDebit = 0;
-    glDayClose.totalCredit = 0;
-    glDayClose.accountCount = 0;
-    for (GlDailyBalance item : glDailyBalances) {
-        glDayClose.totalDebit = glDayClose.totalDebit + item.debitTotal;
-        glDayClose.totalCredit = glDayClose.totalCredit + item.creditTotal;
-        glDayClose.accountCount = glDayClose.accountCount + 1;
-    }
+    glDayClose.totalDebit = glDailyBalances.debitTotal.sum;
+    glDayClose.totalCredit = glDailyBalances.creditTotal.sum;
+    glDayClose.accountCount = glDailyBalances.length;
 }
 
 atomic check checkDayBalanced(GlDayClose) {
@@ -243,13 +223,7 @@ atomic check checkAccountsInSync(GlAccount[], TrialLine[]) {
         }
     }
     for (TrialLine line : trialLines) {
-        boolean found = false;
-        for (GlAccount item : glAccounts) {
-            if (line.glCode == item.glCode) {
-                found = true;
-            }
-        }
-        if (!found) {
+        if (glAccounts[glCode == line.glCode].empty) {
             inSync = false;
         }
     }
@@ -289,8 +263,7 @@ Scenario bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount
     checkEventAbsent;
     findGlDayClose;
     checkDayOpen;
-    selectRule;
-    findPostingRule;
+    findPostingRule by glJournal;
     identify(postingRule);
     applyRule;
     findAllGlAccounts;
@@ -305,8 +278,7 @@ Scenario bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount
 
 Scenario closeGlDay(GlDayClose, BookingDay, GlDailyBalance[]) {
     computeDay;
-    stampCloseDay;
-    findGlDayClose;
+    findGlDayClose by bookingDay;
     checkDayOpen;
     summarizeDay;
     totalDay;

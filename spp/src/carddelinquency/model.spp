@@ -304,7 +304,7 @@ atomic calculate assessStage(DelinquencyState, AgeingInput, AgeingPolicy, Ageing
     ageingRun.stageChanged = ageingRun.newStage != delinquencyState.stage;
     if (ageingRun.stageChanged) {
         delinquencyState.stage = ageingRun.newStage;
-        delinquencyState.stageChanges = delinquencyState.stageChanges + 1;
+        delinquencyState.stageChanges += 1;
     }
 }
 
@@ -329,7 +329,7 @@ atomic calculate assessPenalty(DelinquencyState, AgeingInput, AgeingPolicy, Agei
         delinquencyState.lastCountedCycle = ageingInput.lastDueCycle;
         if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
             if (ageingInput.lastDuePaidOnTime) {
-                delinquencyState.onTimeCount = delinquencyState.onTimeCount + 1;
+                delinquencyState.onTimeCount += 1;
             } else {
                 delinquencyState.onTimeCount = 0;
             }
@@ -352,7 +352,7 @@ atomic calculate assessPenalty(DelinquencyState, AgeingInput, AgeingPolicy, Agei
         }
     } else if (delinquencyState.dpd > penaltyDays) {
         delinquencyState.penaltyStatus = PenaltyStatus.NOTICE_SENT;
-        delinquencyState.penaltyNoticeNo = delinquencyState.penaltyNoticeNo + 1;
+        delinquencyState.penaltyNoticeNo += 1;
         ageingRun.noticeSent = true;
     }
 }
@@ -400,7 +400,7 @@ atomic calculate planChargeOff(DelinquencyState, CardBalance, CardLine, ChargeOf
     chargeOffRecord.fees = cardBalance.fees;
     chargeOffRecord.total = chargeOffRecord.principal + chargeOffRecord.interest + chargeOffRecord.fees;
     delinquencyState.stage = DelinquencyStage.CHARGED_OFF;
-    delinquencyState.stageChanges = delinquencyState.stageChanges + 1;
+    delinquencyState.stageChanges += 1;
     delinquencyState.chargedOffTotal = chargeOffRecord.total;
     delinquencyState.penaltyStatus = PenaltyStatus.NONE;
 }
@@ -420,7 +420,7 @@ atomic check checkRecoveryBook(ChargeOffRecord, ChargeOffLoss) {
 
 atomic calculate planRecovery(DelinquencyState, RecoveryRequest, RecoveryEntry) {
     delinquencyState.recoveredTotal = delinquencyState.recoveredTotal + recoveryRequest.amount;
-    delinquencyState.recoveryCount = delinquencyState.recoveryCount + 1;
+    delinquencyState.recoveryCount += 1;
     recoveryEntry.accountId = delinquencyState.accountId;
     recoveryEntry.seqNo = delinquencyState.recoveryCount;
     recoveryEntry.receivedOn = recoveryRequest.receivedOn;
@@ -598,7 +598,7 @@ atomic calculate countInstallment(CollectionPlan, Payment, PlanInstallment) {
     planInstallment = payment;
     planInstallment.dueOn = collectionPlan.nextDueOn;
     collectionPlan.lastPaidOn = payment.receivedOn;
-    collectionPlan.installmentsPaid = collectionPlan.installmentsPaid + 1;
+    collectionPlan.installmentsPaid += 1;
     if (collectionPlan.installmentsPaid == collectionPlan.installmentCount) {
         collectionPlan.status = PlanStatus.COMPLETED;
     } else {
@@ -628,13 +628,13 @@ atomic calculate applyReage(DelinquencyState, CollectionPlan, ReageRun, StageEve
     stageEvent.fromStage = delinquencyState.stage;
     stageEvent.toStage = DelinquencyStage.CURRENT;
     stageEvent.occurredOn = reageRun.asOf;
-    delinquencyState.stageChanges = delinquencyState.stageChanges + 1;
+    delinquencyState.stageChanges += 1;
     stageEvent.seqNo = delinquencyState.stageChanges;
     delinquencyState.dpd = 0;
     stageEvent.dpd = delinquencyState.dpd;
     delinquencyState.bucket = AgeBucket.CURRENT;
     delinquencyState.stage = DelinquencyStage.CURRENT;
-    delinquencyState.reageCount = delinquencyState.reageCount + 1;
+    delinquencyState.reageCount += 1;
     delinquencyState.reagedOn = reageRun.asOf;
     if (delinquencyState.penaltyStatus == PenaltyStatus.NOTICE_SENT) {
         delinquencyState.penaltyStatus = PenaltyStatus.NONE;

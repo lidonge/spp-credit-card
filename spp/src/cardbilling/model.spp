@@ -324,8 +324,7 @@ atomic calculate stampFeeIncome(FeeIncome, BookOpening) {
     feeIncome.openedOn = bookOpening.openedOn;
 }
 
-atomic calculate initAccount(BillingAccount) {
-    billingAccount.cycleNo = 1;
+atomic calculate resetCycleBalances(BillingAccount) {
     billingAccount.days = 0;
     billingAccount.sumBilledPurchase = 0;
     billingAccount.sumCyclePurchase = 0;
@@ -336,6 +335,11 @@ atomic calculate initAccount(BillingAccount) {
     billingAccount.sumBilledPromo = 0;
     billingAccount.sumCyclePromo = 0;
     billingAccount.cycleFees = 0;
+}
+
+atomic calculate initAccount(BillingAccount) {
+    billingAccount.cycleNo = 1;
+    resetCycleBalances;
     billingAccount.lastStatementBalance = 0;
     billingAccount.lastMinimumDue = 0;
     billingAccount.lastLateCycle = 0;
@@ -372,7 +376,7 @@ atomic calculate captureBalances(BillingAccount, CardBalance, DailyCapture) {
     billingAccount.sumCycleTransfer = billingAccount.sumCycleTransfer + cardBalance.cycleTransfer;
     billingAccount.sumBilledPromo = billingAccount.sumBilledPromo + cardBalance.billedPromo;
     billingAccount.sumCyclePromo = billingAccount.sumCyclePromo + cardBalance.cyclePromo;
-    billingAccount.days = billingAccount.days + 1;
+    billingAccount.days += 1;
 }
 
 atomic check checkCycleEnded(BillingAccount, CycleClose) {
@@ -506,17 +510,8 @@ atomic calculate rollCycle(BillingAccount, Statement) {
     billingAccount.cashRevolved = !statement.cashGraceApplied;
     billingAccount.ytdInterest = statement.ytdInterest;
     billingAccount.ytdFees = statement.ytdFees;
-    billingAccount.cycleNo = billingAccount.cycleNo + 1;
-    billingAccount.days = 0;
-    billingAccount.sumBilledPurchase = 0;
-    billingAccount.sumCyclePurchase = 0;
-    billingAccount.sumBilledCash = 0;
-    billingAccount.sumCycleCash = 0;
-    billingAccount.sumBilledTransfer = 0;
-    billingAccount.sumCycleTransfer = 0;
-    billingAccount.sumBilledPromo = 0;
-    billingAccount.sumCyclePromo = 0;
-    billingAccount.cycleFees = 0;
+    billingAccount.cycleNo += 1;
+    resetCycleBalances;
 }
 
 // Fee rules, Reg Z 1026.52(b): the fee is the product configuration capped by the
@@ -611,7 +606,7 @@ atomic calculate computeForeignFee(BillingTerms, FeeRequest) {
 }
 
 atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
-    if (feeRequest.feeType == FeeType.LATE || feeRequest.feeType == FeeType.RETURNED_PAYMENT || feeRequest.feeType == FeeType.OVER_LIMIT) {
+    if (feeRequest.feeType in {FeeType.LATE, FeeType.RETURNED_PAYMENT, FeeType.OVER_LIMIT}) {
         computePenaltyFee;
     } else {
         computeServiceFee;

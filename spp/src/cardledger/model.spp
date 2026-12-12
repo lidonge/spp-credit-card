@@ -382,7 +382,7 @@ atomic calculate finishReversal(CardTransaction, CardBalance, PostingPlan, Repla
 // A posting and a receipt must agree on the payment watermark. Both update
 // the same account row so a concurrent change forces an optimistic retry.
 atomic calculate touchAllocationOrder(PaymentAccount) {
-    paymentAccount.allocationRevision = paymentAccount.allocationRevision + 1;
+    paymentAccount.allocationRevision += 1;
 }
 
 atomic calculate recordReplayCredit(CardTransaction, CardBalance, PaymentAccount, ReplayBalance) {

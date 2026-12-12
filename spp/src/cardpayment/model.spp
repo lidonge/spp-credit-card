@@ -291,7 +291,7 @@ atomic calculate allocatePayment(Payment, PaymentAccount, BillingAccount, Billin
     if (payment.creditedAfterDue) {
         paymentAccount.paidAfterDue = paymentAccount.paidAfterDue + payment.amount;
     }
-    paymentAccount.receiptSequence = paymentAccount.receiptSequence + 1;
+    paymentAccount.receiptSequence += 1;
     payment.receiptSequence = paymentAccount.receiptSequence;
     payment.minimumApplied = minPart;
     payment = cardBalance;
