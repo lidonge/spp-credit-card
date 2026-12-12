@@ -21,6 +21,10 @@ faked per domain in the tests; the card lifecycle journey is ONE real cross-doma
 deployment (`spp/tests/cardjourney.spptest`, see the [coverage matrix](docs/coverage-matrix.md)). Deliberate departures
 from the CardDemo behaviour are in [departures](docs/departures.md).
 
+The same 269 tests pass on three targets: S++ Community native, TypeScript (`scripts/build-test-ts.sh`, Node 22 with PostgreSQL 16)
+and Spring Boot with MyBatis (`scripts/build-test-spring.sh`, H2 and PostgreSQL 16, none skipped). A cross-domain call that has
+neither a fake nor a locally deployed provider fails loudly instead of passing. The S++ Enterprise deployment is planned, with no date.
+
 | Document | What it answers |
 | --- | --- |
 | [Coverage matrix](docs/coverage-matrix.md) | Which issuer-side capabilities, per BIAN 14.0 service domain, and where each rule comes from |
