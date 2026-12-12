@@ -5,7 +5,7 @@
 # Usage: scripts/build-test-spring.sh [output directory]
 #
 # The develop environment deploys all domains in one LOCAL application (cardplatform). cardadapters declares only remote
-# adapter contracts, so it is left out. The mapper statements are read from resources/mappers and must sit inside the
+# adapter contracts; they live in spp/pro/src (Pro build only), so the Community build never sees them. The mapper statements are read from resources/mappers and must sit inside the
 # source tree. Test cases the Spring harness cannot express (quantum-service unit dispatch, fakes of quantum
 # services) are skipped and listed in the emit report (SPP_SPRING_SKIP_UNSUPPORTED_TESTS).
 set -euo pipefail
@@ -16,7 +16,6 @@ stage="$(mktemp -d)"
 trap "rm -rf \"$stage\"" EXIT
 mkdir -p "$stage/src" "$stage/tests"
 cp -R "$here/spp/src/." "$stage/src/"
-rm -rf "$stage/src/cardadapters"
 cp -R "$here/spp/resources/mappers" "$stage/src/mappers"
 cp "$here/spp/tests/"*.spptest "$stage/tests/"
 rm -rf "$out"

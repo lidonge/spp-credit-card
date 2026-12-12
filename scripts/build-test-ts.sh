@@ -4,7 +4,7 @@
 # isolated PostgreSQL 16 database (DATABASE_URL). Usage: scripts/build-test-ts.sh [output directory]
 #
 # The develop environment deploys all domains in one LOCAL application (cardplatform). cardadapters declares only remote
-# adapter contracts, so it is left out of the TypeScript build. The mapper statements are read from resources/mappers and
+# adapter contracts; they live in spp/pro/src (Pro build only), so the Community build never sees them. The mapper statements are read from resources/mappers and
 # must sit inside the source tree.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,7 +15,6 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/src" "$stage/tests"
 cp -R "$here/spp/src/." "$stage/src/"
-rm -rf "$stage/src/cardadapters"
 cp -R "$here/spp/resources/mappers" "$stage/src/mappers"
 cp "$here/spp/tests/"*.spptest "$stage/tests/"
 rm -rf "$out"
