@@ -90,8 +90,12 @@ amounts, written once at resolution).
 
 The ageing facts (`AgeingInput`: `hasDue`, `oldestUnpaidDueOn`, `overdueMinimum`, `lastDueCycle`, `lastDuePaidOnTime`)
 are a contract of the request; the front end derives them from billing statements and applied payments. That derivation
-is not built (billing keeps the last statement only), and billing does not yet read `DelinquencyState.penaltyStatus` to
-apply the penalty APR.
+is not built (billing keeps the last statement only).
+
+`cardbilling.closeCycle` reads `DelinquencyState.penaltyStatus`. While it is ACTIVE and the terms carry `penaltyAprBp`
+(0 = none), each bucket bears the higher of its own APR and the penalty APR; the statement records the rates used and
+`penaltyApplied` (1026.7(b)(7)). A notice that has not taken effect changes nothing. The payment allocation order in
+`cardpayment` still uses the contract rates, and product revisions do not yet carry `penaltyAprBp`.
 
 Tests seed the played rows with `given` and fake the owners' reads; the legs are asserted on the resulting positions.
 
