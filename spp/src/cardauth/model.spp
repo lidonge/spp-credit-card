@@ -253,14 +253,15 @@ Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy
     assessCredit;
     resolveHoldPolicy;
     decideAuthorization;
-    if (pendingAuthorization.outcome == AuthOutcome.APPROVED) {
+    if (pendingAuthorization.outcome == AuthOutcome.APPROVED && pendingAuthorization.amount > cardLine.available) {
         transaction {
             insertPendingAuthorization;
-            if (pendingAuthorization.amount > cardLine.available) {
-                placeHold bounds { cardLine.available: [null, null]; };
-            } else {
-                placeHold bounds { cardLine.available: [0, null]; };
-            }
+            placeHold bounds { cardLine.available: [null, null]; };
+        }
+    } else if (pendingAuthorization.outcome == AuthOutcome.APPROVED) {
+        transaction {
+            insertPendingAuthorization;
+            placeHold bounds { cardLine.available: [0, null]; };
         }
     } else {
         transaction {

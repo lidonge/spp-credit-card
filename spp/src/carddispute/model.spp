@@ -561,12 +561,16 @@ Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspe
     findCardLine by issuerClaim;
     identify(cardLine);
     closeClaimProtection;
-    transaction {
-        updateIssuerClaim;
-        insertClaimFinding;
-        if (claimFinding.decision == ClaimDecision.DENIED) {
+    if (claimFinding.decision == ClaimDecision.DENIED) {
+        transaction {
+            updateIssuerClaim;
+            insertClaimFinding;
             restoreIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.held: [0, null]; };
-        } else {
+        }
+    } else {
+        transaction {
+            updateIssuerClaim;
+            insertClaimFinding;
             absorbIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.held: [0, null]; };
         }
     }

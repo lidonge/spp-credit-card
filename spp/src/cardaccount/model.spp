@@ -276,16 +276,23 @@ Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
     checkLimitChange;
     planLimitChange;
     applyLimitChange;
-    transaction {
-        raiseToLimit bounds {
-            issuerPool.unassigned: [null, null];
-        };
-        if (limitChange.lower > 0 && limitChange.effectiveOn != null) {
+    if (limitChange.lower > 0 && limitChange.effectiveOn != null) {
+        transaction {
             lowerToLimit bounds { cardLine.available: [null, null]; };
-        } else if (limitChange.lower > 0) {
-            lowerToLimit bounds { cardLine.available: [0, null]; };
+            updateCardAccount;
         }
-        updateCardAccount;
+    } else if (limitChange.lower > 0) {
+        transaction {
+            lowerToLimit bounds { cardLine.available: [0, null]; };
+            updateCardAccount;
+        }
+    } else {
+        transaction {
+            raiseToLimit bounds {
+                issuerPool.unassigned: [null, null];
+            };
+            updateCardAccount;
+        }
     }
 }
 
