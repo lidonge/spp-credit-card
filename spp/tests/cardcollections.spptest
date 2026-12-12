@@ -1,0 +1,214 @@
+domain carddelinquency;
+application cardplatform;
+
+fixture lateAccount {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 105; bucket = DPD_90_119; stage = LATE_COLLECTIONS;
+        stageChanges = 4; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; onTimeCount = 2; lastCountedCycle = 7 };
+}
+
+test "A delinquent account can agree to pay, with only one active plan" scenario openCollectionPlan {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect accepted;
+    expect CollectionPlan "A1".status == ACTIVE;
+    expect CollectionPlan "A1".installmentAmount == 3000;
+    expect CollectionPlan "A1".installmentsPaid == 0;
+    expect DelinquencyState "A1".dpd == 105;
+    request { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = WORKOUT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-20"; installmentAmount = 2500; installmentCount = 3
+    } }
+    expect rejected PLAN_ALREADY_ACTIVE;
+}
+
+test "Plan terms require a future or same-day due date, an amount and enough workout installments" scenario openCollectionPlan {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-09"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect rejected INVALID_PLAN_TERMS;
+    request { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = WORKOUT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 3000; installmentCount = 2
+    } }
+    expect rejected INVALID_PLAN_TERMS;
+    request { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-10"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect rejected INVALID_PLAN_TERMS;
+}
+
+test "Current and charged-off accounts cannot open delinquency plans" scenario openCollectionPlan {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 0; stage = CURRENT };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    request { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect rejected ACCOUNT_NOT_DELINQUENT;
+    request { delinquencyState = { accountId = "A2" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect rejected ALREADY_CHARGED_OFF;
+}
+
+fixture activeArrangement {
+    use lateAccount;
+    request openCollectionPlan { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect accepted;
+}
+
+test "A payment posted through cardpayment on the promised date completes the arrangement" scenario recordPlanInstallment {
+    use activeArrangement;
+    given BillingTerms "GOLD" { productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000 };
+    given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 3000 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 9000 };
+    given CardLine "A1" { accountId = "A1"; available = 41000; held = 0; used = 9000 };
+    request cardpayment.openPaymentClearing { paymentClearing = { clearingId = "MAIN" }; opening = { openedOn = "2026-12-10" } }
+    expect accepted;
+    request cardpayment.openPaymentAccount { paymentAccount = { accountId = "A1" }; opening = { openedOn = "2026-12-10" } }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 3000; receivedOn = "2026-12-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect CardBalance "A1".billedPurchase == 6000;
+    request { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P1" }; planReview = { asOf = "2026-12-15" } }
+    expect accepted;
+    expect CollectionPlan "A1".status == COMPLETED;
+    expect CollectionPlan "A1".installmentsPaid == 1;
+    expect PlanInstallment "P1".amount == 3000;
+    expect CardBalance "A1".billedPurchase == 6000;
+    expect PaymentClearing "MAIN".position == 3000;
+    expect DelinquencyState "A1".dpd == 105;
+    request reageAccount { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2026-12-15"; settledInstallments = 1 } }
+    expect rejected WORKOUT_NOT_COMPLETED;
+    request openCollectionPlan { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = WORKOUT; agreedOn = "2026-12-16"; firstDueOn = "2027-01-15"; installmentAmount = 2000; installmentCount = 3
+    } }
+    expect accepted;
+    expect CollectionPlan "A1".lastPaidOn == null;
+}
+
+test "Late, returned, short and other-account payments cannot satisfy an arrangement" scenario recordPlanInstallment {
+    use activeArrangement;
+    fake cardpayment.findPayment returns { paymentId = "P1"; accountId = "A1"; amount = 3000; receivedOn = "2026-12-16"; returned = false }
+    request { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P1" }; planReview = { asOf = "2026-12-16" } }
+    expect rejected PAYMENT_NOT_QUALIFYING;
+    fake cardpayment.findPayment returns { paymentId = "P2"; accountId = "A1"; amount = 3000; receivedOn = "2026-12-15"; returned = true }
+    request { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P2" }; planReview = { asOf = "2026-12-16" } }
+    expect rejected PAYMENT_NOT_QUALIFYING;
+    fake cardpayment.findPayment returns { paymentId = "P3"; accountId = "A1"; amount = 2999; receivedOn = "2026-12-15"; returned = false }
+    request { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P3" }; planReview = { asOf = "2026-12-16" } }
+    expect rejected PAYMENT_NOT_QUALIFYING;
+    fake cardpayment.findPayment returns { paymentId = "P4"; accountId = "A2"; amount = 3000; receivedOn = "2026-12-15"; returned = false }
+    request { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P4" }; planReview = { asOf = "2026-12-16" } }
+    expect rejected PAYMENT_NOT_QUALIFYING;
+    expect CollectionPlan "A1".installmentsPaid == 0;
+}
+
+test "An unpaid installment defaults after its due date and permits a new plan" scenario defaultCollectionPlan {
+    use activeArrangement;
+    request { collectionPlan = { accountId = "A1" }; planReview = { asOf = "2026-12-15" } }
+    expect rejected INSTALLMENT_NOT_OVERDUE;
+    request { collectionPlan = { accountId = "A1" }; planReview = { asOf = "2026-12-16" } }
+    expect accepted;
+    expect CollectionPlan "A1".status == DEFAULTED;
+    request openCollectionPlan { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = WORKOUT; agreedOn = "2026-12-16"; firstDueOn = "2027-01-15"; installmentAmount = 2000; installmentCount = 3
+    } }
+    expect accepted;
+    expect CollectionPlan "A1".status == ACTIVE;
+    expect CollectionPlan "A1".kind == WORKOUT;
+}
+
+test "Three settled workout installments allow re-aging, and old minimums stay behind the cutoff" scenario reageAccount {
+    use lateAccount;
+    request openCollectionPlan { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = WORKOUT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 2000; installmentCount = 3
+    } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2026-12-15"; settledInstallments = 3 } }
+    expect rejected WORKOUT_NOT_COMPLETED;
+    fake cardpayment.findPayment returns { paymentId = "P1"; accountId = "A1"; amount = 2500; receivedOn = "2026-12-15"; returned = false }
+    request recordPlanInstallment { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P1" }; planReview = { asOf = "2026-12-15" } }
+    expect accepted;
+    request recordPlanInstallment { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P1" }; planReview = { asOf = "2026-12-16" } }
+    expect rejected PAYMENT_ALREADY_COUNTED;
+    fake cardpayment.findPayment returns { paymentId = "P2"; accountId = "A1"; amount = 2000; receivedOn = "2027-01-14"; returned = false }
+    request recordPlanInstallment { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P2" }; planReview = { asOf = "2027-01-14" } }
+    expect accepted;
+    fake cardpayment.findPayment returns { paymentId = "P3"; accountId = "A1"; amount = 2000; receivedOn = "2027-02-13"; returned = false }
+    request recordPlanInstallment { delinquencyState = { accountId = "A1" }; payment = { paymentId = "P3" }; planReview = { asOf = "2027-02-13" } }
+    expect accepted;
+    expect CollectionPlan "A1".status == COMPLETED;
+    request { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2027-02-13"; settledInstallments = 2 } }
+    expect rejected WORKOUT_NOT_COMPLETED;
+    request { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2027-02-12"; settledInstallments = 3 } }
+    expect rejected REAGE_NOT_DUE;
+    request { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2027-02-13"; settledInstallments = 3 } }
+    expect accepted;
+    expect CollectionPlan "A1".status == REAGED;
+    expect DelinquencyState "A1".stage == CURRENT;
+    expect DelinquencyState "A1".bucket == CURRENT;
+    expect DelinquencyState "A1".dpd == 0;
+    expect DelinquencyState "A1".reageCount == 1;
+    expect DelinquencyState "A1".penaltyStatus == ACTIVE;
+    expect reply.stageEvent.seqNo == 5;
+    expect reply.stageEvent.fromStage == LATE_COLLECTIONS;
+    expect reply.stageEvent.toStage == CURRENT;
+    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-12" } }
+    expect rejected AGE_BEFORE_REAGE;
+    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-14" }; ageingInput = {
+        hasDue = true; oldestUnpaidDueOn = "2027-02-13"; overdueMinimum = 2500; lastDueCycle = 7
+    } }
+    expect accepted;
+    expect DelinquencyState "A1".dpd == 0;
+    request ageAccount { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-15" }; ageingInput = {
+        hasDue = true; oldestUnpaidDueOn = "2027-03-14"; overdueMinimum = 2500; lastDueCycle = 8
+    } }
+    expect accepted;
+    expect DelinquencyState "A1".dpd == 1;
+    expect DelinquencyState "A1".stage == EARLY;
+}
+
+test "A second workout can re-age only after the waiting period" scenario reageAccount {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 100; stage = LATE_COLLECTIONS; stageChanges = 8;
+        penaltyStatus = NOTICE_SENT; penaltyNoticeNo = 2; reageCount = 1; reagedOn = "2027-02-13" };
+    given CollectionPlan "A1" { accountId = "A1"; kind = WORKOUT; status = COMPLETED; installmentCount = 3; installmentsPaid = 3;
+        lastPaidOn = "2027-10-01" };
+    request { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2028-02-12"; settledInstallments = 3 } }
+    expect rejected REAGE_NOT_DUE;
+    request { delinquencyState = { accountId = "A1" }; reageRun = { asOf = "2028-02-13"; settledInstallments = 3 } }
+    expect accepted;
+    expect DelinquencyState "A1".reageCount == 2;
+    expect DelinquencyState "A1".penaltyStatus == NONE;
+}
+
+test "A late account is assigned to one agency and the placement is recorded" scenario placeWithAgency {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = ""; placedOn = "2026-12-10" } }
+    expect rejected INVALID_AGENCY_PLACEMENT;
+    request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }
+    expect accepted;
+    expect AgencyPlacement "A1".agencyId == "AG1";
+    expect reply.agencyPlacement.placedOn == "2026-12-10";
+    request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG2"; placedOn = "2026-12-11" } }
+    expect rejected AGENCY_ALREADY_ASSIGNED;
+    expect AgencyPlacement "A1".agencyId == "AG1";
+}
+
+test "Agency placement is available for unpaid charged-off balances" scenario placeWithAgency {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 20; stage = EARLY };
+    given DelinquencyState "A2" { accountId = "A2"; stage = CHARGED_OFF; chargedOffTotal = 5000; recoveredTotal = 5000 };
+    given DelinquencyState "A3" { accountId = "A3"; stage = CHARGED_OFF; chargedOffTotal = 5000; recoveredTotal = 1000 };
+    request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }
+    expect rejected AGENCY_NOT_ELIGIBLE;
+    request { delinquencyState = { accountId = "A2" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }
+    expect rejected AGENCY_NOT_ELIGIBLE;
+    request { delinquencyState = { accountId = "A3" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }
+    expect accepted;
+    expect AgencyPlacement "A3".agencyId == "AG1";
+}

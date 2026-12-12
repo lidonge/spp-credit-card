@@ -382,3 +382,31 @@ test "A delinquency state can be read back" scenario viewDelinquency {
     expect accepted;
     expect reply.delinquencyState.chargedOffTotal == 42000;
 }
+
+test "Charge-off closes an active plan and recovery debits the same loss book" scenario chargeOff {
+    use eligible;
+    given ChargeOffLoss "OTHER" { lossId = "OTHER"; total = 90000; openedOn = "2026-01-01" };
+    request openCollectionPlan { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = ARRANGEMENT; agreedOn = "2026-12-09"; firstDueOn = "2026-12-20"; installmentAmount = 3000; installmentCount = 1
+    } }
+    expect accepted;
+    request {
+        delinquencyState = { accountId = "A1" }; chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" }; chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect accepted;
+    expect ChargeOffRecord "A1".lossId == "LOSS";
+    expect CollectionPlan "A1".status == DEFAULTED;
+    request recoverAfterChargeOff { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "OTHER" };
+        recoveryRequest = { receivedOn = "2026-12-15"; amount = 10000 } }
+    expect rejected RECOVERY_LOSS_MISMATCH;
+    expect ChargeOffLoss "OTHER".total == 90000;
+    expect ChargeOffLoss "LOSS".total == 42000;
+    expect DelinquencyState "A1".recoveryCount == 0;
+    request recoverAfterChargeOff { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" };
+        recoveryRequest = { receivedOn = "2026-12-15"; amount = 10000 } }
+    expect accepted;
+    expect ChargeOffLoss "LOSS".total == 32000;
+    expect ChargeOffLoss "LOSS".recovered == 10000;
+    expect ChargeOffLoss "OTHER".total == 90000;
+}
