@@ -1,0 +1,122 @@
+domain cardstandin;
+application cardstandinapp;
+
+fixture allowance {
+    request openStandInAllowance {
+        allowanceOpening = { accountId = "A1"; businessDate = "2026-12-12"; transactionCap = 600; dailyCap = 1000 }
+    }
+    expect accepted;
+    expect reply.standInAllowance.authorizedAmount == 0;
+}
+
+test "Stand-in allowance cannot be re-opened to reset the budget" scenario openStandInAllowance {
+    use allowance;
+    request {
+        allowanceOpening = { accountId = "A1"; businessDate = "2026-12-12"; transactionCap = 1200; dailyCap = 1500 }
+    }
+    expect rejected ALLOWANCE_EXISTS;
+}
+
+test "Stand-in allowance requires a valid date and ordered positive caps" scenario openStandInAllowance {
+    request { allowanceOpening = { accountId = "A1"; transactionCap = 600; dailyCap = 1000 } }
+    expect rejected INVALID_ALLOWANCE;
+    request { allowanceOpening = { accountId = "A1"; businessDate = "2026-12-12"; transactionCap = 0; dailyCap = 1000 } }
+    expect rejected INVALID_ALLOWANCE;
+    request { allowanceOpening = { accountId = "A1"; businessDate = "2026-12-12"; transactionCap = 1001; dailyCap = 1000 } }
+    expect rejected INVALID_ALLOWANCE;
+}
+
+test "Stand-in applies shared daily caps, persists decisions and honors exact retries" scenario authorizeStandIn {
+    use allowance;
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 600; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == APPROVED;
+    expect reply.standInAllowance.authorizedAmount == 600;
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 600; issuerAvailability = AVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == APPROVED;
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 599; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect rejected AUTHORIZATION_KEY_REUSED;
+    request {
+        standInRequest = { authId = "S2"; accountId = "A1"; cardToken = "T2"; businessDate = "2026-12-12";
+            amount = 400; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == APPROVED;
+    expect reply.standInAllowance.authorizedAmount == 1000;
+    request {
+        standInRequest = { authId = "S3"; accountId = "A1"; cardToken = "T2"; businessDate = "2026-12-12";
+            amount = 1; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == DAILY_LIMIT;
+    expect reply.standInAllowance.authorizedAmount == 1000;
+    expect StandInDecision "S3".outcome == DAILY_LIMIT;
+    request openStandInAllowance {
+        allowanceOpening = { accountId = "A1"; businessDate = "2026-12-13"; transactionCap = 600; dailyCap = 1000 }
+    }
+    expect accepted;
+    request {
+        standInRequest = { authId = "S4"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-13";
+            amount = 1; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == APPROVED;
+    expect reply.standInAllowance.authorizedAmount == 1;
+}
+
+test "Stand-in declines requests outside outage policy" scenario authorizeStandIn {
+    use allowance;
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 100; cash = false; eligibleCard = true; issuerAvailability = AVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == HOST_AVAILABLE;
+    request {
+        standInRequest = { authId = "S2"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 100; cash = false; eligibleCard = false; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == INELIGIBLE_CARD;
+    request {
+        standInRequest = { authId = "S3"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 100; cash = true; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == CASH_NOT_SUPPORTED;
+    request {
+        standInRequest = { authId = "S4"; accountId = "A2"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 100; cash = false; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == NO_ALLOWANCE;
+    request {
+        standInRequest = { authId = "S5"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 601; cash = false; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == TRANSACTION_LIMIT;
+}
+
+test "Stand-in request requires an explicit issuer state and positive amount" scenario authorizeStandIn {
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 100; eligibleCard = true }
+    }
+    expect rejected INVALID_REQUEST;
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 0; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect rejected INVALID_REQUEST;
+}

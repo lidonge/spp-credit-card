@@ -1,0 +1,123 @@
+domain cardstandin;
+
+Enum IssuerAvailability { AVAILABLE, UNAVAILABLE }
+Enum StandInOutcome {
+    APPROVED, HOST_AVAILABLE, INELIGIBLE_CARD, CASH_NOT_SUPPORTED,
+    NO_ALLOWANCE, TRANSACTION_LIMIT, DAILY_LIMIT
+}
+Enum StandInRejection { INVALID_ALLOWANCE, ALLOWANCE_EXISTS, INVALID_REQUEST, AUTHORIZATION_KEY_REUSED }
+
+Contract AllowanceOpening {
+    business("Card account number") String accountId;
+    Date businessDate;
+    long transactionCap;
+    long dailyCap;
+}
+
+Entity StandInAllowance {
+    business("Card account number") String accountId;
+    Date businessDate;
+    long transactionCap;
+    long dailyCap;
+    long authorizedAmount;
+}
+
+// The trusted switch supplies issuer availability, business date and cached eligibility.
+Contract StandInRequest {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Card account number") String accountId;
+    String cardToken;
+    Date businessDate;
+    long amount;
+    boolean cash;
+    boolean eligibleCard;
+    IssuerAvailability issuerAvailability;
+}
+
+Entity StandInDecision {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Card account number") String accountId;
+    String cardToken;
+    Date businessDate;
+    long amount;
+    boolean cash;
+    StandInOutcome outcome;
+}
+
+take AllowanceOpening as StandInAllowance { mapsame; }
+take StandInRequest as StandInAllowance { mapsame; }
+take StandInRequest as StandInDecision { mapsame; }
+
+atomic check checkAllowanceOpening(AllowanceOpening) {
+    require(allowanceOpening.accountId != BLANK && allowanceOpening.businessDate != null
+        && allowanceOpening.transactionCap > 0 && allowanceOpening.transactionCap <= allowanceOpening.dailyCap,
+        StandInRejection.INVALID_ALLOWANCE);
+}
+
+atomic check checkAllowanceAbsent(StandInAllowance) {
+    require(!standInAllowance, StandInRejection.ALLOWANCE_EXISTS);
+}
+
+atomic calculate prepareAllowance(AllowanceOpening, StandInAllowance) {
+    standInAllowance = allowanceOpening;
+    standInAllowance.authorizedAmount = 0;
+}
+
+atomic check checkStandInRequest(StandInRequest) {
+    require(standInRequest.authId != BLANK && standInRequest.accountId != BLANK && standInRequest.cardToken != BLANK
+        && standInRequest.businessDate != null && standInRequest.amount > 0 && standInRequest.issuerAvailability != null,
+        StandInRejection.INVALID_REQUEST);
+}
+
+atomic check checkRetry(StandInRequest, StandInDecision) {
+    require(standInRequest.accountId == standInDecision.accountId && standInRequest.cardToken == standInDecision.cardToken
+        && standInRequest.businessDate == standInDecision.businessDate && standInRequest.amount == standInDecision.amount
+        && standInRequest.cash == standInDecision.cash, StandInRejection.AUTHORIZATION_KEY_REUSED);
+}
+
+atomic calculate assessStandIn(StandInRequest, StandInAllowance, StandInDecision) {
+    standInDecision = standInRequest;
+    if (standInRequest.issuerAvailability == IssuerAvailability.AVAILABLE) {
+        standInDecision.outcome = StandInOutcome.HOST_AVAILABLE;
+    } else if (!standInRequest.eligibleCard) {
+        standInDecision.outcome = StandInOutcome.INELIGIBLE_CARD;
+    } else if (standInRequest.cash) {
+        standInDecision.outcome = StandInOutcome.CASH_NOT_SUPPORTED;
+    } else if (!standInAllowance) {
+        standInDecision.outcome = StandInOutcome.NO_ALLOWANCE;
+    } else if (standInRequest.amount > standInAllowance.transactionCap) {
+        standInDecision.outcome = StandInOutcome.TRANSACTION_LIMIT;
+    } else if (standInRequest.amount > standInAllowance.dailyCap - standInAllowance.authorizedAmount) {
+        standInDecision.outcome = StandInOutcome.DAILY_LIMIT;
+    } else {
+        standInDecision.outcome = StandInOutcome.APPROVED;
+        standInAllowance.authorizedAmount += standInDecision.amount;
+    }
+}
+
+Scenario openStandInAllowance(AllowanceOpening, StandInAllowance) {
+    checkAllowanceOpening;
+    findStandInAllowance by allowanceOpening;
+    checkAllowanceAbsent;
+    prepareAllowance;
+    transaction {
+        insertStandInAllowance;
+    }
+}
+
+Scenario authorizeStandIn(StandInRequest, StandInAllowance, StandInDecision) {
+    checkStandInRequest;
+    findStandInDecision by standInRequest;
+    if (standInDecision) {
+        checkRetry;
+    } else {
+        findStandInAllowance by standInRequest;
+        assessStandIn;
+        transaction {
+            insertStandInDecision;
+            if (standInDecision.outcome == StandInOutcome.APPROVED) {
+                updateStandInAllowance;
+            }
+        }
+    }
+}

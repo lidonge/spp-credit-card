@@ -142,3 +142,12 @@ code. A real missing row takes the legacy branch. The workflow checks for
 a nonblank billing schedule code before selecting agreement terms and
 requires a recorded consent date before using consent evidence. Real
 cross-domain tests cover both an existing and a missing agreement.
+
+## Basic validates JDBC submission scopes across separate applications
+
+On `b1876a01`, add a second LOCAL application with a single JDBC-backed domain to the same source tree,
+then give the second application's PHY a different datasource URL. Run the same `check` command above.
+Validation reports `localJdbc services declare different database/schema submission scopes` even when the
+applications have no calls between them and each application uses one database. Changing the logical
+resource name gives the same result. Keep matching PHY defaults in the joint build and supply
+`cardplatform.url` separately when deploying the stand-in application on its own process.

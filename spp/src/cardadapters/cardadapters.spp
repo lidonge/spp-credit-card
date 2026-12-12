@@ -1,0 +1,90 @@
+domain cardadapters;
+
+Enum AssessmentStatus { COMPLETED, UNAVAILABLE }
+Enum FraudAdvice { ALLOW, REVIEW, DECLINE }
+Enum ExternalAuthorization { APPROVE, DECLINE, UNAVAILABLE }
+Enum AuthenticationMethod { PIN, CVV, THREE_D_SECURE }
+Enum VerificationResult { VERIFIED, FAILED, UNAVAILABLE }
+Enum DeliveryStatus { ACCEPTED, REJECTED, UNAVAILABLE }
+Enum ReportableCardStatus { LOST, STOLEN, BLOCKED, REPLACED }
+Enum ReportDestination { NETWORK, BUREAU }
+Enum UnderwritingDecision { ELIGIBLE, INELIGIBLE, REFER, UNAVAILABLE }
+Enum FraudCaseAction { OPEN, RESOLVE }
+
+Contract FraudScoreRequest {
+    business("Authorization identifier assigned by the switch") String authId;
+    String cardToken;
+    String merchantReference;
+    long amount;
+}
+
+Role FraudScoreResult {
+    AssessmentStatus status;
+    int scoreBasisPoints;
+    FraudAdvice advice;
+}
+
+// An external recommendation. The switch still applies local outage limits.
+Contract StandInInquiry {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Card account number") String accountId;
+    String cardToken;
+    long amount;
+    boolean cash;
+}
+
+Role StandInAdvice {
+    ExternalAuthorization decision;
+}
+
+Contract AuthenticationRequest {
+    String cardToken;
+    AuthenticationMethod method;
+    String credentialReference;
+}
+
+Role AuthenticationResult {
+    VerificationResult result;
+}
+
+Contract PinAssignment {
+    String assignmentReference;
+    String cardToken;
+    String credentialReference;
+}
+
+Contract CardStatusNotification {
+    String notificationReference;
+    String cardToken;
+    ReportableCardStatus cardStatus;
+    ReportDestination destination;
+}
+
+Contract ApplicantAssessment {
+    String applicationReference;
+    String applicantReference;
+    long requestedLimit;
+}
+
+Role ApplicantDecision {
+    UnderwritingDecision decision;
+    long proposedInitialLimit;
+}
+
+Contract FraudCaseSubmission {
+    String caseReference;
+    business("Authorization identifier assigned by the switch") String authId;
+    FraudCaseAction action;
+}
+
+Role DeliveryReceipt {
+    DeliveryStatus deliveryStatus;
+}
+
+atomic query scoreFraud(FraudScoreRequest, FraudScoreResult);
+atomic query requestStandInAuthorization(StandInInquiry, StandInAdvice);
+atomic query verifyCardholder(AuthenticationRequest, AuthenticationResult);
+atomic update assignPin(PinAssignment, DeliveryReceipt);
+atomic update reportExternalCardStatus(CardStatusNotification, DeliveryReceipt);
+atomic query assessApplicant(ApplicantAssessment, ApplicantDecision);
+atomic update submitFraudCase(FraudCaseSubmission, DeliveryReceipt);

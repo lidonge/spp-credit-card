@@ -1,0 +1,157 @@
+domain cardsecured;
+application cardsecuredapp;
+
+fixture positions {
+    request cardaccount.openIssuerPool {
+        issuerPool = { poolId = "POOL"; poolName = "Secured cards" };
+        poolOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    request cardaccount.openCardAccount {
+        cardAccount = { accountId = "A1"; customerId = "C1"; productCode = "SECURED"; groupId = "G1";
+            openedOn = "2026-01-01"; expiresOn = "2030-01-01"; creditLimit = 1000; cashLimit = 0 };
+        issuerPool = { poolId = "POOL" }
+    }
+    expect accepted;
+    request cardledger.openLedgerPosition {
+        cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+}
+
+test "Overdraft interest posts once and rounds the negative daily balances at month end" scenario assessOverdraftInterest {
+    use positions;
+    request cardbilling.openIncomeBooks {
+        interestIncome = { bookId = "INT" }; feeIncome = { bookId = "FEE" }; bookOpening = { openedOn = "2026-01-01" }
+    }
+    expect accepted;
+    // (5000 + 4125) * 1000 / 3650000 = 2.5 minor units, rounded to 3.
+    request {
+        overdraftCycle = { accountId = "A1"; bookId = "INT"; through = "2026-02-28"; annualRateBp = 1000 };
+        dailyFundingBalances = [
+            { balanceDate = "2026-02-01"; closingBalance = -5000 },
+            { balanceDate = "2026-02-02"; closingBalance = 10000 },
+            { balanceDate = "2026-02-03"; closingBalance = 0 },
+            { balanceDate = "2026-02-04"; closingBalance = 0 },
+            { balanceDate = "2026-02-05"; closingBalance = 0 },
+            { balanceDate = "2026-02-06"; closingBalance = 0 },
+            { balanceDate = "2026-02-07"; closingBalance = 0 },
+            { balanceDate = "2026-02-08"; closingBalance = 0 },
+            { balanceDate = "2026-02-09"; closingBalance = 0 },
+            { balanceDate = "2026-02-10"; closingBalance = 0 },
+            { balanceDate = "2026-02-11"; closingBalance = 0 },
+            { balanceDate = "2026-02-12"; closingBalance = 0 },
+            { balanceDate = "2026-02-13"; closingBalance = 0 },
+            { balanceDate = "2026-02-14"; closingBalance = 0 },
+            { balanceDate = "2026-02-15"; closingBalance = 0 },
+            { balanceDate = "2026-02-16"; closingBalance = 0 },
+            { balanceDate = "2026-02-17"; closingBalance = 0 },
+            { balanceDate = "2026-02-18"; closingBalance = 0 },
+            { balanceDate = "2026-02-19"; closingBalance = 0 },
+            { balanceDate = "2026-02-20"; closingBalance = 0 },
+            { balanceDate = "2026-02-21"; closingBalance = 0 },
+            { balanceDate = "2026-02-22"; closingBalance = 0 },
+            { balanceDate = "2026-02-23"; closingBalance = 0 },
+            { balanceDate = "2026-02-24"; closingBalance = 0 },
+            { balanceDate = "2026-02-25"; closingBalance = 0 },
+            { balanceDate = "2026-02-26"; closingBalance = 0 },
+            { balanceDate = "2026-02-27"; closingBalance = 0 },
+            { balanceDate = "2026-02-28"; closingBalance = -4125 }
+        ]
+    }
+    expect accepted;
+    expect reply.overdraftCharge.interestAmount == 3;
+    expect transfer InterestIncome "INT".total -> CardBalance "A1".interest : 3;
+    expect transfer CardLine "A1".available -> CardLine "A1".used : 3;
+    expect reply.cardLine.available == 997;
+    request {
+        overdraftCycle = { accountId = "A1"; bookId = "INT"; through = "2026-02-28"; annualRateBp = 1000 }
+    }
+    expect rejected ALREADY_ASSESSED;
+}
+
+test "An overdraft month with nonnegative funding records a zero charge without transfers" scenario assessOverdraftInterest {
+    use positions;
+    request {
+        overdraftCycle = { accountId = "A1"; bookId = "INT"; through = "2026-02-28"; annualRateBp = 1000 };
+        dailyFundingBalances = [
+            { balanceDate = "2026-02-01"; closingBalance = 5000 },
+            { balanceDate = "2026-02-02"; closingBalance = 0 },
+            { balanceDate = "2026-02-03"; closingBalance = 0 },
+            { balanceDate = "2026-02-04"; closingBalance = 0 },
+            { balanceDate = "2026-02-05"; closingBalance = 0 },
+            { balanceDate = "2026-02-06"; closingBalance = 0 },
+            { balanceDate = "2026-02-07"; closingBalance = 0 },
+            { balanceDate = "2026-02-08"; closingBalance = 0 },
+            { balanceDate = "2026-02-09"; closingBalance = 0 },
+            { balanceDate = "2026-02-10"; closingBalance = 0 },
+            { balanceDate = "2026-02-11"; closingBalance = 0 },
+            { balanceDate = "2026-02-12"; closingBalance = 0 },
+            { balanceDate = "2026-02-13"; closingBalance = 0 },
+            { balanceDate = "2026-02-14"; closingBalance = 0 },
+            { balanceDate = "2026-02-15"; closingBalance = 0 },
+            { balanceDate = "2026-02-16"; closingBalance = 0 },
+            { balanceDate = "2026-02-17"; closingBalance = 0 },
+            { balanceDate = "2026-02-18"; closingBalance = 0 },
+            { balanceDate = "2026-02-19"; closingBalance = 0 },
+            { balanceDate = "2026-02-20"; closingBalance = 0 },
+            { balanceDate = "2026-02-21"; closingBalance = 0 },
+            { balanceDate = "2026-02-22"; closingBalance = 0 },
+            { balanceDate = "2026-02-23"; closingBalance = 0 },
+            { balanceDate = "2026-02-24"; closingBalance = 0 },
+            { balanceDate = "2026-02-25"; closingBalance = 0 },
+            { balanceDate = "2026-02-26"; closingBalance = 0 },
+            { balanceDate = "2026-02-27"; closingBalance = 0 },
+            { balanceDate = "2026-02-28"; closingBalance = 0 }
+        ]
+    }
+    expect accepted;
+    expect reply.overdraftCharge.interestAmount == 0;
+    expect journal count 0;
+    request {
+        overdraftCycle = { accountId = "A1"; bookId = "INT"; through = "2026-02-28"; annualRateBp = 1000 }
+    }
+    expect rejected ALREADY_ASSESSED;
+}
+
+test "An overdraft statement date must be the last day of the month" scenario assessOverdraftInterest {
+    request { overdraftCycle = { accountId = "A1"; bookId = "INT"; through = "2026-02-27"; annualRateBp = 1000 } }
+    expect rejected INVALID_CYCLE;
+}
+
+test "An overdraft month with a repeated date and a missing date is rejected" scenario assessOverdraftInterest {
+    request {
+        overdraftCycle = { accountId = "A1"; bookId = "INT"; through = "2026-02-28"; annualRateBp = 1000 };
+        dailyFundingBalances = [
+            { balanceDate = "2026-02-01"; closingBalance = -5000 },
+            { balanceDate = "2026-02-02"; closingBalance = 0 },
+            { balanceDate = "2026-02-03"; closingBalance = 0 },
+            { balanceDate = "2026-02-04"; closingBalance = 0 },
+            { balanceDate = "2026-02-05"; closingBalance = 0 },
+            { balanceDate = "2026-02-06"; closingBalance = 0 },
+            { balanceDate = "2026-02-07"; closingBalance = 0 },
+            { balanceDate = "2026-02-08"; closingBalance = 0 },
+            { balanceDate = "2026-02-09"; closingBalance = 0 },
+            { balanceDate = "2026-02-10"; closingBalance = 0 },
+            { balanceDate = "2026-02-11"; closingBalance = 0 },
+            { balanceDate = "2026-02-12"; closingBalance = 0 },
+            { balanceDate = "2026-02-13"; closingBalance = 0 },
+            { balanceDate = "2026-02-14"; closingBalance = 0 },
+            { balanceDate = "2026-02-15"; closingBalance = 0 },
+            { balanceDate = "2026-02-16"; closingBalance = 0 },
+            { balanceDate = "2026-02-17"; closingBalance = 0 },
+            { balanceDate = "2026-02-18"; closingBalance = 0 },
+            { balanceDate = "2026-02-19"; closingBalance = 0 },
+            { balanceDate = "2026-02-20"; closingBalance = 0 },
+            { balanceDate = "2026-02-21"; closingBalance = 0 },
+            { balanceDate = "2026-02-22"; closingBalance = 0 },
+            { balanceDate = "2026-02-23"; closingBalance = 0 },
+            { balanceDate = "2026-02-24"; closingBalance = 0 },
+            { balanceDate = "2026-02-25"; closingBalance = 0 },
+            { balanceDate = "2026-02-26"; closingBalance = 0 },
+            { balanceDate = "2026-02-27"; closingBalance = 0 },
+            { balanceDate = "2026-02-27"; closingBalance = 0 }
+        ]
+    }
+    expect rejected INCOMPLETE_BALANCES;
+}

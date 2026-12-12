@@ -1,0 +1,99 @@
+domain cardsecured;
+
+const int BASIS_POINTS = 10000;
+const int DAILY_RATE_DIVISOR = 3650000;
+
+Enum OverdraftRejection { INVALID_CYCLE, INCOMPLETE_BALANCES, ALREADY_ASSESSED }
+
+Contract OverdraftCycle {
+    business("Secured or quasi-credit card account number") String accountId;
+    business("Issuer interest income book") String bookId;
+    Date through;
+    int annualRateBp;
+}
+
+Role DailyFundingBalance short dailyFundingBalance, dailyFundingBalances {
+    Date balanceDate;
+    long closingBalance;
+}
+
+Entity OverdraftCharge {
+    business("Secured or quasi-credit card account number") String accountId;
+    Date through;
+    long interestAmount;
+}
+
+Role CardBalance;
+Role CardLine;
+Role InterestIncome;
+
+take OverdraftCycle as OverdraftCharge { mapsame; }
+take OverdraftCycle as CardBalance { mapsame; }
+take OverdraftCycle as CardLine { mapsame; }
+take OverdraftCycle as InterestIncome { mapsame; }
+
+atomic check checkOverdraftCycle(OverdraftCycle) {
+    require(overdraftCycle.accountId != BLANK && overdraftCycle.bookId != BLANK
+        && overdraftCycle.through != null && overdraftCycle.through == overdraftCycle.through.monthEnd
+        && overdraftCycle.annualRateBp >= 0 && overdraftCycle.annualRateBp <= BASIS_POINTS,
+        OverdraftRejection.INVALID_CYCLE);
+}
+
+atomic check checkChargeAbsent(OverdraftCharge) {
+    require(!overdraftCharge, OverdraftRejection.ALREADY_ASSESSED);
+}
+
+Role Accrual {
+    boolean complete;
+}
+
+atomic calculate computeOverdraftCharge(OverdraftCycle, DailyFundingBalance[], OverdraftCharge, Accrual) {
+    overdraftCharge = overdraftCycle;
+    accrual.complete = dailyFundingBalances.length == overdraftCycle.through.daysInMonth;
+    Date expectedDate = overdraftCycle.through.monthStart;
+    decimal(24,0) overdrawnDays = 0;
+    for (DailyFundingBalance daily : dailyFundingBalances) {
+        accrual.complete = accrual.complete && daily.balanceDate == expectedDate;
+        expectedDate = expectedDate + 1 day;
+        if (daily.closingBalance < 0) {
+            overdrawnDays -= daily.closingBalance;
+        }
+    }
+    decimal(19,0,HALF_UP) rounded = overdrawnDays * overdraftCycle.annualRateBp / DAILY_RATE_DIVISOR;
+    overdraftCharge.interestAmount = rounded;
+}
+
+atomic check checkDailyBalances(Accrual) {
+    require(accrual.complete, OverdraftRejection.INCOMPLETE_BALANCES);
+}
+
+quantum update postOverdraftCharge(OverdraftCharge, CardBalance, CardLine, InterestIncome) {
+    interestIncome.total -> cardBalance.interest : overdraftCharge.interestAmount;
+    cardLine.available -> cardLine.used : overdraftCharge.interestAmount;
+}
+
+Scenario assessOverdraftInterest(OverdraftCycle, DailyFundingBalance[], OverdraftCharge, Accrual,
+        CardBalance, CardLine, InterestIncome) {
+    checkOverdraftCycle;
+    findOverdraftCharge by overdraftCycle;
+    checkChargeAbsent;
+    computeOverdraftCharge;
+    checkDailyBalances;
+    findCardBalance by overdraftCycle;
+    identify(cardBalance);
+    findCardLine by overdraftCycle;
+    identify(cardLine);
+    if (overdraftCharge.interestAmount > 0) {
+        findInterestIncome by overdraftCycle;
+        identify(interestIncome);
+    }
+    transaction {
+        insertOverdraftCharge;
+        if (overdraftCharge.interestAmount > 0) {
+            postOverdraftCharge bounds {
+                interestIncome.total: [null, null];
+                cardLine.available: [null, null];
+            };
+        }
+    }
+}
