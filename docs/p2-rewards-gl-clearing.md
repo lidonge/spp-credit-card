@@ -47,6 +47,19 @@ of all accounts always sum to zero and the runtime's conservation check covers t
 | `viewTrialBalance` | Query (SQL): debits minus credits per account up to a day |
 | `verifyGlBalanced` | Query (SQL) total of all balances must be zero, and every account's quantum balance must equal the journal's balance for it |
 
+Chargeback postings (accrual). Three posting rules cover the receivable that `carddispute` raises and
+`cardclearing.settleChargebackWithNetwork` settles; each journal amount equals the quantum moved by the matching update:
+
+| Event type | Debit | Credit | Mirrors |
+| --- | --- | --- | --- |
+| `CHARGEBACK_CLAIMED` | 1400 Chargeback receivable from network | 1100 Card receivable | `DisputeSuspense.position -> networkRecoverable` (credit confirmed to the cardholder, claimed from the network) |
+| `CHARGEBACK_RECOVERED` | 2100 Payable to network | 1400 | `settleChargeback`: `networkRecoverable -> NetworkSettlement.position` (the network owes less; 2100 is the control account that `reconcileSettlementGl` compares with the position) |
+| `CHARGEBACK_WRITTEN_OFF` | 5100 Chargeback loss | 1400 | `settleChargeback`: `networkRecoverable -> absorbed` (the issuer's loss) |
+
+Two accounts are added to the chart: 1400 (asset) and 5100 (expense). Rules are data (`maintainPostingRule`), so the
+platform needs no code change; tests declare them in the `chart` fixture. Recoveries and write-offs of one claim sum to
+the claim, so 1400 returns to zero.
+
 Worked day (test): purchase 123.45, interest 2.50, fee 35.00, payment 200.00, redemption 10.00 give
 debits 37095 and credits 37095; trial balance 1100 = -4905, 1300 = 20000, 2100 = -12345, 4000 = -250,
 4100 = -3500, 5000 = 1000, sum 0.

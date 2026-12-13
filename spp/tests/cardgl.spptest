@@ -2,22 +2,27 @@ domain cardgl;
 application cardplatform;
 
 // Chart of accounts used below: 1100 card receivable (asset), 1300 payment clearing (asset),
-// 2100 payable to the card network (liability), 4000 interest income, 4100 fee income,
-// 5000 rewards expense. Posting rules map each card event to a debit and a credit account.
+// 1400 chargeback receivable from the network (asset), 2100 payable to the card network (liability),
+// 4000 interest income, 4100 fee income, 5000 rewards expense, 5100 chargeback loss (expense). Posting rules map each card event to a debit and a credit account.
 
 fixture chart {
     given GlAccount "1100" { glCode = "1100"; name = "Card receivable"; kind = ASSET };
     given GlAccount "1300" { glCode = "1300"; name = "Payment clearing"; kind = ASSET };
+    given GlAccount "1400" { glCode = "1400"; name = "Chargeback receivable from network"; kind = ASSET };
     given GlAccount "2100" { glCode = "2100"; name = "Payable to network"; kind = LIABILITY };
     given GlAccount "4000" { glCode = "4000"; name = "Interest income"; kind = INCOME };
     given GlAccount "4100" { glCode = "4100"; name = "Fee income"; kind = INCOME };
     given GlAccount "5000" { glCode = "5000"; name = "Rewards expense"; kind = EXPENSE };
+    given GlAccount "5100" { glCode = "5100"; name = "Chargeback loss"; kind = EXPENSE };
     given PostingRule "PURCHASE_POSTED" { eventType = "PURCHASE_POSTED"; debitCode = "1100"; creditCode = "2100" };
     given PostingRule "PURCHASE_REVERSED" { eventType = "PURCHASE_REVERSED"; debitCode = "2100"; creditCode = "1100" };
     given PostingRule "INTEREST_CHARGED" { eventType = "INTEREST_CHARGED"; debitCode = "1100"; creditCode = "4000" };
     given PostingRule "FEE_CHARGED" { eventType = "FEE_CHARGED"; debitCode = "1100"; creditCode = "4100" };
     given PostingRule "PAYMENT_RECEIVED" { eventType = "PAYMENT_RECEIVED"; debitCode = "1300"; creditCode = "1100" };
     given PostingRule "REWARD_REDEEMED" { eventType = "REWARD_REDEEMED"; debitCode = "5000"; creditCode = "1100" };
+    given PostingRule "CHARGEBACK_CLAIMED" { eventType = "CHARGEBACK_CLAIMED"; debitCode = "1400"; creditCode = "1100" };
+    given PostingRule "CHARGEBACK_RECOVERED" { eventType = "CHARGEBACK_RECOVERED"; debitCode = "2100"; creditCode = "1400" };
+    given PostingRule "CHARGEBACK_WRITTEN_OFF" { eventType = "CHARGEBACK_WRITTEN_OFF"; debitCode = "5100"; creditCode = "1400" };
 }
 
 // One business day: purchase 123.45, interest 2.50, fee 35.00, payment 200.00, redemption 10.00.
@@ -217,4 +222,51 @@ test "Network settlement GL reconciliation detects differences in the control ac
     expect accepted;
     request { settlementGlCheck = { networkId = "NET"; glCode = "2100" } }
     expect rejected SETTLEMENT_GL_MISMATCH;
+}
+
+test "A chargeback recovery moves the receivable from the network into the network position" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "C1"; eventType = "CHARGEBACK_CLAIMED"; amount = 7500; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request { glJournal = { eventId = "C2"; eventType = "CHARGEBACK_RECOVERED"; amount = 7500; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    expect transfer GlAccount "1400".balance -> GlAccount "2100".balance : 7500;
+    expect GlAccount "1400".balance == 0;
+    expect GlAccount "2100".balance == 7500;
+    expect GlAccount "1100".balance == -7500;
+    expect GlJournal "C2".debitCode == "2100";
+    expect GlJournal "C2".creditCode == "1400";
+    expect GlJournal "C2".amount == 7500;
+}
+
+test "A chargeback write-off moves the receivable to the chargeback loss" scenario bookCardEvent {
+    use chart;
+    request { glJournal = { eventId = "C1"; eventType = "CHARGEBACK_CLAIMED"; amount = 7500; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request { glJournal = { eventId = "C2"; eventType = "CHARGEBACK_WRITTEN_OFF"; amount = 7500; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    expect transfer GlAccount "1400".balance -> GlAccount "5100".balance : 7500;
+    expect GlAccount "1400".balance == 0;
+    expect GlAccount "5100".balance == 7500;
+    expect GlAccount "1100".balance == -7500;
+    expect GlJournal "C2".debitCode == "5100";
+    expect GlJournal "C2".creditCode == "1400";
+    expect GlJournal "C2".amount == 7500;
+}
+
+test "Chargeback recovery and write-off leave the book balanced and in step with the journal" scenario verifyGlBalanced {
+    use chart;
+    request bookCardEvent { glJournal = { eventId = "C1"; eventType = "CHARGEBACK_CLAIMED"; amount = 10000; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "C2"; eventType = "CHARGEBACK_RECOVERED"; amount = 6000; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "C3"; eventType = "CHARGEBACK_WRITTEN_OFF"; amount = 4000; sourceRef = "D1" }; bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request verifyGlBalanced { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    expect reply.trialTotal.totalBalance == 0;
+    expect GlAccount "1400".balance == 0;
+    expect GlAccount "2100".balance == 6000;
+    expect GlAccount "5100".balance == 4000;
+    expect GlAccount "1100".balance == -10000;
 }
