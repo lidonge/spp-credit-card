@@ -35,7 +35,7 @@ faked per domain in the tests; the card lifecycle journey is ONE real cross-doma
 deployment (`spp/tests/cardjourney.spptest`, see the [coverage matrix](docs/coverage-matrix.md)). Deliberate departures
 from the CardDemo behaviour are in [departures](docs/departures.md).
 
-The 291 tests pass on all three S++ Community targets with S++ 26.12: native (`scripts/build-test.sh`), Spring Boot with MyBatis
+Verified on a build of S++ Basic main (6cfda101): the 15 Community domain packages compile on each target (114 scenarios), and the 291 test cases (27 `.spptest` files) pass 291/291 on each, with 0 failed and 0 skipped. The number counts test cases, not services. The 291 tests pass on all three S++ Community targets with S++ 26.12: native (`scripts/build-test.sh`), Spring Boot with MyBatis
 (`scripts/build-test-spring.sh`) and TypeScript (`scripts/build-test-ts.sh`, Node 22 with PostgreSQL 16). A cross-domain call that has neither a fake nor a locally deployed provider fails loudly instead of passing. The S++ Enterprise deployment is planned, with no date.
 
 **PostgreSQL setting for the full test run:** the full test run needs `max_locks_per_transaction` raised, e.g. to 256, either in `postgresql.conf`:
