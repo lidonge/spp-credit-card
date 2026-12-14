@@ -53,6 +53,7 @@ or when starting a container: `docker run ... postgres:16 -c max_locks_per_trans
 | [Departures](docs/departures.md) | Where the platform deliberately differs from the public CardDemo behaviour |
 | [SDK notes](docs/sdk-notes.md) | Basic SDK defects found and their repro |
 | [BIAN map](docs/bian-map.md) | S++ domains and services against BIAN service domains and behaviour qualifiers, plus the quantum spaces and the transfer list |
+| [BIAN mapping table](docs/bian-mapping.md) | Self-assessed coverage of 35 BIAN 14.0 service domains (full, partial, not covered), each row citing its S++ source; not a BIAN certification |
 
 ## Scope
 
