@@ -10,6 +10,8 @@ deployment) live in separate APP and PHY files. In this repository the S++
 sources are the requirements: there is no separate rule catalogue to keep in
 step with the code.
 
+**[Project page](https://servpp.com/credit-card/)** · **[BIAN 14.0 mapping](https://servpp.com/credit-card/bian-mapping/)** · **[Live demos (AWS CardDemo, GENAPP)](https://servpp.com/demos/)** · **[Get started with S++ Community](https://servpp.com/get-started/)** · **[S++ compiler (spp-basic)](https://github.com/lidonge/spp-basic)**
+
 <!-- facts:begin (S++ at a glance) -->
 
 **S++ at a glance**
