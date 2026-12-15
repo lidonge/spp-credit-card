@@ -54,7 +54,9 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 
 ## Summary
 
-Of the 35 service domains listed, 27 have S++ implementation (8 full, 19 partial). Seven of the eight uncovered domains are acquirer- or network-side. The other is Credit Management.
+Of the 35 service domains listed, 8 are full, 19 are partial, and 8 are not
+covered. The uncovered domains comprise seven acquirer- or network-side domains
+and Credit Management.
 
 ## Notes
 
