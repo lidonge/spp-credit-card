@@ -54,6 +54,8 @@ application cardplatform {
         deploy cardfraudevaluation;
         deploy cardfrauddiagnosis;
         deploy cardfraudresolution;
+        deploy cardsecured;
+        deploy cardstandin;
         transactions {
             mode: LOCAL;
             resource: cardDb;

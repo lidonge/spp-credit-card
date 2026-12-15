@@ -55,3 +55,15 @@ jobs:
           BASIC_CLI_JAR: ${{ github.workspace }}/spp-basic/sdk-tools/basic-cli/target/spp-basic-cli-1.0-SNAPSHOT.jar
           SPP_WORK: ${{ runner.temp }}/cc
         run: scripts/build-test.sh
+      - name: Build and test the testing deployment
+        env:
+          BASIC_CLI_JAR: ${{ github.workspace }}/spp-basic/sdk-tools/basic-cli/target/spp-basic-cli-1.0-SNAPSHOT.jar
+          SPP_ENVIRONMENT: testing
+          SPP_WORK: ${{ runner.temp }}/cc-testing
+        run: |
+          set -o pipefail
+          scripts/build-test.sh 2>&1 | tee "$RUNNER_TEMP/cc-testing.log"
+          if grep -Fq 'Participant mapping must name a declared performer of the same type.' "$RUNNER_TEMP/cc-testing.log"; then
+            echo 'Unexpected participant mapping diagnostic in the testing deployment.' >&2
+            exit 1
+          fi

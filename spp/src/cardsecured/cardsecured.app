@@ -8,6 +8,7 @@ application cardsecuredapp {
         deploy cardauth;
         deploy cardledger;
         deploy cardbilling;
+        deploy carddelinquency;
         deploy cardpayment;
         deploy cardsecured;
         transactions {

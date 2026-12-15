@@ -83,7 +83,11 @@ Reference OverLimitConsent from cardauth.OverLimitConsent {
 
 take BillingAccount as OverLimitConsent { mapsame; }
 take BillingAccount as CardAccount { mapsame; }
-take CardAccount as CreditLimitNotice { mapsame; Date reductionOn = lastLimitDecreaseOn; }
+take CardAccount as CreditLimitNotice { mapsame; reductionOn = lastLimitDecreaseOn; }
+
+atomic calculate prepareReductionNoticeKey(CardAccount, CreditLimitNotice) {
+    creditLimitNotice = cardAccount;
+}
 
 atomic calculate identifyReductionFee(CardAccount, CardLine, FeeRequest) {
     if (cardAccount && cardAccount.creditLimit > 0) {
@@ -826,7 +830,8 @@ Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, Regulato
         identifyReductionFee;
         if (feeRequest.reductionOnly) {
             if (cardAccount && cardAccount.lastLimitDecreaseOn != null) {
-                findCreditLimitNotice by cardAccount;
+                prepareReductionNoticeKey;
+                findCreditLimitNotice;
             }
             checkReductionNotice;
         }

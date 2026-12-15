@@ -31,6 +31,11 @@ test "An over-limit fee caused by the new limit waits until day 45" scenario rec
         cashLimit = 500; openedOn = "2026-01-01"; expiresOn = "2030-01-01" };
     given CardLine "A1" { accountId = "A1"; available = 800; used = 4200; held = 0 };
     given IssuerPool "POOL" { poolId = "POOL"; unassigned = -5000 };
+    request {
+        creditLimitNotice = { accountId = "A1"; reductionOn = "2026-01-20"; reducedCreditLimit = 4000; deliveryReference = "MAIL0" };
+        limitNoticeDelivery = { deliveredOn = "2026-01-01" }
+    }
+    expect accepted;
     request changeCreditLimit {
         cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" };
         limitChange = { newCreditLimit = 4000; newCashLimit = 500; effectiveOn = "2026-02-01" }
