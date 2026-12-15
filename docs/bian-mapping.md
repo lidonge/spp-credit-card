@@ -39,9 +39,9 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 | Credit Management | `spp/pro/src/cardadapters/cardadapters.spp`: assessApplicant (typed interface) | not covered | As above. |
 | Customer Offer | None | not covered | No S++ implementation. |
 | Customer Product and Service Eligibility | `spp/pro/src/cardadapters/cardadapters.spp`: assessApplicant (typed interface) | not covered | The interface returns eligibility and a proposed limit; the decision is external. |
-| Fraud Evaluation | `spp/pro/src/cardadapters/cardadapters.spp`: scoreFraud (typed interface) | not covered | The scoring engine is external. |
-| Fraud Diagnosis | None | not covered | No S++ implementation. |
-| Fraud Resolution | `spp/pro/src/cardadapters/cardadapters.spp`: submitFraudCase (typed interface) | not covered | Fraud case handling is external. |
+| [Fraud Evaluation](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/FraudEvaluation.yaml) | `spp/src/cardfraudevaluation/cardfraudevaluation.spp`: evaluateCardFraud, viewFraudAssessment | partial | Applies local rules to one stored authorization and persists the finding, observed amount and threshold. Covers a subset of RuleSetsandDecisionTrees. Portfolio scoring and statistical models are out of scope. |
+| [Fraud Diagnosis](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/FraudDiagnosis.yaml) | `spp/src/cardfrauddiagnosis/cardfrauddiagnosis.spp`: recordFraudDiagnosis, viewFraudDiagnosis | partial | Records and retrieves the issuer analyst's confirmed or cleared verdict with an evidence reference. Covers a subset of AnalystReview. Economic modelling and customer behaviour analysis are out of scope. |
+| [Fraud Resolution](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/FraudResolution.yaml) | `spp/src/cardfraudresolution/cardfraudresolution.spp`: openFraudCase, closeFraudCase, viewFraudCase | partial | Opens an issuer case for a confirmed finding and records one containment or Card Case referral with evidence. Covers Initiate and part of CaseResolution. Card blocking, dispute execution and external case exchange sit outside this workflow. |
 | Party Authentication | None | not covered | Operator sign-on exists only in the converted CardDemo demo. |
 | Customer Access Entitlement | None | not covered | User administration exists only in the converted CardDemo demo. |
 | Card Transaction Capture | None | not covered | Acquirer side, out of scope. |
@@ -54,7 +54,7 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 
 ## Summary
 
-Of the 35 service domains listed, 18 have S++ implementation (7 full, 11 partial) and 17 are not covered: 7 are acquirer or network side and out of scope, and 10 are delegated to external systems through typed adapter interfaces or sit in the converted CardDemo outside this repository.
+Of the 35 service domains listed, 21 have S++ implementation (7 full and 14 partial). The 14 uncovered domains include seven acquirer-side or network-side domains outside the issuer scope.
 
 ## Notes
 

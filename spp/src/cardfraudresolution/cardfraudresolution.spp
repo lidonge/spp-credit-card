@@ -1,0 +1,101 @@
+domain cardfraudresolution;
+
+Enum FraudVerdict { CONFIRMED, CLEARED }
+Enum FraudAction { CARD_SECURED, REFERRED_TO_CARD_CASE }
+Enum ResolutionRejection { DIAGNOSIS_NOT_FOUND, FRAUD_NOT_CONFIRMED, FRAUD_CASE_EXISTS, FRAUD_CASE_NOT_FOUND, CASE_ALREADY_CLOSED, INVALID_OPEN_DATE, INVALID_CLOSE_DATE, ACTION_EVIDENCE_REQUIRED }
+
+Reference FraudFinding from cardfrauddiagnosis.FraudFinding {
+    String evaluationRef;
+    Date reviewedOn;
+    FraudVerdict verdict;
+}
+
+Entity IssuerFraudCase {
+    String evaluationRef;
+    Date openedOn;
+}
+
+Entity FraudCaseClosure {
+    String evaluationRef;
+    Date closedOn;
+    FraudAction action;
+    String actionRef;
+}
+
+Contract FraudCaseOpening {
+    String evaluationRef;
+    Date openedOn;
+}
+
+Contract FraudCaseClosing {
+    String evaluationRef;
+    Date closedOn;
+    FraudAction action;
+    String actionRef;
+}
+
+take FraudCaseOpening as FraudFinding { mapsame; }
+take FraudCaseOpening as IssuerFraudCase { mapsame; }
+take FraudCaseClosing as IssuerFraudCase { mapsame; }
+take FraudCaseClosing as FraudCaseClosure { mapsame; }
+
+take IssuerFraudCase as FraudCaseClosure { mapsame; }
+
+atomic check checkConfirmedFinding(FraudFinding, FraudCaseOpening) {
+    require(fraudFinding, ResolutionRejection.DIAGNOSIS_NOT_FOUND);
+    require(fraudFinding.verdict == FraudVerdict.CONFIRMED, ResolutionRejection.FRAUD_NOT_CONFIRMED);
+    require(fraudCaseOpening.openedOn != null && fraudCaseOpening.openedOn >= fraudFinding.reviewedOn,
+        ResolutionRejection.INVALID_OPEN_DATE);
+}
+
+atomic check checkCaseAbsent(IssuerFraudCase) {
+    require(!issuerFraudCase, ResolutionRejection.FRAUD_CASE_EXISTS);
+}
+
+atomic check checkClosureAbsent(FraudCaseClosure) {
+    require(!fraudCaseClosure, ResolutionRejection.CASE_ALREADY_CLOSED);
+}
+
+atomic check checkCloseAction(IssuerFraudCase, FraudCaseClosing) {
+    require(issuerFraudCase, ResolutionRejection.FRAUD_CASE_NOT_FOUND);
+    require(fraudCaseClosing.action != null && fraudCaseClosing.actionRef != BLANK,
+        ResolutionRejection.ACTION_EVIDENCE_REQUIRED);
+    require(fraudCaseClosing.closedOn != null && fraudCaseClosing.closedOn >= issuerFraudCase.openedOn,
+        ResolutionRejection.INVALID_CLOSE_DATE);
+}
+
+atomic calculate prepareCase(FraudCaseOpening, IssuerFraudCase) {
+    issuerFraudCase = fraudCaseOpening;
+}
+
+atomic calculate prepareClosure(FraudCaseClosing, FraudCaseClosure) {
+    fraudCaseClosure = fraudCaseClosing;
+}
+
+Scenario openFraudCase(FraudCaseOpening, FraudFinding, IssuerFraudCase) {
+    findFraudFinding by fraudCaseOpening;
+    checkConfirmedFinding;
+    findIssuerFraudCase by fraudCaseOpening;
+    checkCaseAbsent;
+    prepareCase;
+    transaction {
+        insertIssuerFraudCase;
+    }
+}
+
+Scenario closeFraudCase(FraudCaseClosing, IssuerFraudCase, FraudCaseClosure) {
+    findIssuerFraudCase by fraudCaseClosing;
+    checkCloseAction;
+    findFraudCaseClosure by fraudCaseClosing;
+    checkClosureAbsent;
+    prepareClosure;
+    transaction {
+        insertFraudCaseClosure;
+    }
+}
+
+readonly Scenario viewFraudCase(IssuerFraudCase, FraudCaseClosure) {
+    findIssuerFraudCase;
+    identify(issuerFraudCase);
+    findFraudCaseClosure by issuerFraudCase;
+}

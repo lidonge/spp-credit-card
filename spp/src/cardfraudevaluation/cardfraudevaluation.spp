@@ -1,0 +1,76 @@
+domain cardfraudevaluation;
+
+Enum FraudSignal { CLEAR, REPORTED, HIGH_VALUE_CASH }
+Enum EvaluationRejection { EVALUATION_REFERENCE_REQUIRED, AUTH_REFERENCE_REQUIRED, INVALID_CASH_THRESHOLD, AUTHORIZATION_NOT_FOUND, EVALUATION_EXISTS, INVALID_EVALUATION_DATE }
+
+Reference PendingAuthorization from cardauth.PendingAuthorization {
+    business("Switch authorization reference") String authId;
+    long amount;
+    boolean cash;
+    boolean fraud;
+    Date authorizedOn;
+}
+
+Entity FraudAssessment {
+    String evaluationRef;
+    business("Switch authorization reference") String authId;
+    Date evaluatedOn;
+    long cashThreshold;
+    long observedAmount;
+    FraudSignal signal;
+}
+
+Contract FraudScreening {
+    String evaluationRef;
+    business("Switch authorization reference") String authId;
+    Date evaluatedOn;
+    long cashThreshold;
+}
+
+take FraudScreening as FraudAssessment { mapsame; }
+take FraudScreening as PendingAuthorization { mapsame; }
+
+atomic check checkScreening(FraudScreening) {
+    require(fraudScreening.evaluationRef != BLANK, EvaluationRejection.EVALUATION_REFERENCE_REQUIRED);
+    require(fraudScreening.authId != BLANK, EvaluationRejection.AUTH_REFERENCE_REQUIRED);
+    require(fraudScreening.cashThreshold > 0, EvaluationRejection.INVALID_CASH_THRESHOLD);
+}
+
+atomic check checkAuthorizationForEvaluation(PendingAuthorization, FraudScreening) {
+    require(pendingAuthorization, EvaluationRejection.AUTHORIZATION_NOT_FOUND);
+    require(fraudScreening.evaluatedOn != null && pendingAuthorization.authorizedOn != null
+        && fraudScreening.evaluatedOn >= pendingAuthorization.authorizedOn, EvaluationRejection.INVALID_EVALUATION_DATE);
+}
+
+atomic check checkAssessmentAbsent(FraudAssessment) {
+    require(!fraudAssessment, EvaluationRejection.EVALUATION_EXISTS);
+}
+
+atomic calculate assessAuthorization(PendingAuthorization, FraudScreening, FraudAssessment) {
+    fraudAssessment = fraudScreening;
+    fraudAssessment.observedAmount = pendingAuthorization.amount;
+    if (pendingAuthorization.fraud) {
+        fraudAssessment.signal = FraudSignal.REPORTED;
+    } else if (pendingAuthorization.cash && pendingAuthorization.amount >= fraudAssessment.cashThreshold) {
+        fraudAssessment.signal = FraudSignal.HIGH_VALUE_CASH;
+    } else {
+        fraudAssessment.signal = FraudSignal.CLEAR;
+    }
+}
+
+Scenario evaluateCardFraud(FraudScreening, PendingAuthorization, FraudAssessment) {
+    checkScreening;
+    findPendingAuthorization by fraudScreening;
+    checkAuthorizationForEvaluation;
+    findFraudAssessment by fraudScreening;
+    checkAssessmentAbsent;
+    assessAuthorization;
+    transaction {
+        insertFraudAssessment;
+    }
+}
+
+readonly Scenario viewFraudAssessment(FraudAssessment) {
+    findFraudAssessment;
+    identify(fraudAssessment);
+}
