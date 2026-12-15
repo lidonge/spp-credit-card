@@ -1,0 +1,68 @@
+domain cardrating;
+
+Enum CreditBand { CURRENT, WATCH, DELINQUENT }
+Enum CreditRatingRejection { INVALID_RATING_INPUT, UNKNOWN_PARTY, RATING_EXISTS }
+
+Entity CustomerCreditRating {
+    String assessmentRef;
+    business("Issuer party reference") String partyId;
+    Date assessedOn;
+    int? daysPastDue;
+    int? delinquentAtDays;
+    CreditBand band;
+}
+
+Contract CreditRatingInput {
+    String assessmentRef;
+    business("Issuer party reference") String partyId;
+    Date assessedOn;
+    int? daysPastDue;
+    int? delinquentAtDays;
+}
+Reference PartyReference from party.PartyReference {
+    business("Issuer party reference") String partyId;
+}
+
+take CreditRatingInput as CustomerCreditRating { mapsame; }
+take CreditRatingInput as PartyReference { mapsame; }
+
+atomic check validateCreditRating(CreditRatingInput) {
+    require(!creditRatingInput.assessmentRef.isBlank && !creditRatingInput.partyId.isBlank &&
+        creditRatingInput.assessedOn != null && creditRatingInput.daysPastDue != null &&
+        creditRatingInput.delinquentAtDays != null && creditRatingInput.daysPastDue >= 0 &&
+        creditRatingInput.delinquentAtDays > 0, CreditRatingRejection.INVALID_RATING_INPUT);
+}
+
+atomic check requireRatingParty(PartyReference) {
+    require(partyReference, CreditRatingRejection.UNKNOWN_PARTY);
+}
+
+atomic check requireNewCreditRating(CustomerCreditRating) {
+    require(!customerCreditRating, CreditRatingRejection.RATING_EXISTS);
+}
+
+atomic calculate prepareCreditRating(CreditRatingInput, CustomerCreditRating) {
+    customerCreditRating = creditRatingInput;
+    if (customerCreditRating.daysPastDue == 0) {
+        customerCreditRating.band = CreditBand.CURRENT;
+    } else if (customerCreditRating.daysPastDue >= customerCreditRating.delinquentAtDays) {
+        customerCreditRating.band = CreditBand.DELINQUENT;
+    } else {
+        customerCreditRating.band = CreditBand.WATCH;
+    }
+}
+
+Scenario assessCustomerCredit(CreditRatingInput, PartyReference, CustomerCreditRating) {
+    validateCreditRating;
+    findPartyReference by creditRatingInput;
+    requireRatingParty;
+    findCustomerCreditRating by creditRatingInput;
+    requireNewCreditRating;
+    prepareCreditRating;
+    transaction { insertCustomerCreditRating; }
+}
+
+readonly Scenario viewCustomerCreditRating(CustomerCreditRating) {
+    findCustomerCreditRating;
+    identify(customerCreditRating);
+}

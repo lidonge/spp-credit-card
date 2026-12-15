@@ -1,0 +1,64 @@
+domain partyauthentication;
+
+Enum AuthenticationChannel { CONTACT_CENTER, BRANCH, DIGITAL }
+Enum AuthenticationVerdict { VERIFIED, DENIED }
+Enum AuthenticationRejection { INVALID_AUTHENTICATION_INPUT, UNKNOWN_PARTY, ASSESSMENT_EXISTS }
+
+Entity PartyAuthenticationAssessment {
+    String assessmentRef;
+    business("Issuer party reference") String partyId;
+    AuthenticationChannel channel;
+    Date assessedOn;
+    String evidenceRef;
+    AuthenticationVerdict verdict;
+}
+
+Contract AuthenticationInput {
+    String assessmentRef;
+    business("Issuer party reference") String partyId;
+    AuthenticationChannel channel;
+    Date assessedOn;
+    String evidenceRef;
+    boolean evidenceMatched;
+}
+Reference PartyReference from party.PartyReference {
+    business("Issuer party reference") String partyId;
+}
+
+take AuthenticationInput as PartyAuthenticationAssessment { mapsame; }
+take AuthenticationInput as PartyReference { mapsame; }
+
+atomic check validateAuthentication(AuthenticationInput) {
+    require(!authenticationInput.assessmentRef.isBlank && !authenticationInput.partyId.isBlank &&
+        !authenticationInput.evidenceRef.isBlank && authenticationInput.channel != null &&
+        authenticationInput.assessedOn != null, AuthenticationRejection.INVALID_AUTHENTICATION_INPUT);
+}
+
+atomic check requireAuthenticationParty(PartyReference) {
+    require(partyReference, AuthenticationRejection.UNKNOWN_PARTY);
+}
+
+atomic check requireNewAuthentication(PartyAuthenticationAssessment) {
+    require(!partyAuthenticationAssessment, AuthenticationRejection.ASSESSMENT_EXISTS);
+}
+
+atomic calculate prepareAuthentication(AuthenticationInput, PartyAuthenticationAssessment) {
+    partyAuthenticationAssessment = authenticationInput;
+    partyAuthenticationAssessment.verdict = authenticationInput.evidenceMatched ?
+        AuthenticationVerdict.VERIFIED : AuthenticationVerdict.DENIED;
+}
+
+Scenario evaluatePartyAuthentication(AuthenticationInput, PartyReference, PartyAuthenticationAssessment) {
+    validateAuthentication;
+    findPartyReference by authenticationInput;
+    requireAuthenticationParty;
+    findPartyAuthenticationAssessment by authenticationInput;
+    requireNewAuthentication;
+    prepareAuthentication;
+    transaction { insertPartyAuthenticationAssessment; }
+}
+
+readonly Scenario viewPartyAuthentication(PartyAuthenticationAssessment) {
+    findPartyAuthenticationAssessment;
+    identify(partyAuthenticationAssessment);
+}

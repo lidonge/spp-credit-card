@@ -1,0 +1,123 @@
+domain cardentitlement;
+application cardplatform;
+
+fixture registeredAccessParty {
+    request party.registerParty {
+        partyRegistration = { partyId = "P-ACCESS"; kind = PERSON; contactRef = "CONTACT" }
+    }
+    expect accepted;
+}
+
+fixture webGrant {
+    use registeredAccessParty;
+    request grantCardAccess {
+        cardAccessTerms = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect accepted;
+}
+
+test "Card servicing grant accepts both boundary dates" scenario checkCardAccess {
+    use webGrant;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-31" }
+    }
+    expect accepted;
+}
+
+test "Card servicing grant rejects another party, channel or device" scenario checkCardAccess {
+    use webGrant;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "OTHER"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = MOBILE; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "OTHER"; requestedOn = "2026-12-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+}
+
+test "Card servicing grant rejects dates outside its window and a missing date" scenario checkCardAccess {
+    use webGrant;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-11-30" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2027-01-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+    request {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+}
+
+test "Revocation blocks use of the original grant and can be recorded only once" scenario revokeCardAccess {
+    use webGrant;
+    request { cardAccessLookup = { grantRef = "G-WEB" } }
+    expect accepted;
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+    request { cardAccessLookup = { grantRef = "G-WEB" } }
+    expect rejected ACCESS_ALREADY_REVOKED;
+    request grantCardAccess {
+        cardAccessTerms = { grantRef = "G-REISSUED"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect accepted;
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "G-REISSUED"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect accepted;
+}
+
+test "Reusing a grant reference cannot broaden its terms" scenario grantCardAccess {
+    use webGrant;
+    request {
+        cardAccessTerms = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = MOBILE; deviceRef = "PHONE"; validFrom = "2026-12-01"; validThrough = "2027-12-31" }
+    }
+    expect rejected ACCESS_GRANT_EXISTS;
+    expect CardAccessGrant "G-WEB".channel == WEB;
+    expect CardAccessGrant "G-WEB".deviceRef == "BROWSER";
+    expect CardAccessGrant "G-WEB".validThrough == "2026-12-31";
+}
+
+test "Grant creation requires a registered party and valid terms" scenario grantCardAccess {
+    use registeredAccessParty;
+    request {
+        cardAccessTerms = { grantRef = "G-INVALID"; partyId = "UNKNOWN"; channel = MOBILE; deviceRef = "PHONE"; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect rejected UNKNOWN_PARTY;
+    request {
+        cardAccessTerms = { grantRef = "G-INVALID"; partyId = "P-ACCESS"; channel = MOBILE; deviceRef = "PHONE"; validFrom = "2026-12-31"; validThrough = "2026-12-01" }
+    }
+    expect rejected INVALID_ACCESS_GRANT;
+    request {
+        cardAccessTerms = { grantRef = "G-INVALID"; partyId = "P-ACCESS"; channel = MOBILE; deviceRef = " "; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect rejected INVALID_ACCESS_GRANT;
+}
+
+test "Missing and blank grant references cannot permit access or create revocations" scenario revokeCardAccess {
+    request { cardAccessLookup = { grantRef = "MISSING" } }
+    expect rejected ACCESS_GRANT_NOT_FOUND;
+    request { cardAccessLookup = { grantRef = " " } }
+    expect rejected ACCESS_GRANT_NOT_FOUND;
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "MISSING"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = " "; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+}

@@ -1,0 +1,121 @@
+domain cardentitlement;
+
+Enum ServicingChannel { WEB, MOBILE }
+Enum AccessRejection { INVALID_ACCESS_GRANT, UNKNOWN_PARTY, ACCESS_GRANT_EXISTS, ACCESS_GRANT_NOT_FOUND, ACCESS_ALREADY_REVOKED, ACCESS_NOT_ALLOWED }
+
+Entity CardAccessGrant {
+    String grantRef;
+    business("Issuer party reference") String partyId;
+    ServicingChannel channel;
+    String deviceRef;
+    Date validFrom;
+    Date validThrough;
+}
+
+Entity CardAccessRevocation { String grantRef; }
+
+Contract CardAccessTerms {
+    String grantRef;
+    business("Issuer party reference") String partyId;
+    ServicingChannel channel;
+    String deviceRef;
+    Date validFrom;
+    Date validThrough;
+}
+
+Contract CardAccessLookup { String grantRef; }
+
+Contract CardAccessRequest {
+    String grantRef;
+    business("Issuer party reference") String partyId;
+    ServicingChannel channel;
+    String deviceRef;
+    Date requestedOn;
+}
+Reference PartyReference from party.PartyReference {
+    business("Issuer party reference") String partyId;
+}
+
+take CardAccessTerms as PartyReference { mapsame; }
+take CardAccessTerms as CardAccessGrant { mapsame; }
+take CardAccessLookup as CardAccessGrant { mapsame; }
+take CardAccessLookup as CardAccessRevocation { mapsame; }
+take CardAccessRequest as CardAccessGrant { mapsame; }
+take CardAccessRequest as CardAccessRevocation { mapsame; }
+
+atomic check validateAccessTerms(CardAccessTerms) {
+    require(!cardAccessTerms.grantRef.isBlank && !cardAccessTerms.partyId.isBlank &&
+        cardAccessTerms.channel != null && !cardAccessTerms.deviceRef.isBlank &&
+        cardAccessTerms.validFrom != null && cardAccessTerms.validThrough != null &&
+        cardAccessTerms.validFrom <= cardAccessTerms.validThrough, AccessRejection.INVALID_ACCESS_GRANT);
+}
+
+atomic check requireAccessParty(PartyReference) {
+    require(partyReference, AccessRejection.UNKNOWN_PARTY);
+}
+
+atomic check requireNewAccessGrant(CardAccessGrant) {
+    require(!cardAccessGrant, AccessRejection.ACCESS_GRANT_EXISTS);
+}
+
+atomic calculate prepareAccessGrant(CardAccessTerms, CardAccessGrant) {
+    cardAccessGrant = cardAccessTerms;
+}
+
+atomic check validateRevocationLookup(CardAccessLookup) {
+    require(!cardAccessLookup.grantRef.isBlank, AccessRejection.ACCESS_GRANT_NOT_FOUND);
+}
+
+atomic check requireAccessGrant(CardAccessGrant) {
+    require(cardAccessGrant, AccessRejection.ACCESS_GRANT_NOT_FOUND);
+}
+
+atomic check requireUnrevokedAccess(CardAccessRevocation) {
+    require(!cardAccessRevocation, AccessRejection.ACCESS_ALREADY_REVOKED);
+}
+
+atomic calculate prepareAccessRevocation(CardAccessLookup, CardAccessRevocation) {
+    cardAccessRevocation = cardAccessLookup;
+}
+
+atomic check validateAccessRequest(CardAccessRequest) {
+    require(!cardAccessRequest.grantRef.isBlank && !cardAccessRequest.partyId.isBlank &&
+        cardAccessRequest.channel != null && !cardAccessRequest.deviceRef.isBlank &&
+        cardAccessRequest.requestedOn != null, AccessRejection.ACCESS_NOT_ALLOWED);
+}
+
+atomic check authorizeCardAccess(CardAccessRequest, CardAccessGrant, CardAccessRevocation) {
+    require(cardAccessGrant && !cardAccessRevocation &&
+        cardAccessGrant.partyId == cardAccessRequest.partyId &&
+        cardAccessGrant.channel == cardAccessRequest.channel &&
+        cardAccessGrant.deviceRef == cardAccessRequest.deviceRef &&
+        cardAccessGrant.validFrom <= cardAccessRequest.requestedOn &&
+        cardAccessRequest.requestedOn <= cardAccessGrant.validThrough, AccessRejection.ACCESS_NOT_ALLOWED);
+}
+
+Scenario grantCardAccess(CardAccessTerms, PartyReference, CardAccessGrant) {
+    validateAccessTerms;
+    findPartyReference by cardAccessTerms;
+    requireAccessParty;
+    findCardAccessGrant by cardAccessTerms;
+    requireNewAccessGrant;
+    prepareAccessGrant;
+    transaction { insertCardAccessGrant; }
+}
+
+Scenario revokeCardAccess(CardAccessLookup, CardAccessGrant, CardAccessRevocation) {
+    validateRevocationLookup;
+    findCardAccessGrant by cardAccessLookup;
+    requireAccessGrant;
+    findCardAccessRevocation by cardAccessLookup;
+    requireUnrevokedAccess;
+    prepareAccessRevocation;
+    transaction { insertCardAccessRevocation; }
+}
+
+readonly Scenario checkCardAccess(CardAccessRequest, CardAccessGrant, CardAccessRevocation) {
+    validateAccessRequest;
+    findCardAccessGrant by cardAccessRequest;
+    findCardAccessRevocation by cardAccessRequest;
+    authorizeCardAccess;
+}

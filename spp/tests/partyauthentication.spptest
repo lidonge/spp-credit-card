@@ -1,0 +1,74 @@
+domain partyauthentication;
+application cardplatform;
+
+fixture registeredAuthenticationParty {
+    request party.registerParty {
+        partyRegistration = { partyId = "P-AUTH"; kind = PERSON; contactRef = "CONTACT" }
+    }
+    expect accepted;
+}
+
+fixture verifiedPartyAssessment {
+    use registeredAuthenticationParty;
+    request evaluatePartyAuthentication {
+        authenticationInput = { assessmentRef = "AUTH-VERIFIED"; partyId = "P-AUTH"; channel = BRANCH; assessedOn = "2026-12-01"; evidenceRef = "STAFF-REVIEW"; evidenceMatched = true }
+    }
+    expect accepted;
+}
+
+test "Matched issuer evidence is retained with the registered party and channel" scenario viewPartyAuthentication {
+    use verifiedPartyAssessment;
+    request { partyAuthenticationAssessment = { assessmentRef = "AUTH-VERIFIED" } }
+    expect accepted;
+    expect reply.partyAuthenticationAssessment.verdict == VERIFIED;
+    expect reply.partyAuthenticationAssessment.partyId == "P-AUTH";
+    expect reply.partyAuthenticationAssessment.channel == BRANCH;
+    expect reply.partyAuthenticationAssessment.assessedOn == "2026-12-01";
+    expect reply.partyAuthenticationAssessment.evidenceRef == "STAFF-REVIEW";
+}
+
+test "Mismatch and absent match facts both record denied outcomes" scenario evaluatePartyAuthentication {
+    use registeredAuthenticationParty;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-MISMATCH"; partyId = "P-AUTH"; channel = DIGITAL; assessedOn = "2026-12-01"; evidenceRef = "DIGITAL-REVIEW"; evidenceMatched = false }
+    }
+    expect accepted;
+    expect PartyAuthenticationAssessment "AUTH-MISMATCH".verdict == DENIED;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-UNSET"; partyId = "P-AUTH"; channel = CONTACT_CENTER; assessedOn = "2026-12-01"; evidenceRef = "CALL-REVIEW" }
+    }
+    expect accepted;
+    expect PartyAuthenticationAssessment "AUTH-UNSET".verdict == DENIED;
+}
+
+test "A duplicate assessment reference preserves the first outcome" scenario evaluatePartyAuthentication {
+    use verifiedPartyAssessment;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-VERIFIED"; partyId = "P-AUTH"; channel = DIGITAL; assessedOn = "2026-12-02"; evidenceRef = "SECOND-REVIEW"; evidenceMatched = false }
+    }
+    expect rejected ASSESSMENT_EXISTS;
+    expect PartyAuthenticationAssessment "AUTH-VERIFIED".verdict == VERIFIED;
+    expect PartyAuthenticationAssessment "AUTH-VERIFIED".evidenceRef == "STAFF-REVIEW";
+}
+
+test "An assessment requires a registered party, evidence reference, channel and date" scenario evaluatePartyAuthentication {
+    use registeredAuthenticationParty;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-INVALID"; partyId = "UNKNOWN"; channel = BRANCH; assessedOn = "2026-12-01"; evidenceRef = "STAFF-REVIEW"; evidenceMatched = true }
+    }
+    expect rejected UNKNOWN_PARTY;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-INVALID"; partyId = "P-AUTH"; channel = BRANCH; assessedOn = "2026-12-01"; evidenceRef = " "; evidenceMatched = true }
+    }
+    expect rejected INVALID_AUTHENTICATION_INPUT;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-INVALID"; partyId = "P-AUTH"; assessedOn = "2026-12-01"; evidenceRef = "STAFF-REVIEW"; evidenceMatched = true }
+    }
+    expect rejected INVALID_AUTHENTICATION_INPUT;
+    request {
+        authenticationInput = { assessmentRef = "AUTH-INVALID"; partyId = "P-AUTH"; channel = BRANCH; evidenceRef = "STAFF-REVIEW"; evidenceMatched = true }
+    }
+    expect rejected INVALID_AUTHENTICATION_INPUT;
+    request viewPartyAuthentication { partyAuthenticationAssessment = { assessmentRef = "AUTH-INVALID" } }
+    expect rejected;
+}

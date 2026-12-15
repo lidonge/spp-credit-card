@@ -1,0 +1,85 @@
+domain cardrating;
+application cardplatform;
+
+fixture registeredRatingParty {
+    request party.registerParty {
+        partyRegistration = { partyId = "P-RATING"; kind = PERSON; contactRef = "CONTACT" }
+    }
+    expect accepted;
+}
+
+fixture existingCreditRating {
+    use registeredRatingParty;
+    request assessCustomerCredit {
+        creditRatingInput = { assessmentRef = "R-CURRENT"; partyId = "P-RATING"; assessedOn = "2026-12-01"; daysPastDue = 0; delinquentAtDays = 30 }
+    }
+    expect accepted;
+}
+
+test "Zero days yields a current rating and preserves the assessment facts" scenario viewCustomerCreditRating {
+    use existingCreditRating;
+    request { customerCreditRating = { assessmentRef = "R-CURRENT" } }
+    expect accepted;
+    expect reply.customerCreditRating.partyId == "P-RATING";
+    expect reply.customerCreditRating.assessedOn == "2026-12-01";
+    expect reply.customerCreditRating.daysPastDue == 0;
+    expect reply.customerCreditRating.delinquentAtDays == 30;
+    expect reply.customerCreditRating.band == CURRENT;
+}
+
+test "A positive age below the threshold is watch and the threshold is inclusive" scenario assessCustomerCredit {
+    use registeredRatingParty;
+    request {
+        creditRatingInput = { assessmentRef = "R-WATCH"; partyId = "P-RATING"; assessedOn = "2026-12-02"; daysPastDue = 29; delinquentAtDays = 30 }
+    }
+    expect accepted;
+    expect CustomerCreditRating "R-WATCH".band == WATCH;
+    request {
+        creditRatingInput = { assessmentRef = "R-DELINQUENT"; partyId = "P-RATING"; assessedOn = "2026-12-02"; daysPastDue = 30; delinquentAtDays = 30 }
+    }
+    expect accepted;
+    expect CustomerCreditRating "R-DELINQUENT".band == DELINQUENT;
+}
+
+test "A repeated assessment reference leaves the original rating intact" scenario assessCustomerCredit {
+    use existingCreditRating;
+    request {
+        creditRatingInput = { assessmentRef = "R-CURRENT"; partyId = "P-RATING"; assessedOn = "2026-12-02"; daysPastDue = 45; delinquentAtDays = 30 }
+    }
+    expect rejected RATING_EXISTS;
+    expect CustomerCreditRating "R-CURRENT".band == CURRENT;
+}
+
+test "Reject incomplete and invalid rating facts" scenario assessCustomerCredit {
+    use registeredRatingParty;
+    request {
+        creditRatingInput = { assessmentRef = "R-INVALID"; partyId = "P-RATING"; assessedOn = "2026-12-01"; delinquentAtDays = 30 }
+    }
+    expect rejected INVALID_RATING_INPUT;
+    request {
+        creditRatingInput = { assessmentRef = "R-INVALID"; partyId = "P-RATING"; assessedOn = "2026-12-01"; daysPastDue = -1; delinquentAtDays = 30 }
+    }
+    expect rejected INVALID_RATING_INPUT;
+    request {
+        creditRatingInput = { assessmentRef = "R-INVALID"; partyId = "P-RATING"; assessedOn = "2026-12-01"; daysPastDue = 0; delinquentAtDays = 0 }
+    }
+    expect rejected INVALID_RATING_INPUT;
+    request {
+        creditRatingInput = { assessmentRef = "R-INVALID"; partyId = "P-RATING"; daysPastDue = 0; delinquentAtDays = 30 }
+    }
+    expect rejected INVALID_RATING_INPUT;
+    request {
+        creditRatingInput = { assessmentRef = " "; partyId = "P-RATING"; assessedOn = "2026-12-01"; daysPastDue = 0; delinquentAtDays = 30 }
+    }
+    expect rejected INVALID_RATING_INPUT;
+}
+
+test "An unknown party cannot establish a retrievable rating" scenario assessCustomerCredit {
+    use registeredRatingParty;
+    request {
+        creditRatingInput = { assessmentRef = "R-UNKNOWN"; partyId = "MISSING"; assessedOn = "2026-12-01"; daysPastDue = 0; delinquentAtDays = 30 }
+    }
+    expect rejected UNKNOWN_PARTY;
+    request viewCustomerCreditRating { customerCreditRating = { assessmentRef = "R-UNKNOWN" } }
+    expect rejected;
+}

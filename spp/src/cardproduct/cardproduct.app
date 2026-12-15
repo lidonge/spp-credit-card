@@ -16,6 +16,9 @@ application cardplatform {
         deploy cardrewards;
         deploy cardautopay;
         deploy party;
+        deploy cardentitlement;
+        deploy partyauthentication;
+        deploy cardrating;
         deploy cardoffer;
         deploy cardeligibility;
         deploy cardfraudevaluation;
@@ -43,6 +46,9 @@ application cardplatform {
         deploy cardrewards;
         deploy cardautopay;
         deploy party;
+        deploy cardentitlement;
+        deploy partyauthentication;
+        deploy cardrating;
         deploy cardoffer;
         deploy cardeligibility;
         deploy cardfraudevaluation;
