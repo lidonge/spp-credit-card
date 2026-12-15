@@ -1,5 +1,5 @@
 # CI: identifier scan (when the private denylist secret is set) and the S++ build + native tests
-# against the public Basic SDK (lidonge/spp-basic main).
+# against the pinned public Basic SDK.
 name: ci
 
 on:
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lidonge/spp-basic
-          ref: main
+          ref: 17d7f5dc925054295ceb65f7b284f8ffc1c2cf06 # Typed take fields and renamed read keys
           path: spp-basic
       - uses: actions/setup-java@v4
         with:
