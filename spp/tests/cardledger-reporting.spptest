@@ -1,0 +1,69 @@
+domain cardledger;
+application cardplatform;
+
+fixture ledgerActivity {
+    given CardTransaction "START" { txnId = "START"; accountId = "A1"; postedOn = "2026-12-02"; kind = PURCHASE; status = POSTED; amount = 700 }
+    given CardTransaction "END" { txnId = "END"; accountId = "A1"; postedOn = "2026-12-04"; kind = MERCHANT_CREDIT; status = POSTED; amount = 250 }
+    given CardTransaction "BEFORE" { txnId = "BEFORE"; accountId = "A1"; postedOn = "2026-12-01"; kind = PURCHASE; status = POSTED; amount = 900 }
+    given CardTransaction "AFTER" { txnId = "AFTER"; accountId = "A1"; postedOn = "2026-12-05"; kind = MERCHANT_CREDIT; status = POSTED; amount = 200 }
+    given CardTransaction "OTHER" { txnId = "OTHER"; accountId = "A2"; postedOn = "2026-12-03"; kind = PURCHASE; status = POSTED; amount = 800 }
+    given CardTransaction "REVERSED" { txnId = "REVERSED"; accountId = "A1"; postedOn = "2026-12-03"; kind = PURCHASE; status = REVERSED; amount = 600 }
+    given CardTransaction "REJECTED" { txnId = "REJECTED"; accountId = "A1"; postedOn = "2026-12-03"; kind = PURCHASE; status = REJECTED; amount = 500 }
+    given CardTransaction "UNDATED" { txnId = "UNDATED"; accountId = "A1"; kind = PURCHASE; status = POSTED; amount = 300 }
+}
+
+test "The report includes both boundaries and only posted activity for the selected account" scenario reportTransactionPeriod {
+    use ledgerActivity;
+    request { transactionPeriod = { accountId = "A1"; fromDate = "2026-12-02"; throughDate = "2026-12-04" } }
+    expect accepted;
+    expect reply.transactionPeriodTotals.transactionCount == 2;
+    expect reply.transactionPeriodTotals.purchaseTotal == 700;
+    expect reply.transactionPeriodTotals.merchantCreditTotal == 250;
+}
+
+test "A report can cover a single posting day" scenario reportTransactionPeriod {
+    use ledgerActivity;
+    request { transactionPeriod = { accountId = "A1"; fromDate = "2026-12-04"; throughDate = "2026-12-04" } }
+    expect accepted;
+    expect reply.transactionPeriodTotals.transactionCount == 1;
+    expect reply.transactionPeriodTotals.purchaseTotal == 0;
+    expect reply.transactionPeriodTotals.merchantCreditTotal == 250;
+}
+
+test "A period with no posted activity has zero totals" scenario reportTransactionPeriod {
+    use ledgerActivity;
+    request { transactionPeriod = { accountId = "A1"; fromDate = "2026-12-03"; throughDate = "2026-12-03" } }
+    expect accepted;
+    expect reply.transactionPeriodTotals.transactionCount == 0;
+    expect reply.transactionPeriodTotals.purchaseTotal == 0;
+    expect reply.transactionPeriodTotals.merchantCreditTotal == 0;
+}
+
+test "Period totals can exceed the signed 64-bit range" scenario reportTransactionPeriod {
+    given CardTransaction "LARGE1" { txnId = "LARGE1"; accountId = "A1"; postedOn = "2026-12-02"; kind = PURCHASE; status = POSTED; amount = 6000000000000000000 }
+    given CardTransaction "LARGE2" { txnId = "LARGE2"; accountId = "A1"; postedOn = "2026-12-03"; kind = PURCHASE; status = POSTED; amount = 4000000000000000000 }
+    request { transactionPeriod = { accountId = "A1"; fromDate = "2026-12-02"; throughDate = "2026-12-03" } }
+    expect accepted;
+    expect reply.transactionPeriodTotals.transactionCount == 2;
+    expect reply.transactionPeriodTotals.purchaseTotal == 10000000000000000000;
+}
+
+test "A transaction report requires an account" scenario reportTransactionPeriod {
+    request { transactionPeriod = { fromDate = "2026-12-02"; throughDate = "2026-12-04" } }
+    expect rejected ACCOUNT_REQUIRED;
+}
+
+test "A transaction report requires a start date" scenario reportTransactionPeriod {
+    request { transactionPeriod = { accountId = "A1"; throughDate = "2026-12-04" } }
+    expect rejected INVALID_PERIOD;
+}
+
+test "A transaction report requires an end date" scenario reportTransactionPeriod {
+    request { transactionPeriod = { accountId = "A1"; fromDate = "2026-12-02" } }
+    expect rejected INVALID_PERIOD;
+}
+
+test "A transaction report rejects inverted dates" scenario reportTransactionPeriod {
+    request { transactionPeriod = { accountId = "A1"; fromDate = "2026-12-04"; throughDate = "2026-12-02" } }
+    expect rejected INVALID_PERIOD;
+}

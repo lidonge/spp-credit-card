@@ -40,6 +40,27 @@ fixture postedPurchase {
     expect accepted;
 }
 
+test "An operator posting appears in the account's transaction journal" scenario postTransaction {
+    use plainLine;
+    given CardTransaction "OTHER" { txnId = "OTHER"; accountId = "A2"; amount = 300 }
+    request {
+        cardTransaction = { txnId = "MANUAL"; accountId = "A1"; cardNumber = "4111110000000013"; source = "OPERATOR"; amount = 700; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect CardBalance "A1".cyclePurchase == 700;
+    request viewTransaction { cardTransaction = { txnId = "MANUAL" } }
+    expect accepted;
+    expect reply.cardTransaction.source == "OPERATOR";
+    expect reply.cardTransaction.status == POSTED;
+    request browseTransactions { cardTransaction = { accountId = "A1" } }
+    expect accepted;
+    expect reply.cardTransactions[0].txnId == "MANUAL";
+}
+
 test "An unmatched purchase is charged to open to buy and booked on the balance" scenario postTransaction {
     use plainLine;
     request {

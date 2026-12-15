@@ -17,7 +17,7 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 | BIAN service domain | S++ source and services | Coverage | Notes |
 | --- | --- | --- | --- |
 | Card Authorization | `spp/src/cardauth/model.spp`: authorize, setOverLimitConsent, expireHold, flagFraud; `spp/src/cardstandin/cardstandin.spp`: openStandInAllowance, authorizeStandIn | partial | Authorization, credit check, device check, recording and flagging of suspected fraud, and stand-in limits are built. PIN, CVV and 3-D Secure verification and fraud scoring exist only as typed adapter interfaces (see Adapter contracts below). |
-| Card Transaction Tracking | `spp/src/cardledger/model.spp`: postTransaction, postMerchantCredit, reverseTransaction, maintainTransactionType | partial | BIAN 14.0 publishes no operations for this domain yet, so the behaviour qualifier is taken from its 13.0 predecessor, Credit Card Position Keeping. Posting, merchant credit, reversal and type maintenance are built. Transaction list, view and manual add, and period reports, live in the converted CardDemo in spp-examples, not in this repository. |
+| Card Transaction Tracking | `spp/src/cardledger/model.spp`: postTransaction, postMerchantCredit, reverseTransaction, verifyDailyTransaction, maintainTransactionType, browseTransactions, viewTransaction; `spp/src/cardledger/reporting.spp`: reportTransactionPeriod | full | The issuer's transaction journal supports list, single-transaction lookup, operator posting through `postTransaction`, and account-level period totals. Reports count currently posted transactions and give separate purchase and merchant-credit totals for an inclusive posting-date range. |
 | Credit Card | `spp/src/cardaccount/model.spp`: openCardAccount, changeCreditLimit, changeAccountStatus, recordCreditLimitNotice; `spp/src/cardbilling/model.spp`: closeCycle, assessFee, settleDueDate, captureDailyBalance, configureBillingTerms; `spp/src/cardpayment/model.spp`: applyPayment, reversePayment, refundCreditBalance; `spp/src/cardsecured/cardsecured.spp`: assessOverdraftInterest; `spp/src/carddelinquency/model.spp`: reviewPenaltyApr | partial | Credit plan, interest, billing, fees, payment and repayment are built, including the penalty APR status and its six-monthly review. Not built: account reopening, the deferred-interest exception, minimum-payment warning figures, the same-day-each-month and non-business-day due date rules, and the APR increase limits beyond the penalty rate. |
 | Issued Device Administration | `spp/src/carddevice/model.spp`: issueCard, replaceCard, activateCard, correctCard | partial | Device assignment is built. PIN assignment exists only as a typed adapter interface. |
 | Issued Device Tracking | `spp/src/carddevice/model.spp`: reportCardStatus | partial | Internal notification of card status is built. Reporting status to a network or bureau exists only as a typed adapter interface. |
@@ -54,13 +54,13 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 
 ## Summary
 
-Of the 35 service domains listed, 18 have S++ implementation (7 full, 11 partial) and 17 are not covered: 7 are acquirer or network side and out of scope, and 10 are delegated to external systems through typed adapter interfaces or sit in the converted CardDemo outside this repository.
+Of the 35 service domains listed, 18 have S++ implementation (8 full, 10 partial) and 17 are not covered: 7 are acquirer or network side and out of scope, and 10 are delegated to external systems through typed adapter interfaces or sit in the converted CardDemo outside this repository.
 
 ## Notes
 
 * Paths are relative to the repository root. Adapter contracts (`spp/pro/src/cardadapters`) are a separate package that the Community build does not include; they declare interfaces only.
 * The service names in the second column are S++ scenarios (or, where marked, other services) in the cited file.
-* Card Transaction Tracking: BIAN 14.0 publishes no operations for it yet; the behaviour qualifier comes from the 13.0 file of its predecessor, Credit Card Position Keeping.
+* The Card Transaction Tracking assessment uses the Card Transaction Event behaviour qualifier from Credit Card Position Keeping in BIAN 13.0. The BIAN 14.0 OpenAPI file has an empty `paths` section. [BIAN 13.0 service landscape](https://bian.org/servicelandscape-13-0-0/object_22.html?object=40763) · [BIAN 14.0 OpenAPI](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CardTransactionTracking.yaml)
 
 See also the [coverage matrix](coverage-matrix.md) (behaviour qualifier level) and the [BIAN map](bian-map.md).
 
