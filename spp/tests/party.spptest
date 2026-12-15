@@ -1,0 +1,55 @@
+domain party;
+application cardplatform;
+
+fixture registeredParty {
+    request registerParty {
+        partyRegistration = { partyId = "P1"; kind = PERSON; contactRef = "CONTACT-1" }
+    }
+    expect accepted;
+}
+
+test "The directory returns the registered party" scenario viewParty {
+    use registeredParty;
+    request { partySelection = { partyId = "P1" } }
+    expect accepted;
+    expect reply.partyReference.kind == PERSON;
+    expect reply.partyReference.contactRef == "CONTACT-1";
+}
+
+test "Changing a contact reference preserves the party classification" scenario changePartyContact {
+    use registeredParty;
+    request { partyContactChange = { partyId = "P1"; contactRef = "CONTACT-2" } }
+    expect accepted;
+    request viewParty { partySelection = { partyId = "P1" } }
+    expect accepted;
+    expect reply.partyReference.kind == PERSON;
+    expect reply.partyReference.contactRef == "CONTACT-2";
+}
+
+test "Registration cannot overwrite an existing party" scenario registerParty {
+    use registeredParty;
+    request { partyRegistration = { partyId = "P1"; kind = ORGANIZATION; contactRef = "OTHER" } }
+    expect rejected PARTY_EXISTS;
+    expect PartyReference "P1".kind == PERSON;
+    expect PartyReference "P1".contactRef == "CONTACT-1";
+}
+
+test "Registering a party requires a key, kind and contact reference" scenario registerParty {
+    request { partyRegistration = { partyId = ""; kind = PERSON; contactRef = "C" } }
+    expect rejected PARTY_ID_REQUIRED;
+    request { partyRegistration = { partyId = "P1"; contactRef = "C" } }
+    expect rejected KIND_REQUIRED;
+    request { partyRegistration = { partyId = "P1"; kind = ORGANIZATION; contactRef = "" } }
+    expect rejected CONTACT_REF_REQUIRED;
+}
+
+test "An empty contact or unknown party cannot be updated" scenario changePartyContact {
+    use registeredParty;
+    request { partyContactChange = { partyId = "P1"; contactRef = "" } }
+    expect rejected CONTACT_REF_REQUIRED;
+    request { partyContactChange = { partyId = "UNKNOWN"; contactRef = "CONTACT-2" } }
+    expect rejected;
+    expect PartyReference "P1".contactRef == "CONTACT-1";
+    request viewParty { partySelection = { partyId = "UNKNOWN" } }
+    expect rejected;
+}

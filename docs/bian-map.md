@@ -20,7 +20,9 @@ Conventions used below:
 | S++ domain | BIAN SD | CR | Main BQs | Phase |
 | --- | --- | --- | --- | --- |
 | `cardproduct` | Product Directory, Product Design | ProductDirectoryEntry, ProductorServiceSpecification | Servicing, Production | P1 |
-| `party` | Party Reference Data Directory | PartyReferenceDataDirectoryEntry | Reference, Demographics | P1 |
+| `party` | Party Reference Data Directory | PartyReferenceDataDirectoryEntry | Issuer party and contact references | |
+| `cardoffer` | Customer Offer | CustomerOfferProcedure | Card offer and customer response | |
+| `cardeligibility` | Customer Product and Service Eligibility | CustomerEligibilityAssessment | Eligibility Check (relationship duration) | |
 | `cardaccount` | Credit Card | CreditCardFacility | CreditPlan, IssuedDevice | P1 |
 | `carddevice` | Issued Device Administration, Issued Device Tracking | IssuedDeviceAllocation, IssuedDeviceState | DeviceAssignment, InternalNotification | P1 / P3 |
 | `cardauth` | Card Authorization | CreditCardAuthorizationAssessment | Authorization, CreditCheck, DeviceCheck, FraudCheck, StandIn | P1 |
@@ -43,7 +45,9 @@ transfer between two domains is a local transfer.
 | --- | --- | --- | --- |
 | cardproduct | `registerCardProduct` (Scenario) | Product Directory / CR / Initiate | SD |
 | cardproduct | `resolvePricing` (calculate): APR, fees, grace days, minimum-payment rule for a segment | Product Directory / Servicing / Retrieve | CD CBACT04C disclosure groups |
-| party | `maintainCardholder` (Scenario) | Party Reference Data Directory / Reference / Update | CD COACTUPC |
+| party | `registerParty`, `changePartyContact`, `viewParty` (Scenario) | Party Reference Data Directory / CR / Register, Update, Retrieve | SD |
+| cardoffer | `proposeCardOffer`, `respondToCardOffer`, `viewCardOffer` (Scenario) | Customer Offer / CR / Initiate, record response, Retrieve | SD |
+| cardeligibility | `registerEligibilityPolicy`, `assessCardEligibility`, `viewEligibilityAssessment` (Scenario) | Customer Product and Service Eligibility / CR and Eligibility Check / configure issuer policy, Evaluate, Retrieve | SD |
 | cardaccount | `openCardAccount` (Scenario) | Credit Card / CR / Initiate | LR, SD |
 | cardaccount | `viewCardAccount`, `updateCardAccount` (Scenario) | Credit Card / CR / Retrieve, Update | CD COACTVWC, COACTUPC, COACCT01 |
 | cardaccount | `changeCreditLimit` (Scenario) | Credit Card / CreditPlan / Update | RZ §1026.9(c) |

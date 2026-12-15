@@ -1,0 +1,92 @@
+domain cardeligibility;
+application cardplatform;
+
+fixture tenurePolicy {
+    request registerEligibilityPolicy {
+        policyRegistration = { policyId = "GOLD-1"; productCode = "GOLD"; minimumRelationshipMonths = 6 }
+    }
+    expect accepted;
+}
+
+test "The minimum relationship duration is eligible and the result is retrievable" scenario assessCardEligibility {
+    use tenurePolicy;
+    request {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 6 }
+    }
+    expect accepted;
+    request viewEligibilityAssessment { assessmentSelection = { assessmentId = "E1" } }
+    expect accepted;
+    expect reply.eligibilityAssessment.outcome == ELIGIBLE;
+    expect reply.eligibilityAssessment.partyId == "P1";
+    expect reply.eligibilityAssessment.policyId == "GOLD-1";
+    expect reply.eligibilityAssessment.relationshipMonths == 6;
+}
+
+test "A shorter relationship produces a recorded negative assessment" scenario assessCardEligibility {
+    use tenurePolicy;
+    request {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 5 }
+    }
+    expect accepted;
+    expect EligibilityAssessment "E1".outcome == RELATIONSHIP_TOO_SHORT;
+}
+
+test "A zero-month policy accepts a new customer with explicitly zero tenure" scenario assessCardEligibility {
+    request registerEligibilityPolicy {
+        policyRegistration = { policyId = "BASIC-1"; productCode = "BASIC"; minimumRelationshipMonths = 0 }
+    }
+    expect accepted;
+    request {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "BASIC-1"; partyId = "P1"; relationshipMonths = 0 }
+    }
+    expect accepted;
+    expect EligibilityAssessment "E1".outcome == ELIGIBLE;
+}
+
+test "Policies and assessment identifiers preserve their original facts" scenario assessCardEligibility {
+    use tenurePolicy;
+    request {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 5 }
+    }
+    expect accepted;
+    request registerEligibilityPolicy {
+        policyRegistration = { policyId = "GOLD-1"; productCode = "GOLD"; minimumRelationshipMonths = 0 }
+    }
+    expect rejected POLICY_EXISTS;
+    expect EligibilityPolicy "GOLD-1".minimumRelationshipMonths == 6;
+    request {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P2"; relationshipMonths = 9 }
+    }
+    expect rejected ASSESSMENT_EXISTS;
+    expect EligibilityAssessment "E1".partyId == "P1";
+    expect EligibilityAssessment "E1".outcome == RELATIONSHIP_TOO_SHORT;
+}
+
+test "Policy registration requires identifiers and a nonnegative minimum" scenario registerEligibilityPolicy {
+    request { policyRegistration = { policyId = ""; productCode = "GOLD"; minimumRelationshipMonths = 6 } }
+    expect rejected POLICY_REQUIRED;
+    request { policyRegistration = { policyId = "GOLD-1"; productCode = ""; minimumRelationshipMonths = 6 } }
+    expect rejected PRODUCT_REQUIRED;
+    request { policyRegistration = { policyId = "GOLD-1"; productCode = "GOLD" } }
+    expect rejected MINIMUM_INVALID;
+    request { policyRegistration = { policyId = "GOLD-1"; productCode = "GOLD"; minimumRelationshipMonths = -1 } }
+    expect rejected MINIMUM_INVALID;
+}
+
+test "Missing or invalid assessment inputs cannot create a result" scenario assessCardEligibility {
+    use tenurePolicy;
+    request { eligibilityRequest = { assessmentId = ""; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 6 } }
+    expect rejected ASSESSMENT_REQUIRED;
+    request { eligibilityRequest = { assessmentId = "E1"; policyId = ""; partyId = "P1"; relationshipMonths = 6 } }
+    expect rejected POLICY_REQUIRED;
+    request { eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = ""; relationshipMonths = 6 } }
+    expect rejected PARTY_REQUIRED;
+    request { eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1" } }
+    expect rejected RELATIONSHIP_INVALID;
+    request { eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = -1 } }
+    expect rejected RELATIONSHIP_INVALID;
+    request { eligibilityRequest = { assessmentId = "E1"; policyId = "UNKNOWN"; partyId = "P1"; relationshipMonths = 6 } }
+    expect rejected;
+    request viewEligibilityAssessment { assessmentSelection = { assessmentId = "E1" } }
+    expect rejected;
+}

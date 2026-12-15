@@ -1,0 +1,99 @@
+domain cardoffer;
+
+Enum OfferDecision { ACCEPTED, DECLINED }
+Enum OfferRejection { OFFER_ID_REQUIRED, PARTY_REQUIRED, PRODUCT_REQUIRED, TERMS_REQUIRED, INVALID_WINDOW, OFFER_EXISTS, DECISION_REQUIRED, OUTSIDE_WINDOW, ALREADY_DECIDED }
+
+Entity CardOffer {
+    business("Issuer offer identifier") String offerId;
+    business("Issuer party reference") String partyId;
+    String productCode;
+    String termsRef;
+    Date offeredOn;
+    Date expiresOn;
+}
+
+Entity OfferResponse {
+    business("Issuer offer identifier") String offerId;
+    Date decidedOn;
+    OfferDecision decision;
+}
+
+Contract OfferProposal {
+    business("Issuer offer identifier") String offerId;
+    business("Issuer party reference") String partyId;
+    String productCode;
+    String termsRef;
+    Date offeredOn;
+    Date expiresOn;
+}
+
+Contract OfferReply {
+    business("Issuer offer identifier") String offerId;
+    Date decidedOn;
+    OfferDecision decision;
+}
+
+Contract OfferSelection {
+    business("Issuer offer identifier") String offerId;
+}
+
+take OfferProposal as CardOffer { mapsame; }
+take OfferReply as CardOffer { mapsame; }
+take OfferReply as OfferResponse { mapsame; }
+take OfferSelection as CardOffer { mapsame; }
+take OfferSelection as OfferResponse { mapsame; }
+
+atomic check validateProposal(OfferProposal) {
+    require(!offerProposal.offerId.isBlank, OfferRejection.OFFER_ID_REQUIRED);
+    require(!offerProposal.partyId.isBlank, OfferRejection.PARTY_REQUIRED);
+    require(!offerProposal.productCode.isBlank, OfferRejection.PRODUCT_REQUIRED);
+    require(!offerProposal.termsRef.isBlank, OfferRejection.TERMS_REQUIRED);
+    require(offerProposal.offeredOn != null && offerProposal.expiresOn != null
+        && offerProposal.expiresOn >= offerProposal.offeredOn, OfferRejection.INVALID_WINDOW);
+}
+
+atomic check requireNewOffer(CardOffer) {
+    require(!cardOffer, OfferRejection.OFFER_EXISTS);
+}
+
+atomic calculate prepareOffer(CardOffer, OfferProposal) {
+    cardOffer = offerProposal;
+}
+
+atomic check checkOfferReply(CardOffer, OfferReply) {
+    require(offerReply.decision != null, OfferRejection.DECISION_REQUIRED);
+    require(offerReply.decidedOn != null && offerReply.decidedOn >= cardOffer.offeredOn
+        && offerReply.decidedOn <= cardOffer.expiresOn, OfferRejection.OUTSIDE_WINDOW);
+}
+
+atomic check requireUndecided(OfferResponse) {
+    require(!offerResponse, OfferRejection.ALREADY_DECIDED);
+}
+
+atomic calculate prepareResponse(OfferResponse, OfferReply) {
+    offerResponse = offerReply;
+}
+
+Scenario proposeCardOffer(CardOffer, OfferProposal) {
+    validateProposal;
+    findCardOffer by offerProposal;
+    requireNewOffer;
+    prepareOffer;
+    transaction { insertCardOffer; }
+}
+
+Scenario respondToCardOffer(CardOffer, OfferResponse, OfferReply) {
+    findCardOffer by offerReply;
+    identify(cardOffer);
+    checkOfferReply;
+    findOfferResponse by offerReply;
+    requireUndecided;
+    prepareResponse;
+    transaction { insertOfferResponse; }
+}
+
+readonly Scenario viewCardOffer(CardOffer, OfferResponse, OfferSelection) {
+    findCardOffer by offerSelection;
+    identify(cardOffer);
+    findOfferResponse by offerSelection;
+}
