@@ -170,11 +170,13 @@ and that no bounded position went negative.
 | Product Directory (`ProductDirectoryEntry`) | Card product parameters: APRs per balance segment, fees, grace days, minimum-payment rule, hold expiry | CD CBACT04C (disclosure groups); SD | built | P1 |
 | Product Design (`ProductorServiceSpecification`) | Immutable product revisions, 45-day change notices and recorded cardholder rejection. Billing uses the active agreement revision. Increases require a completed first year and a fresh billing cycle with no protected balances | RZ §1026.9(c), §1026.55; SD | built (`cardproduct`) | P3 |
 | Sales Product Agreement (`SalesProductAgreement`) | Versioned agreement resource and billing terms, recorded opening disclosure delivery and cardholder acceptance, agreement retrieval | RZ §1026.6, §1026.58, §1026.60 | built for issuance and account servicing (`cardproduct`) | P3 |
-| Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Customer master referenced by the card account | CD CBCUS01C, COACTUPC (customer part) | translated | P1 |
+| Party Reference Data Directory (`PartyReferenceDataDirectoryEntry`) | Register and retrieve issuer party and contact references, and update a party's contact reference (`party`) | SD | built for issuer references | |
 | Correspondence (`CorrespondenceOperatingSession`) | Statement and outbound notices. Delinquency, terms and credit-limit notices expose structured facts and delivery evidence to correspondence | CD CBSTM03A, CBSTM03B; RZ §1026.9; SD | translated (statement) / built (notice facts) / design (rendering and delivery) | P2 / P3 |
 | Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | Accrual postings for card events, exact journal reversals, daily summary and as-of trial balance, live journal-to-account validation, network settlement control-account reconciliation and chargeback postings (claim, recovery from the network, write-off to chargeback loss) ([notes](p2-rewards-gl-clearing.md)) | FN `fineract-accounting` (journal-entry rules); SD | built (accrual) | P4 |
 | Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account (`cardautopay`): minimum, statement balance or fixed amount capped at the balance, once per statement, suspended after two returned payments; the plan feeds `cardpayment.applyPayment` | SD | built | P3 |
-| Customer Credit Rating, Credit Management, Customer Offer, Customer Product and Service Eligibility | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (typed interface `cardadapters.assessApplicant` returns eligibility and a proposed limit) | P5 |
+| Customer Credit Rating, Credit Management | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (typed interface `cardadapters.assessApplicant` returns eligibility and a proposed limit) | P5 |
+| Customer Offer (`CustomerOfferProcedure`) | Record an issuer card offer and its terms reference, accept or decline within the offer window, and retrieve the record (`cardoffer`) | SD | built for offer records and responses | |
+| Customer Product and Service Eligibility (`CustomerEligibilityAssessment`) | Configure a minimum relationship duration per policy, record an assessment and retrieve its result (`cardeligibility`) | SD | built for tenure-based card eligibility | |
 | Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (typed interfaces `cardadapters.scoreFraud` and `cardadapters.submitFraudCase`) | P5 |
 | Party Authentication, Customer Access Entitlement | Operator sign-on and user administration (back office) | CD COSGN00C, COUSR00C to COUSR03C, COADM01C, COMEN01C | translated (demo only) | P1 |
 
@@ -193,7 +195,7 @@ Acquiring Facility, Card Network Participant Facility.
 | CODATE01 | System clock service; platform |
 | PAUDBLOD, PAUDBUNL | IMS database load and unload; platform |
 
-## Summary
+## Original planning inventory
 
 | Status (first listed) | Rows |
 | --- | ---: |

@@ -1,0 +1,90 @@
+domain cardoffer;
+application cardplatform;
+
+fixture proposedOffer {
+    request proposeCardOffer {
+        offerProposal = {
+            offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "GOLD-REV-1";
+            offeredOn = "2026-12-01"; expiresOn = "2026-12-15"
+        }
+    }
+    expect accepted;
+}
+
+test "An offered product and its terms can be retrieved before a reply" scenario viewCardOffer {
+    use proposedOffer;
+    request { offerSelection = { offerId = "O1" } }
+    expect accepted;
+    expect reply.cardOffer.partyId == "P1";
+    expect reply.cardOffer.productCode == "GOLD";
+    expect reply.cardOffer.termsRef == "GOLD-REV-1";
+}
+
+test "Acceptance on the expiry date is stored and terminal" scenario respondToCardOffer {
+    use proposedOffer;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-12-15"; decision = ACCEPTED } }
+    expect accepted;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-12-15"; decision = DECLINED } }
+    expect rejected ALREADY_DECIDED;
+    request viewCardOffer { offerSelection = { offerId = "O1" } }
+    expect accepted;
+    expect reply.offerResponse.decision == ACCEPTED;
+    expect OfferResponse "O1".decidedOn == "2026-12-15";
+}
+
+test "A decline on the proposal date is recorded" scenario respondToCardOffer {
+    use proposedOffer;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-12-01"; decision = DECLINED } }
+    expect accepted;
+    expect OfferResponse "O1".decision == DECLINED;
+}
+
+test "Invalid replies leave the offer available for a valid reply" scenario respondToCardOffer {
+    use proposedOffer;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-11-30"; decision = ACCEPTED } }
+    expect rejected OUTSIDE_WINDOW;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-12-16"; decision = ACCEPTED } }
+    expect rejected OUTSIDE_WINDOW;
+    request { offerReply = { offerId = "O1"; decision = ACCEPTED } }
+    expect rejected OUTSIDE_WINDOW;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-12-08" } }
+    expect rejected DECISION_REQUIRED;
+    request { offerReply = { offerId = "O1"; decidedOn = "2026-12-08"; decision = ACCEPTED } }
+    expect accepted;
+}
+
+test "Offer proposals require complete references and a valid window" scenario proposeCardOffer {
+    request { offerProposal = { offerId = ""; partyId = "P1"; productCode = "GOLD"; termsRef = "REV-1" } }
+    expect rejected OFFER_ID_REQUIRED;
+    request { offerProposal = { offerId = "O1"; partyId = ""; productCode = "GOLD"; termsRef = "REV-1" } }
+    expect rejected PARTY_REQUIRED;
+    request { offerProposal = { offerId = "O1"; partyId = "P1"; productCode = ""; termsRef = "REV-1" } }
+    expect rejected PRODUCT_REQUIRED;
+    request { offerProposal = { offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "" } }
+    expect rejected TERMS_REQUIRED;
+    request { offerProposal = { offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "REV-1" } }
+    expect rejected INVALID_WINDOW;
+    request {
+        offerProposal = {
+            offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "REV-1";
+            offeredOn = "2026-12-15"; expiresOn = "2026-12-01"
+        }
+    }
+    expect rejected INVALID_WINDOW;
+}
+
+test "A duplicate proposal cannot replace the original and an unknown offer cannot be answered" scenario proposeCardOffer {
+    use proposedOffer;
+    request {
+        offerProposal = {
+            offerId = "O1"; partyId = "P2"; productCode = "BASIC"; termsRef = "BASIC-REV-2";
+            offeredOn = "2026-12-01"; expiresOn = "2026-12-31"
+        }
+    }
+    expect rejected OFFER_EXISTS;
+    expect CardOffer "O1".termsRef == "GOLD-REV-1";
+    request respondToCardOffer { offerReply = { offerId = "UNKNOWN"; decidedOn = "2026-12-10"; decision = ACCEPTED } }
+    expect rejected;
+    request viewCardOffer { offerSelection = { offerId = "UNKNOWN" } }
+    expect rejected;
+}

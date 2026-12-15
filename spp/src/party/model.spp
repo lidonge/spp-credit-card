@@ -1,0 +1,66 @@
+domain party;
+Enum PartyKind { PERSON, ORGANIZATION }
+Enum PartyRejection { PARTY_ID_REQUIRED, KIND_REQUIRED, CONTACT_REF_REQUIRED, PARTY_EXISTS }
+Entity PartyReference {
+    business("Issuer party reference") String partyId;
+    PartyKind kind;
+    String contactRef;
+}
+Contract PartyRegistration {
+    business("Issuer party reference") String partyId;
+    PartyKind kind;
+    String contactRef;
+}
+Contract PartySelection { business("Issuer party reference") String partyId; }
+Contract PartyContactChange {
+    business("Issuer party reference") String partyId;
+    String contactRef;
+}
+take PartySelection as PartyReference { mapsame; }
+take PartyRegistration as PartyReference { mapsame; }
+take PartyContactChange as PartyReference { mapsame; }
+
+atomic check validatePartyRegistration(PartyRegistration) {
+    require(!partyRegistration.partyId.isBlank, PartyRejection.PARTY_ID_REQUIRED);
+    require(partyRegistration.kind != null, PartyRejection.KIND_REQUIRED);
+    require(!partyRegistration.contactRef.isBlank, PartyRejection.CONTACT_REF_REQUIRED);
+}
+
+atomic check requireNewParty(PartyReference) {
+    require(!partyReference, PartyRejection.PARTY_EXISTS);
+}
+
+atomic calculate prepareParty(PartyReference, PartyRegistration) {
+    partyReference = partyRegistration;
+}
+
+atomic check validateContactChange(PartyContactChange) {
+    require(!partyContactChange.contactRef.isBlank, PartyRejection.CONTACT_REF_REQUIRED);
+}
+
+atomic calculate applyContactChange(PartyReference, PartyContactChange) {
+    partyReference.contactRef = partyContactChange.contactRef;
+}
+
+Scenario registerParty(PartyReference, PartyRegistration) {
+    validatePartyRegistration;
+    findPartyReference by partyRegistration;
+    requireNewParty;
+    prepareParty;
+    transaction { insertPartyReference; }
+}
+
+Scenario changePartyContact(PartyReference, PartyContactChange) {
+    validateContactChange;
+    transaction {
+        findPartyReference by partyContactChange;
+        identify(partyReference);
+        applyContactChange;
+        updatePartyReference;
+    }
+}
+
+readonly Scenario viewParty(PartyReference, PartySelection) {
+    findPartyReference by partySelection;
+    identify(partyReference);
+}

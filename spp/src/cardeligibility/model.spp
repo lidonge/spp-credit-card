@@ -1,0 +1,87 @@
+domain cardeligibility;
+Enum EligibilityOutcome { ELIGIBLE, RELATIONSHIP_TOO_SHORT }
+Enum EligibilityRejection { POLICY_REQUIRED, PRODUCT_REQUIRED, MINIMUM_INVALID, POLICY_EXISTS, ASSESSMENT_REQUIRED, PARTY_REQUIRED, RELATIONSHIP_INVALID, ASSESSMENT_EXISTS }
+Entity EligibilityPolicy {
+    business("Identifier of an immutable issuer eligibility policy") String policyId;
+    String productCode;
+    int minimumRelationshipMonths;
+}
+Entity EligibilityAssessment {
+    business("Issuer eligibility assessment identifier") String assessmentId;
+    business("Identifier of an immutable issuer eligibility policy") String policyId;
+    business("Issuer party reference") String partyId;
+    int relationshipMonths;
+    EligibilityOutcome outcome;
+}
+Contract PolicyRegistration {
+    business("Identifier of an immutable issuer eligibility policy") String policyId;
+    String productCode;
+    int? minimumRelationshipMonths;
+}
+Contract EligibilityRequest {
+    business("Issuer eligibility assessment identifier") String assessmentId;
+    business("Identifier of an immutable issuer eligibility policy") String policyId;
+    business("Issuer party reference") String partyId;
+    int? relationshipMonths;
+}
+Contract AssessmentSelection { business("Issuer eligibility assessment identifier") String assessmentId; }
+take PolicyRegistration as EligibilityPolicy { mapsame; }
+take EligibilityRequest as EligibilityPolicy { mapsame; }
+take EligibilityRequest as EligibilityAssessment { mapsame; }
+take AssessmentSelection as EligibilityAssessment { mapsame; }
+
+atomic check validatePolicy(PolicyRegistration) {
+    require(!policyRegistration.policyId.isBlank, EligibilityRejection.POLICY_REQUIRED);
+    require(!policyRegistration.productCode.isBlank, EligibilityRejection.PRODUCT_REQUIRED);
+    require(policyRegistration.minimumRelationshipMonths != null && policyRegistration.minimumRelationshipMonths >= 0,
+        EligibilityRejection.MINIMUM_INVALID);
+}
+
+atomic check requireNewPolicy(EligibilityPolicy) {
+    require(!eligibilityPolicy, EligibilityRejection.POLICY_EXISTS);
+}
+
+atomic calculate preparePolicy(EligibilityPolicy, PolicyRegistration) {
+    eligibilityPolicy = policyRegistration;
+}
+
+atomic check validateAssessment(EligibilityRequest) {
+    require(!eligibilityRequest.assessmentId.isBlank, EligibilityRejection.ASSESSMENT_REQUIRED);
+    require(!eligibilityRequest.policyId.isBlank, EligibilityRejection.POLICY_REQUIRED);
+    require(!eligibilityRequest.partyId.isBlank, EligibilityRejection.PARTY_REQUIRED);
+    require(eligibilityRequest.relationshipMonths != null && eligibilityRequest.relationshipMonths >= 0,
+        EligibilityRejection.RELATIONSHIP_INVALID);
+}
+
+atomic check requireNewAssessment(EligibilityAssessment) {
+    require(!eligibilityAssessment, EligibilityRejection.ASSESSMENT_EXISTS);
+}
+
+atomic calculate decideEligibility(EligibilityPolicy, EligibilityAssessment, EligibilityRequest) {
+    eligibilityAssessment = eligibilityRequest;
+    eligibilityAssessment.outcome = eligibilityAssessment.relationshipMonths >= eligibilityPolicy.minimumRelationshipMonths
+        ? EligibilityOutcome.ELIGIBLE : EligibilityOutcome.RELATIONSHIP_TOO_SHORT;
+}
+
+Scenario registerEligibilityPolicy(EligibilityPolicy, PolicyRegistration) {
+    validatePolicy;
+    findEligibilityPolicy by policyRegistration;
+    requireNewPolicy;
+    preparePolicy;
+    transaction { insertEligibilityPolicy; }
+}
+
+Scenario assessCardEligibility(EligibilityPolicy, EligibilityAssessment, EligibilityRequest) {
+    validateAssessment;
+    findEligibilityPolicy by eligibilityRequest;
+    identify(eligibilityPolicy);
+    findEligibilityAssessment by eligibilityRequest;
+    requireNewAssessment;
+    decideEligibility;
+    transaction { insertEligibilityAssessment; }
+}
+
+readonly Scenario viewEligibilityAssessment(EligibilityAssessment, AssessmentSelection) {
+    findEligibilityAssessment by assessmentSelection;
+    identify(eligibilityAssessment);
+}

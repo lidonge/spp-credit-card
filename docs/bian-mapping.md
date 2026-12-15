@@ -34,11 +34,11 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 | Payment Order Initiation | `spp/src/cardautopay/model.spp`: setupAutopay, cancelAutopay, planAutopay, recordAutopayOutcome | partial | One use case only: autopay for minimum, statement balance or a fixed amount. Its output feeds `cardpayment.applyPayment`. It is not a general payment order domain. |
 | Correspondence | `spp/src/cardbilling/model.spp`: statement data and statement date (closeCycle); `spp/src/carddelinquency/model.spp`: penalty notices and contact records | partial | Produces structured facts and delivery evidence for statements and notices. Rendering and delivery are not in this repository. |
 | Financial Accounting | `spp/src/cardgl/model.spp`: openGlAccount, maintainPostingRule, bookCardEvent, closeGlDay; `spp/src/cardgl/reconciliation.spp`: reverseCardEvent | partial | Accrual postings for card events, chargeback postings, daily summary, trial balance, journal reversal and reconciliation with the network settlement control account. A full general ledger, multi-currency and period-end close are not covered. |
-| Party Reference Data Directory | None in this repository | not covered | The customer master used by the card account comes from the converted CardDemo in spp-examples. |
+| [Party Reference Data Directory](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/PartyReferenceDataDirectory.yaml) | `spp/src/party/model.spp`: registerParty, changePartyContact, viewParty | partial | The issuer directory records a person or organization reference and an opaque contact reference. Contact details, demographics and identity verification remain outside this slice. |
 | Customer Credit Rating | `spp/pro/src/cardadapters/cardadapters.spp`: assessApplicant (typed interface) | not covered | Underwriting and the initial limit are left to the issuer's external systems; only the interface contract exists. |
 | Credit Management | `spp/pro/src/cardadapters/cardadapters.spp`: assessApplicant (typed interface) | not covered | As above. |
-| Customer Offer | None | not covered | No S++ implementation. |
-| Customer Product and Service Eligibility | `spp/pro/src/cardadapters/cardadapters.spp`: assessApplicant (typed interface) | not covered | The interface returns eligibility and a proposed limit; the decision is external. |
+| [Customer Offer](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CustomerOffer.yaml) | `spp/src/cardoffer/model.spp`: proposeCardOffer, respondToCardOffer, viewCardOffer | partial | Records issuer card offers with terms references and one acceptance or decline within the offer window. The caller supplies the party, product and terms references and the decision date. Underwriting, disclosure delivery and account opening are outside this slice. |
+| [Customer Product and Service Eligibility](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CustomerProductAndServiceEligibility.yaml) | `spp/src/cardeligibility/model.spp`: registerEligibilityPolicy, assessCardEligibility, viewEligibilityAssessment | partial | Evaluates and records card-product eligibility against an immutable issuer policy for minimum relationship duration. The caller supplies the tenure and party reference. Credit approval and other eligibility criteria are outside this slice. |
 | Fraud Evaluation | `spp/pro/src/cardadapters/cardadapters.spp`: scoreFraud (typed interface) | not covered | The scoring engine is external. |
 | Fraud Diagnosis | None | not covered | No S++ implementation. |
 | Fraud Resolution | `spp/pro/src/cardadapters/cardadapters.spp`: submitFraudCase (typed interface) | not covered | Fraud case handling is external. |
@@ -54,7 +54,7 @@ Coverage is judged by us, against the issuer-side credit card scope only (acquir
 
 ## Summary
 
-Of the 35 service domains listed, 18 have S++ implementation (8 full, 10 partial) and 17 are not covered: 7 are acquirer or network side and out of scope, and 10 are delegated to external systems through typed adapter interfaces or sit in the converted CardDemo outside this repository.
+Of the 35 service domains listed, 21 have S++ implementation (8 full, 13 partial). Of the 14 uncovered domains, 7 are acquirer or network side and 7 are issuer-side capabilities outside this platform or available only as adapter contracts or CardDemo scenarios.
 
 ## Notes
 

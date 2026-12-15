@@ -15,6 +15,9 @@ application cardplatform {
         deploy carddelinquency;
         deploy cardrewards;
         deploy cardautopay;
+        deploy party;
+        deploy cardoffer;
+        deploy cardeligibility;
         deploy cardsecured;
         deploy cardstandin;
         transactions {
@@ -36,6 +39,9 @@ application cardplatform {
         deploy carddelinquency;
         deploy cardrewards;
         deploy cardautopay;
+        deploy party;
+        deploy cardoffer;
+        deploy cardeligibility;
         transactions {
             mode: LOCAL;
             resource: cardDb;
