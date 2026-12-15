@@ -3,12 +3,12 @@
 Issuer-side capabilities of the S++ Open Credit Card Platform, per BIAN 14.0
 service domain, with the source each rule comes from and its status.
 
-BIAN names and behaviour qualifiers (BQ) are taken from the BIAN 14.0 OpenAPI
-files (`release14.0.0/apis-iso20022_ext-ddd/oas3` in
-[bian-official/public](https://github.com/bian-official/public)). In 14.0 the
-Card Transaction Tracking file has no operations yet, so its BQ is taken from
-the 13.0 file of its predecessor, Credit Card Position Keeping (control record
-`CreditCardPositionLog`, BQ `CardTransactionEvent`).
+BIAN names and behaviour qualifiers (BQ) are taken from the
+[BIAN 14.0 OpenAPI files](https://github.com/bian-official/public/tree/main/release14.0.0/semantic-apis/oas3%20/yamls).
+Card Transaction Tracking defines `CreditCardPositionLog` and
+`CardTransactionEvent` in 14.0. Its operation context comes from
+[Credit Card Position Keeping in 13.0](https://bian.org/servicelandscape-13-0-0/object_22.html?object=40763)
+because the 14.0 `paths` section is empty.
 
 ## Legend
 
@@ -77,7 +77,7 @@ and that no bounded position went negative.
 | StandIn | Stand-in limits when the issuer host is unavailable | SD | built (`cardstandin` purchase caps per transaction and per account/day, durable decisions by authorization identifier). External stand-in advice has a typed interface in `cardadapters`. | P5 |
 | Authentication | PIN, CVV, 3-D Secure verification | HSM / ACS | out (typed interface `cardadapters.verifyCardholder`, opaque credential references) | P5 |
 
-### Card Transaction Tracking (BIAN 13.0 CR `CreditCardPositionLog`, BQ `CardTransactionEvent`)
+### Card Transaction Tracking (CR `CreditCardPositionLog`, BQ `CardTransactionEvent`)
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
@@ -174,7 +174,8 @@ and that no bounded position went negative.
 | Correspondence (`CorrespondenceOperatingSession`) | Statement and outbound notices. Delinquency, terms and credit-limit notices expose structured facts and delivery evidence to correspondence | CD CBSTM03A, CBSTM03B; RZ §1026.9; SD | translated (statement) / built (notice facts) / design (rendering and delivery) | P2 / P3 |
 | Position Keeping (`FinancialPositionLog`), Financial Accounting (`FinancialBookingLog`) | Accrual postings for card events, exact journal reversals, daily summary and as-of trial balance, live journal-to-account validation, network settlement control-account reconciliation and chargeback postings (claim, recovery from the network, write-off to chargeback loss) ([notes](p2-rewards-gl-clearing.md)) | FN `fineract-accounting` (journal-entry rules); SD | built (accrual) | P4 |
 | Payment Order Initiation (`PaymentOrderInitiationTransaction`) | Autopay from a current account (`cardautopay`): minimum, statement balance or fixed amount capped at the balance, once per statement, suspended after two returned payments; the plan feeds `cardpayment.applyPayment` | SD | built | P3 |
-| Customer Credit Rating, Credit Management | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (typed interface `cardadapters.assessApplicant` returns eligibility and a proposed limit) | P5 |
+| Customer Credit Rating | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (typed interface `cardadapters.assessApplicant` returns eligibility and a proposed limit) | P5 |
+| Credit Management (`CreditPricingAssessment`) | Assess and override transaction pricing against bank-wide credit policy | [BIAN 14.0 OpenAPI](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CreditManagement.yaml) | out | |
 | Customer Offer (`CustomerOfferProcedure`) | Record an issuer card offer and its terms reference, accept or decline within the offer window, and retrieve the record (`cardoffer`) | SD | built for offer records and responses | |
 | Customer Product and Service Eligibility (`CustomerEligibilityAssessment`) | Configure a minimum relationship duration per policy, record an assessment and retrieve its result (`cardeligibility`) | SD | built for tenure-based card eligibility | |
 | Fraud Evaluation (`FraudEvaluationAssessment`) | Evaluate and retrieve a local issuer assessment for a stored card authorization using the reported-fraud flag and high-value cash rule | SD | built for the single-authorization subset of RuleSetsandDecisionTrees (`cardfraudevaluation`); external scoring remains an adapter contract | P5 |

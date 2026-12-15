@@ -26,7 +26,7 @@ Conventions used below:
 | `cardaccount` | Credit Card | CreditCardFacility | CreditPlan, IssuedDevice | P1 |
 | `carddevice` | Issued Device Administration, Issued Device Tracking | IssuedDeviceAllocation, IssuedDeviceState | DeviceAssignment, InternalNotification | P1 / P3 |
 | `cardauth` | Card Authorization | CreditCardAuthorizationAssessment | Authorization, CreditCheck, DeviceCheck, FraudCheck, StandIn | P1 |
-| `cardledger` | Card Transaction Tracking | CreditCardPositionLog (13.0) | CardTransactionEvent | P1 |
+| `cardledger` | Card Transaction Tracking | CreditCardPositionLog | CardTransactionEvent | P1 / P2 |
 | `cardbilling` | Credit Card; Correspondence | CreditCardFacility; CorrespondenceOperatingSession | Billing, Interest, Charge; Outbound | P2 / P3 |
 | `cardpayment` | Credit Card; Payment Order Initiation | CreditCardFacility; PaymentOrderInitiationTransaction | CardPayment, Repayment; OrderInitiation | P2 |
 | `carddispute` | Card Case | CardCaseProcedure | Resolution, Chargeback, Consolidation | P3 |
@@ -35,6 +35,9 @@ Conventions used below:
 | `cardautopay` | Payment Order Initiation | PaymentOrderInitiationTransaction | OrderInitiation | P3 |
 | `cardrewards` | Reward Points Account, Reward Points Awards and Redemption | RewardPointsLog, RewardPointsTransaction | Capture, Expiration; Award, Redemption | P4 |
 | `cardgl` | Financial Accounting | FinancialBookingLog | LedgerPosting | P4 |
+| `cardfraudevaluation` | Fraud Evaluation | FraudEvaluationAssessment | RuleSetsandDecisionTrees | P5 |
+| `cardfrauddiagnosis` | Fraud Diagnosis | FraudDiagnosisAnalysis | AnalystReview | P5 |
+| `cardfraudresolution` | Fraud Resolution | FraudResolutionProcedure | CaseResolution | P5 |
 
 All domains share one quantum store in the single-process deployment, so a
 transfer between two domains is a local transfer.
@@ -61,12 +64,16 @@ transfer between two domains is a local transfer.
 | cardauth | `flagFraud` (Scenario) | Card Authorization / FraudCheck / Update | CD COPAUS2C |
 | cardauth | `expireHolds` (Scenario, batch) | Card Authorization / Authorization / Control | CD CBPAUP0C |
 | cardauth | `listPendingAuthorizations` (Scenario) | Card Authorization / Authorization / Retrieve | CD COPAUS0C, COPAUS1C |
-| cardledger | `postTransaction` (Scenario) | Card Transaction Tracking / CardTransactionEvent / Initiate | CD CBTRN02C |
-| cardledger | `verifyDailyTransactions` (Scenario, batch) | Card Transaction Tracking / CardTransactionEvent / Evaluate | CD CBTRN01C |
+| cardledger | `postTransaction` (Scenario, including operator entry) | Card Transaction Tracking / CardTransactionEvent / Initiate | CD CBTRN02C, COTRN02C |
+| cardledger | `verifyDailyTransaction` (Scenario, called by the batch driver) | Card Transaction Tracking / CardTransactionEvent / Evaluate | CD CBTRN01C |
 | cardledger | `reverseTransaction` (Scenario) | Card Transaction Tracking / CardTransactionEvent / Control | FN reverse-replay; SD |
 | cardledger | `postMerchantCredit` (Scenario) | Card Transaction Tracking / CardTransactionEvent / Initiate | SD |
-| cardledger | `browseTransactions`, `viewTransaction`, `addTransaction` (Scenario) | Card Transaction Tracking / CardTransactionEvent / Retrieve, Initiate | CD COTRN00C, COTRN01C, COTRN02C |
-| cardledger | `maintainTransactionTypes` (Scenario) | Product Directory / Servicing / Update | CD COTRTLIC, COTRTUPC |
+| cardledger | `browseTransactions`, `viewTransaction` (Scenario) | Card Transaction Tracking / CardTransactionEvent / Retrieve | CD COTRN00C, COTRN01C |
+| cardledger | `reportTransactionPeriod` (Scenario) | Card Transaction Tracking / CardTransactionEvent / report posted totals by account and period | SD |
+| cardledger | `maintainTransactionType` (Scenario) | Card Transaction Tracking / CardTransactionEvent / maintain transaction types | CD COTRTLIC, COTRTUPC |
+| cardfraudevaluation | `evaluateCardFraud`, `viewFraudAssessment` (Scenario) | Fraud Evaluation / CR and RuleSetsandDecisionTrees / Evaluate, Retrieve | SD |
+| cardfrauddiagnosis | `recordFraudDiagnosis`, `viewFraudDiagnosis` (Scenario) | Fraud Diagnosis / AnalystReview / record and retrieve an analyst finding | SD |
+| cardfraudresolution | `openFraudCase`, `closeFraudCase`, `viewFraudCase` (Scenario) | Fraud Resolution / CR and CaseResolution / Initiate, record and retrieve a resolution | SD |
 | cardbilling | `closeCycle` (Scenario, batch) | Credit Card / Billing / Execute | CD CBSTM03A, CBSTM03B; RZ §1026.7 |
 | cardbilling | `accrueInterest` (Scenario, batch), `computeInterest` (calculate) | Credit Card / Interest / Execute | CD CBACT04C; RZ §1026.54, §1026.14 |
 | cardbilling | `computeMinimumPayment` (calculate) | Credit Card / Billing / Evaluate | SD; RZ §1026.7(b)(12) |
