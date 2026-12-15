@@ -1,0 +1,242 @@
+domain cardauth;
+application cardplatform;
+
+fixture authorizations {
+    given PendingAuthorization "AU-CASH" { authId = "AU-CASH"; amount = 50000; cash = true; authorizedOn = "2026-12-01" }
+    given PendingAuthorization "AU-PURCHASE" { authId = "AU-PURCHASE"; amount = 50000; cash = false; authorizedOn = "2026-12-01" }
+}
+
+fixture flaggedAssessment {
+    use authorizations;
+    request cardfraudevaluation.evaluateCardFraud {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+}
+
+fixture confirmedFinding {
+    use flaggedAssessment;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-02"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CONFIRMED }
+    }
+    expect accepted;
+}
+
+fixture openedCase {
+    use confirmedFinding;
+    request cardfraudresolution.openFraudCase {
+        fraudCaseOpening = { evaluationRef = "E1"; openedOn = "2026-12-02" }
+    }
+    expect accepted;
+}
+
+test "Cash at the threshold is flagged and the original assessment can be read" scenario cardfraudevaluation.evaluateCardFraud {
+    use flaggedAssessment;
+    request cardfraudevaluation.viewFraudAssessment { fraudAssessment = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.fraudAssessment.authId == "AU-CASH";
+    expect reply.fraudAssessment.signal == HIGH_VALUE_CASH;
+    expect reply.fraudAssessment.observedAmount == 50000;
+    expect reply.fraudAssessment.cashThreshold == 50000;
+    expect reply.fraudAssessment.evaluatedOn == "2026-12-01";
+}
+
+test "A reported authorization takes precedence over the high-value cash rule" scenario cardfraudevaluation.evaluateCardFraud {
+    use authorizations;
+    request flagFraud { pendingAuthorization = { authId = "AU-CASH" } }
+    expect accepted;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    expect FraudAssessment "E1".signal == REPORTED;
+}
+
+test "Purchases and cash below the threshold clear screening" scenario cardfraudevaluation.evaluateCardFraud {
+    use authorizations;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-PURCHASE"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    expect FraudAssessment "E1".signal == CLEAR;
+    request {
+        fraudScreening = { evaluationRef = "E2"; authId = "AU-CASH"; evaluatedOn = "2026-12-01"; cashThreshold = 50001 }
+    }
+    expect accepted;
+    expect FraudAssessment "E2".signal == CLEAR;
+}
+
+test "An evaluation requires both references and a positive threshold" scenario cardfraudevaluation.evaluateCardFraud {
+    request { fraudScreening = { authId = "AU-CASH"; cashThreshold = 50000 } }
+    expect rejected EVALUATION_REFERENCE_REQUIRED;
+    request { fraudScreening = { evaluationRef = "E1"; cashThreshold = 50000 } }
+    expect rejected AUTH_REFERENCE_REQUIRED;
+    request { fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; cashThreshold = 0 } }
+    expect rejected INVALID_CASH_THRESHOLD;
+}
+
+test "Reject absent authorizations and evaluation dates before authorization" scenario cardfraudevaluation.evaluateCardFraud {
+    use authorizations;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "MISSING"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect rejected AUTHORIZATION_NOT_FOUND;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; evaluatedOn = "2026-11-30"; cashThreshold = 50000 }
+    }
+    expect rejected INVALID_EVALUATION_DATE;
+    request { fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; cashThreshold = 50000 } }
+    expect rejected INVALID_EVALUATION_DATE;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+}
+
+test "Reuse of an evaluation reference leaves the first result intact" scenario cardfraudevaluation.evaluateCardFraud {
+    use flaggedAssessment;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-PURCHASE"; evaluatedOn = "2026-12-02"; cashThreshold = 1000 }
+    }
+    expect rejected EVALUATION_EXISTS;
+    expect FraudAssessment "E1".authId == "AU-CASH";
+    expect FraudAssessment "E1".signal == HIGH_VALUE_CASH;
+}
+
+test "A later screening can record a new fraud signal without changing the first assessment" scenario cardfraudevaluation.evaluateCardFraud {
+    use authorizations;
+    request {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-PURCHASE"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    request flagFraud { pendingAuthorization = { authId = "AU-PURCHASE" } }
+    expect accepted;
+    request {
+        fraudScreening = { evaluationRef = "E2"; authId = "AU-PURCHASE"; evaluatedOn = "2026-12-02"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    expect FraudAssessment "E1".signal == CLEAR;
+    expect FraudAssessment "E2".signal == REPORTED;
+}
+
+test "The analyst finding retains its first verdict and evidence" scenario cardfraudevaluation.evaluateCardFraud {
+    use confirmedFinding;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-03"; analystRef = "SECOND"; evidenceRef = "OTHER"; verdict = CLEARED }
+    }
+    expect rejected DIAGNOSIS_EXISTS;
+    request cardfrauddiagnosis.viewFraudDiagnosis { fraudFinding = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.fraudFinding.verdict == CONFIRMED;
+    expect reply.fraudFinding.analystRef == "ANALYST";
+    expect reply.fraudFinding.evidenceRef == "EVIDENCE";
+    expect reply.fraudFinding.reviewedOn == "2026-12-02";
+}
+
+test "Diagnosis requires review evidence and a verdict" scenario cardfraudevaluation.evaluateCardFraud {
+    use flaggedAssessment;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-01"; analystRef = "ANALYST"; verdict = CONFIRMED }
+    }
+    expect rejected REVIEW_EVIDENCE_REQUIRED;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-01"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE" }
+    }
+    expect rejected REVIEW_EVIDENCE_REQUIRED;
+}
+
+test "Diagnosis requires a matching flagged evaluation and a review on or after it" scenario cardfraudevaluation.evaluateCardFraud {
+    use flaggedAssessment;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "MISSING"; reviewedOn = "2026-12-01"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CONFIRMED }
+    }
+    expect rejected ASSESSMENT_NOT_FOUND;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-11-30"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CONFIRMED }
+    }
+    expect rejected INVALID_REVIEW_DATE;
+    request {
+        fraudScreening = { evaluationRef = "E2"; authId = "AU-PURCHASE"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E2"; reviewedOn = "2026-12-01"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CONFIRMED }
+    }
+    expect rejected NO_FRAUD_SIGNAL;
+}
+
+test "A cleared finding cannot open a fraud case" scenario cardfraudevaluation.evaluateCardFraud {
+    use flaggedAssessment;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-01"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CLEARED }
+    }
+    expect accepted;
+    request cardfraudresolution.openFraudCase {
+        fraudCaseOpening = { evaluationRef = "E1"; openedOn = "2026-12-01" }
+    }
+    expect rejected FRAUD_NOT_CONFIRMED;
+}
+
+test "An existing confirmed finding and a valid opening date are required" scenario cardfraudevaluation.evaluateCardFraud {
+    use confirmedFinding;
+    request cardfraudresolution.openFraudCase {
+        fraudCaseOpening = { evaluationRef = "MISSING"; openedOn = "2026-12-02" }
+    }
+    expect rejected DIAGNOSIS_NOT_FOUND;
+    request cardfraudresolution.openFraudCase {
+        fraudCaseOpening = { evaluationRef = "E1"; openedOn = "2026-12-01" }
+    }
+    expect rejected INVALID_OPEN_DATE;
+    request cardfraudresolution.openFraudCase {
+        fraudCaseOpening = { evaluationRef = "E1"; openedOn = "2026-12-02" }
+    }
+    expect accepted;
+    request cardfraudresolution.openFraudCase {
+        fraudCaseOpening = { evaluationRef = "E1"; openedOn = "2026-12-03" }
+    }
+    expect rejected FRAUD_CASE_EXISTS;
+    expect IssuerFraudCase "E1".openedOn == "2026-12-02";
+}
+
+test "An open case can record and retrieve one containment action" scenario cardfraudevaluation.evaluateCardFraud {
+    use openedCase;
+    request cardfraudresolution.viewFraudCase { issuerFraudCase = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.issuerFraudCase.openedOn == "2026-12-02";
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-02"; action = CARD_SECURED; actionRef = "CONTAINMENT-1" }
+    }
+    expect accepted;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-03"; action = REFERRED_TO_CARD_CASE; actionRef = "OTHER" }
+    }
+    expect rejected CASE_ALREADY_CLOSED;
+    request cardfraudresolution.viewFraudCase { issuerFraudCase = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.issuerFraudCase.openedOn == "2026-12-02";
+    expect reply.fraudCaseClosure.closedOn == "2026-12-02";
+    expect reply.fraudCaseClosure.action == CARD_SECURED;
+    expect reply.fraudCaseClosure.actionRef == "CONTAINMENT-1";
+}
+
+test "Closing requires an opened case, dated action and evidence" scenario cardfraudevaluation.evaluateCardFraud {
+    use openedCase;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "MISSING"; closedOn = "2026-12-03"; action = CARD_SECURED; actionRef = "CONTAINMENT-1" }
+    }
+    expect rejected FRAUD_CASE_NOT_FOUND;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-03"; action = CARD_SECURED }
+    }
+    expect rejected ACTION_EVIDENCE_REQUIRED;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-01"; action = REFERRED_TO_CARD_CASE; actionRef = "REFERRAL-1" }
+    }
+    expect rejected INVALID_CLOSE_DATE;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-03"; action = REFERRED_TO_CARD_CASE; actionRef = "REFERRAL-1" }
+    }
+    expect accepted;
+    expect FraudCaseClosure "E1".action == REFERRED_TO_CARD_CASE;
+    expect FraudCaseClosure "E1".actionRef == "REFERRAL-1";
+}

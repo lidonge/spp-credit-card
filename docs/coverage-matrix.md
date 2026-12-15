@@ -177,7 +177,9 @@ and that no bounded position went negative.
 | Customer Credit Rating, Credit Management | Underwriting and the initial limit; ability-to-pay check | RZ §1026.51; bureau | out (typed interface `cardadapters.assessApplicant` returns eligibility and a proposed limit) | P5 |
 | Customer Offer (`CustomerOfferProcedure`) | Record an issuer card offer and its terms reference, accept or decline within the offer window, and retrieve the record (`cardoffer`) | SD | built for offer records and responses | |
 | Customer Product and Service Eligibility (`CustomerEligibilityAssessment`) | Configure a minimum relationship duration per policy, record an assessment and retrieve its result (`cardeligibility`) | SD | built for tenure-based card eligibility | |
-| Fraud Evaluation, Fraud Diagnosis, Fraud Resolution | Fraud scoring and fraud cases | external | out (typed interfaces `cardadapters.scoreFraud` and `cardadapters.submitFraudCase`) | P5 |
+| Fraud Evaluation (`FraudEvaluationAssessment`) | Evaluate and retrieve a local issuer assessment for a stored card authorization using the reported-fraud flag and high-value cash rule | SD | built for the single-authorization subset of RuleSetsandDecisionTrees (`cardfraudevaluation`); external scoring remains an adapter contract | P5 |
+| Fraud Diagnosis (`FraudDiagnosisAnalysis`) | Record and retrieve an analyst's confirmed or cleared finding for an evaluation with a fraud signal | SD | built for the issuer analyst's finding (`cardfrauddiagnosis`); wider analysis models are out of scope | P5 |
+| Fraud Resolution (`FraudResolutionProcedure`) | Open a case for a confirmed finding and record or retrieve the issuer's evidenced containment or Card Case referral | SD | built for this issuer case lifecycle (`cardfraudresolution`); external case exchange remains an adapter contract | P5 |
 | Party Authentication, Customer Access Entitlement | Operator sign-on and user administration (back office) | CD COSGN00C, COUSR00C to COUSR03C, COADM01C, COMEN01C | translated (demo only) | P1 |
 
 ### Out of scope (acquirer side and network operation)

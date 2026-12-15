@@ -18,6 +18,9 @@ application cardplatform {
         deploy party;
         deploy cardoffer;
         deploy cardeligibility;
+        deploy cardfraudevaluation;
+        deploy cardfrauddiagnosis;
+        deploy cardfraudresolution;
         deploy cardsecured;
         deploy cardstandin;
         transactions {
@@ -42,6 +45,9 @@ application cardplatform {
         deploy party;
         deploy cardoffer;
         deploy cardeligibility;
+        deploy cardfraudevaluation;
+        deploy cardfrauddiagnosis;
+        deploy cardfraudresolution;
         transactions {
             mode: LOCAL;
             resource: cardDb;

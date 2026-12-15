@@ -1,0 +1,67 @@
+domain cardfrauddiagnosis;
+
+Enum FraudSignal { CLEAR, REPORTED, HIGH_VALUE_CASH }
+Enum FraudVerdict { CONFIRMED, CLEARED }
+Enum DiagnosisRejection { ASSESSMENT_NOT_FOUND, NO_FRAUD_SIGNAL, DIAGNOSIS_EXISTS, REVIEW_EVIDENCE_REQUIRED, INVALID_REVIEW_DATE }
+
+Reference FraudAssessment from cardfraudevaluation.FraudAssessment {
+    String evaluationRef;
+    Date evaluatedOn;
+    FraudSignal signal;
+}
+
+Entity FraudFinding {
+    String evaluationRef;
+    Date reviewedOn;
+    String analystRef;
+    String evidenceRef;
+    FraudVerdict verdict;
+}
+
+Contract FraudReview {
+    String evaluationRef;
+    Date reviewedOn;
+    String analystRef;
+    String evidenceRef;
+    FraudVerdict verdict;
+}
+
+take FraudReview as FraudAssessment { mapsame; }
+take FraudReview as FraudFinding { mapsame; }
+
+atomic check checkEvidence(FraudReview) {
+    require(fraudReview.evaluationRef != BLANK && fraudReview.analystRef != BLANK
+        && fraudReview.evidenceRef != BLANK && fraudReview.verdict != null, DiagnosisRejection.REVIEW_EVIDENCE_REQUIRED);
+}
+
+atomic check checkReviewable(FraudAssessment, FraudReview) {
+    require(fraudAssessment, DiagnosisRejection.ASSESSMENT_NOT_FOUND);
+    require(fraudAssessment.signal != FraudSignal.CLEAR, DiagnosisRejection.NO_FRAUD_SIGNAL);
+    require(fraudReview.reviewedOn != null && fraudReview.reviewedOn >= fraudAssessment.evaluatedOn,
+        DiagnosisRejection.INVALID_REVIEW_DATE);
+}
+
+atomic check checkFindingAbsent(FraudFinding) {
+    require(!fraudFinding, DiagnosisRejection.DIAGNOSIS_EXISTS);
+}
+
+atomic calculate prepareFinding(FraudReview, FraudFinding) {
+    fraudFinding = fraudReview;
+}
+
+Scenario recordFraudDiagnosis(FraudReview, FraudAssessment, FraudFinding) {
+    checkEvidence;
+    findFraudAssessment by fraudReview;
+    checkReviewable;
+    findFraudFinding by fraudReview;
+    checkFindingAbsent;
+    prepareFinding;
+    transaction {
+        insertFraudFinding;
+    }
+}
+
+readonly Scenario viewFraudDiagnosis(FraudFinding) {
+    findFraudFinding;
+    identify(fraudFinding);
+}
