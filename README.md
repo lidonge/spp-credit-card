@@ -65,8 +65,8 @@ or when starting a container: `docker run ... postgres:16 -c max_locks_per_trans
   earlier Credit Card Position Keeping service domain.
 * **Rule sources**:
   * [AWS CardDemo](https://github.com/aws-samples/aws-mainframe-modernization-carddemo)
-    (Apache-2.0), already translated to S++ with 0 differences on 2,693
-    differential cases; see
+    (Apache-2.0), already translated to S++: 44 programs, 3,558 differential
+    cases, 0 differences; see
     [spp-examples/demos/carddemo](https://github.com/lidonge/spp-examples/tree/main/demos/carddemo).
   * [Apache Fineract](https://github.com/apache/fineract) (Apache-2.0):
     repayment allocation, reversal and charge-off concepts.
