@@ -84,9 +84,9 @@ and that no bounded position went negative.
 | CardTransactionEvent | Post a cleared transaction: card and account validation, over-limit and expiry rejects, balance and cycle totals | CD CBTRN02C | built | P1 |
 | CardTransactionEvent | Daily transaction file verification against card and account | CD CBTRN01C | built | P1 |
 | CardTransactionEvent | Match a posting to its authorization; release or adjust the hold | SD | built | P1 |
-| CardTransactionEvent | Transaction journal: list, view, manual add | CD COTRN00C, COTRN01C, COTRN02C | translated | P1 |
+| CardTransactionEvent | Transaction journal: list, view, manual add | CD COTRN00C, COTRN01C, COTRN02C | built (`browseTransactions`, `viewTransaction`, operator input to `postTransaction`) | P1 |
 | CardTransactionEvent | Transaction types and categories maintenance | CD COTRTLIC, COTRTUPC | built | P1 |
-| CardTransactionEvent | Transaction reports by period | CD CBTRN03C, CORPT00C | translated | P2 |
+| CardTransactionEvent | Account-level period report of posted transaction counts and purchase and merchant-credit totals | SD | built (`reportTransactionPeriod`) | P2 |
 | CardTransactionEvent | Reverse a posted transaction (exact reverse transfers) and re-run later allocations | FN `ReprocessLoanTransactionsService`, `LoanRepaymentChargebackCommandHandler`; SD | built (cardledger and cardpayment): reverse the original legs and replay later allocations in receipt order | P2 |
 | CardTransactionEvent | Merchant credit (refund) | SD | built (cardledger): open then billed principal in the selected segment, with surplus to the cardholder credit balance | P2 |
 

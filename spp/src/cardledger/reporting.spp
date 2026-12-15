@@ -1,0 +1,29 @@
+domain cardledger;
+
+Enum PeriodReportRejection { ACCOUNT_REQUIRED, INVALID_PERIOD }
+
+Contract TransactionPeriod {
+    business("Card account number") String accountId;
+    Date fromDate;
+    Date throughDate;
+}
+
+Contract TransactionPeriodTotals {
+    long transactionCount;
+    decimal(38,0) purchaseTotal;
+    decimal(38,0) merchantCreditTotal;
+}
+
+atomic check checkTransactionPeriod(TransactionPeriod) {
+    require(transactionPeriod.accountId != null && transactionPeriod.accountId != BLANK, PeriodReportRejection.ACCOUNT_REQUIRED);
+    require(transactionPeriod.fromDate != null && transactionPeriod.throughDate != null
+        && transactionPeriod.fromDate <= transactionPeriod.throughDate,
+        PeriodReportRejection.INVALID_PERIOD);
+}
+
+atomic query summarizeTransactionPeriod(TransactionPeriod, TransactionPeriodTotals);
+
+readonly Scenario reportTransactionPeriod(TransactionPeriod, TransactionPeriodTotals) {
+    checkTransactionPeriod;
+    summarizeTransactionPeriod;
+}

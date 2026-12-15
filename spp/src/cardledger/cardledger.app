@@ -42,5 +42,6 @@ scope {
     local(in requestContext, out responseContext) {
         repository cardTransactionArray where (accountId == cardTransaction.accountId) using records findTransactionsOfAccount;
         repository transactionTypeArray using records findAllTransactionTypes;
+        query transactionPeriodTotals using mybatis "mappers/cardledger.xml#transactionPeriodTotals" summarizeTransactionPeriod;
     }
 }
