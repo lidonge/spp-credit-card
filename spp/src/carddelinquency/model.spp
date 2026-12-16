@@ -593,24 +593,40 @@ Scenario chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLos
     checkWritable;
     findCollectionPlan by delinquencyState;
     planChargeOff;
-    transaction {
-        if (collectionPlan && collectionPlan.status == PlanStatus.ACTIVE) {
-            defaultPlan;
+    if (collectionPlan && collectionPlan.status == PlanStatus.ACTIVE) {
+        defaultPlan;
+        transaction {
             updateCollectionPlan;
+            insertChargeOffRecord;
+            updateDelinquencyState;
+            writeOff bounds {
+                cardBalance.billedPurchase: [0, null];
+                cardBalance.billedCash: [0, null];
+                cardBalance.billedTransfer: [0, null];
+                cardBalance.billedPromo: [0, null];
+                cardBalance.interest: [0, null];
+                cardBalance.fees: [0, null];
+                cardLine.used: [0, null];
+                cardLine.available: [0, null];
+                issuerPool.unassigned: [null, null];
+            };
         }
-        insertChargeOffRecord;
-        updateDelinquencyState;
-        writeOff bounds {
-            cardBalance.billedPurchase: [0, null];
-            cardBalance.billedCash: [0, null];
-            cardBalance.billedTransfer: [0, null];
-            cardBalance.billedPromo: [0, null];
-            cardBalance.interest: [0, null];
-            cardBalance.fees: [0, null];
-            cardLine.used: [0, null];
-            cardLine.available: [0, null];
-            issuerPool.unassigned: [null, null];
-        };
+    } else {
+        transaction {
+            insertChargeOffRecord;
+            updateDelinquencyState;
+            writeOff bounds {
+                cardBalance.billedPurchase: [0, null];
+                cardBalance.billedCash: [0, null];
+                cardBalance.billedTransfer: [0, null];
+                cardBalance.billedPromo: [0, null];
+                cardBalance.interest: [0, null];
+                cardBalance.fees: [0, null];
+                cardLine.used: [0, null];
+                cardLine.available: [0, null];
+                issuerPool.unassigned: [null, null];
+            };
+        }
     }
 }
 
