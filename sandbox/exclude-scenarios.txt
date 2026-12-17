@@ -1,0 +1,2 @@
+# Scenarios NOT exposed over REST in the public sandbox (one name per line, optionally "domain/name").
+# Empty by default: the sandbox exposes every scenario; the list is the knob for hiding bulk or batch runs.
