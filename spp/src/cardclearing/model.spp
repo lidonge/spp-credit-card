@@ -72,6 +72,8 @@ Reference PendingAuthorization from cardauth.PendingAuthorization {
 Role NetworkSettlement;
 // Owner: cardpayment. Funds received from cardholders and not yet swept to the issuer funding account.
 Role PaymentClearing;
+// Owner: carddelinquency. Cash recovered after charge-off (recovered), held until it is swept to the funding account.
+Role ChargeOffLoss;
 // Owner: carddispute. The credit confirmed to cardholders and claimed from the network by chargeback (networkRecoverable).
 Role DisputeSuspense;
 
@@ -121,7 +123,8 @@ take SettlementRecord as NetworkClearing { mapsame; }
 // Sweep of cash received into the issuer funding account. One record per sweep, unique by sweepId.
 Entity SweepRecord {
     business("Sweep identifier, unique") String sweepId;
-    business("Payment clearing position swept") String clearingId;
+    business("Payment clearing position swept, blank for a recovery sweep") String clearingId;
+    business("Loss book whose recovered cash is swept, blank for a payment sweep") String lossId;
     business("Issuer funding account credited") String fundId;
     business("Amount swept, minor units") long amount;
 }
@@ -132,6 +135,7 @@ Contract SweepMove {
 
 take SweepRecord as PaymentClearing { mapsame; }
 take SweepRecord as IssuerFunding { mapsame; }
+take SweepRecord as ChargeOffLoss { mapsame; }
 
 // The network's answer to chargebacks raised by carddispute: it credits the issuer (RECOVERED, the receivable becomes
 // part of what the network owes, settled in cash by settleWithNetwork) or the issuer gives the claim up (WRITTEN_OFF,
@@ -395,6 +399,16 @@ atomic calculate prepareSweep(SweepRecord, SweepMove) {
     sweepMove.amount = sweepRecord.amount;
 }
 
+atomic check checkRecoveriesSweepable(SweepRecord, ChargeOffLoss) {
+    require(sweepRecord.amount <= chargeOffLoss.recovered, RejectionCode.AMOUNT_ABOVE_SWEEPABLE);
+}
+
+// Recovery sweep: cash recovered after charge-off enters the issuer funding account, so the recovery has a money
+// counterpart (the loss book moved total -> recovered when the cash came in).
+quantum update sweepRecoveries(ChargeOffLoss, IssuerFunding, SweepMove) {
+    chargeOffLoss.recovered -> issuerFunding.position : sweepMove.amount;
+}
+
 // Payment sweep: cardholder funds held in the payment clearing position move to the issuer funding account.
 quantum update sweepPayments(PaymentClearing, IssuerFunding, SweepMove) {
     paymentClearing.position -> issuerFunding.position : sweepMove.amount;
@@ -521,6 +535,25 @@ Scenario sweepPaymentClearing(SweepRecord, PaymentClearing, IssuerFunding, Sweep
         insertSweepRecord;
         sweepPayments bounds {
             paymentClearing.position: [0, null];
+            issuerFunding.position: [null, null];
+        };
+    }
+}
+
+Scenario sweepRecoveredCash(SweepRecord, ChargeOffLoss, IssuerFunding, SweepMove) {
+    checkSweepInput;
+    findSweepRecord;
+    checkSweepAbsent;
+    findChargeOffLoss by sweepRecord;
+    identify(chargeOffLoss);
+    findIssuerFunding by sweepRecord;
+    identify(issuerFunding);
+    checkRecoveriesSweepable;
+    prepareSweep;
+    transaction {
+        insertSweepRecord;
+        sweepRecoveries bounds {
+            chargeOffLoss.recovered: [0, null];
             issuerFunding.position: [null, null];
         };
     }

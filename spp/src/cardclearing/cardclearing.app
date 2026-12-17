@@ -19,6 +19,11 @@ play PaymentClearing by cardpayment.PaymentClearing {
     position = position;
 }
 
+play ChargeOffLoss by carddelinquency.ChargeOffLoss {
+    lossId = lossId;
+    recovered = recovered;
+}
+
 play DisputeSuspense by carddispute.DisputeSuspense {
     suspenseId = suspenseId;
     networkRecoverable = networkRecoverable;

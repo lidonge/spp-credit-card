@@ -498,3 +498,34 @@ test "A sweep above the funds received, a repeated one or a bad one is rejected"
     expect PaymentClearing "MAIN".position == 20000;
     expect IssuerFunding "F1".position == 10000;
 }
+
+// F8: a recovery after charge-off moves the loss book total -> recovered when the cash comes in; the recovery sweep
+// then moves that cash into the issuer funding account, so it ends in a money position.
+fixture recoveredCash {
+    use networkOnly;
+    given ChargeOffLoss "LOSS" { lossId = "LOSS"; total = 32000; recovered = 10000; openedOn = "2026-01-01" };
+    fake carddelinquency.findChargeOffLoss returns { lossId = "LOSS"; total = 32000; recovered = 10000 }
+}
+
+test "Recovered cash is swept from the loss book into the issuer funding account" scenario sweepRecoveredCash {
+    use recoveredCash;
+    request { sweepRecord = { sweepId = "RW1"; lossId = "LOSS"; fundId = "F1"; amount = 10000 } }
+    expect accepted;
+    expect transfer ChargeOffLoss "LOSS".recovered -> IssuerFunding "F1".position : 10000;
+    expect ChargeOffLoss "LOSS".recovered == 0;
+    expect ChargeOffLoss "LOSS".total == 32000;
+    expect IssuerFunding "F1".position == 10000;
+}
+
+test "A recovery sweep above the recovered cash or repeated is rejected" scenario sweepRecoveredCash {
+    use recoveredCash;
+    request { sweepRecord = { sweepId = "RW1"; lossId = "LOSS"; fundId = "F1"; amount = 10001 } }
+    expect rejected AMOUNT_ABOVE_SWEEPABLE;
+    expect ChargeOffLoss "LOSS".recovered == 10000;
+    request { sweepRecord = { sweepId = "RW2"; lossId = "LOSS"; fundId = "F1"; amount = 4000 } }
+    expect accepted;
+    request { sweepRecord = { sweepId = "RW2"; lossId = "LOSS"; fundId = "F1"; amount = 1 } }
+    expect rejected SWEEP_EXISTS;
+    expect ChargeOffLoss "LOSS".recovered == 6000;
+    expect IssuerFunding "F1".position == 4000;
+}

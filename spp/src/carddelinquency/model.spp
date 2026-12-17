@@ -103,7 +103,7 @@ Reference Payment from cardpayment.Payment {
 Entity ChargeOffLoss {
     business("Loss book identifier") String lossId;
     business("Written off and not yet recovered") quantum long total;
-    business("Recovered after charge-off") quantum long recovered;
+    business("Cash recovered after charge-off, held until cardclearing sweeps it to the issuer funding account") quantum long recovered;
     Date openedOn;
 }
 
