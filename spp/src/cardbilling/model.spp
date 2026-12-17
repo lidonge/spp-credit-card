@@ -287,6 +287,13 @@ Contract MinimumPayment {
     long minimumDue;
 }
 
+Contract CycleBuckets {
+    business("Open-cycle amounts the close moves to the statement buckets") long purchase;
+    long cash;
+    long transfer;
+    long promo;
+}
+
 atomic check checkOpeningInput(BillingAccount) {
     require(billingAccount.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
     require(billingAccount.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
@@ -688,12 +695,19 @@ quantum update postFee(FeeIncome, CardBalance, CardLine, FeeRequest) {
     cardLine.available -> cardLine.used : feeRequest.feeAmount;
 }
 
-// Cycle close: each open-cycle bucket moves whole to its statement bucket.
-quantum update billBuckets(CardBalance) {
-    cardBalance.cyclePurchase -> cardBalance.billedPurchase : cardBalance.cyclePurchase;
-    cardBalance.cycleCash -> cardBalance.billedCash : cardBalance.cycleCash;
-    cardBalance.cycleTransfer -> cardBalance.billedTransfer : cardBalance.cycleTransfer;
-    cardBalance.cyclePromo -> cardBalance.billedPromo : cardBalance.cyclePromo;
+// Cycle close: each open-cycle bucket moves whole to its statement bucket (amounts captured before the update).
+atomic calculate captureBuckets(CardBalance, CycleBuckets) {
+    cycleBuckets.purchase = cardBalance.cyclePurchase;
+    cycleBuckets.cash = cardBalance.cycleCash;
+    cycleBuckets.transfer = cardBalance.cycleTransfer;
+    cycleBuckets.promo = cardBalance.cyclePromo;
+}
+
+quantum update billBuckets(CardBalance, CycleBuckets) {
+    cardBalance.cyclePurchase -> cardBalance.billedPurchase : cycleBuckets.purchase;
+    cardBalance.cycleCash -> cardBalance.billedCash : cycleBuckets.cash;
+    cardBalance.cycleTransfer -> cardBalance.billedTransfer : cycleBuckets.transfer;
+    cardBalance.cyclePromo -> cardBalance.billedPromo : cycleBuckets.promo;
 }
 
 Scenario configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
@@ -760,7 +774,7 @@ Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCaptu
 }
 
 Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
-        MinimumPayment, CardAgreement, DelinquencyState) {
+        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;
@@ -783,6 +797,7 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
     checkActivityReconciles;
     buildStatement;
     rollCycle;
+    captureBuckets;
     transaction {
         postInterest bounds {
             interestIncome.total: [null, null];

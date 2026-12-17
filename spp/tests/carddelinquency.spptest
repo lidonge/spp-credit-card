@@ -416,11 +416,15 @@ test "A ledger that disagrees with the credit line blocks the charge-off" scenar
 }
 
 test "Cash advance and transfer buckets are written off with the purchases" scenario chargeOff {
-    use eligible;
-    given CardBalance "A1" { accountId = "A1"; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 };
-    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 }
+    use writeOffBooks;
+    given DelinquencyState "A7" { accountId = "A7"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGE_OFF_ELIGIBLE; penaltyStatus = ACTIVE;
+        chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 4 };
+    given CardLine "A7" { accountId = "A7"; available = 8000; held = 0; used = 42000 };
+    given CardBalance "A7" { accountId = "A7"; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 };
+    fake cardaccount.findCardLine returns { accountId = "A7"; available = 8000; held = 0; used = 42000 }
+    fake cardledger.findCardBalance returns { accountId = "A7"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 }
     request {
-        delinquencyState = { accountId = "A1" };
+        delinquencyState = { accountId = "A7" };
         chargeOffRun = { chargedOffOn = "2026-12-10" };
         issuerPool = { poolId = "POOL" };
         chargeOffLoss = { lossId = "LOSS" }
@@ -428,8 +432,8 @@ test "Cash advance and transfer buckets are written off with the purchases" scen
     expect accepted;
     expect reply.chargeOffRecord.principal == 40000;
     expect ChargeOffLoss "LOSS".total == 42000;
-    expect CardBalance "A1".billedCash == 0;
-    expect CardBalance "A1".billedTransfer == 0;
+    expect CardBalance "A7".billedCash == 0;
+    expect CardBalance "A7".billedTransfer == 0;
 }
 
 test "The loss book is opened once" scenario openChargeOffLoss {

@@ -234,6 +234,11 @@ Contract ChargeOffRun {
     business("Day the account is charged off") Date chargedOffOn;
     long unusedLine;
     long overLimitDeficit;
+    business("Billed buckets and line in use moved whole to the loss book and the pool, minor units") long purchase;
+    long cash;
+    long transfer;
+    long promo;
+    long used;
 }
 
 Contract RecoveryRequest {
@@ -465,6 +470,11 @@ atomic check checkWritable(CardLine, CardBalance) {
 atomic calculate planChargeOff(DelinquencyState, CardBalance, CardLine, ChargeOffRecord, ChargeOffRun, ChargeOffLoss) {
     chargeOffRun.unusedLine = max(0, cardLine.available);
     chargeOffRun.overLimitDeficit = max(0, 0 - cardLine.available);
+    chargeOffRun.purchase = cardBalance.billedPurchase;
+    chargeOffRun.cash = cardBalance.billedCash;
+    chargeOffRun.transfer = cardBalance.billedTransfer;
+    chargeOffRun.promo = cardBalance.billedPromo;
+    chargeOffRun.used = cardLine.used;
     chargeOffRecord.accountId = delinquencyState.accountId;
     chargeOffRecord.chargedOffOn = chargeOffRun.chargedOffOn;
     chargeOffRecord.lossId = chargeOffLoss.lossId;
@@ -511,14 +521,14 @@ atomic calculate stampLoss(ChargeOffLoss, LossOpening) {
 
 // Charge-off in one update: every billed bucket, whole, to the loss book; the line in use and the open to buy go back to
 // the issuer pool (the account is left with a zero limit).
-quantum update writeOff(ChargeOffLoss, CardBalance, CardLine, IssuerPool, ChargeOffRun) {
-    cardBalance.billedPurchase -> chargeOffLoss.total : cardBalance.billedPurchase;
-    cardBalance.billedCash -> chargeOffLoss.total : cardBalance.billedCash;
-    cardBalance.billedTransfer -> chargeOffLoss.total : cardBalance.billedTransfer;
-    cardBalance.billedPromo -> chargeOffLoss.total : cardBalance.billedPromo;
-    cardBalance.interest -> chargeOffLoss.total : cardBalance.interest;
-    cardBalance.fees -> chargeOffLoss.total : cardBalance.fees;
-    cardLine.used -> issuerPool.unassigned : cardLine.used;
+quantum update writeOff(ChargeOffLoss, CardBalance, CardLine, IssuerPool, ChargeOffRun, ChargeOffRecord) {
+    cardBalance.billedPurchase -> chargeOffLoss.total : chargeOffRun.purchase;
+    cardBalance.billedCash -> chargeOffLoss.total : chargeOffRun.cash;
+    cardBalance.billedTransfer -> chargeOffLoss.total : chargeOffRun.transfer;
+    cardBalance.billedPromo -> chargeOffLoss.total : chargeOffRun.promo;
+    cardBalance.interest -> chargeOffLoss.total : chargeOffRecord.interest;
+    cardBalance.fees -> chargeOffLoss.total : chargeOffRecord.fees;
+    cardLine.used -> issuerPool.unassigned : chargeOffRun.used;
     cardLine.available -> issuerPool.unassigned : chargeOffRun.unusedLine;
     issuerPool.unassigned -> cardLine.available : chargeOffRun.overLimitDeficit;
 }
