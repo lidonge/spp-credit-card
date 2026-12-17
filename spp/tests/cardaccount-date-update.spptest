@@ -50,6 +50,7 @@ test "Activate, freeze, unfreeze and close an account" scenario changeAccountSta
     expect accepted;
     request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = ACTIVE } }
     expect accepted;
+    fake cardledger.findCardBalance returns { accountId = "A1"; creditBalance = 0 }
     request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
     expect accepted;
     expect transfer CardLine "A1".available -> IssuerPool "POOL".unassigned : 500000;

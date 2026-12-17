@@ -21,7 +21,8 @@ Enum RejectionCode {
     LIMIT_CHANGE_DATE_INVALID,
     LIMIT_NOTICE_EXISTS,
     LIMIT_NOTICE_DELIVERY_REQUIRED,
-    LIMIT_NOTICE_WRONG_REDUCTION
+    LIMIT_NOTICE_WRONG_REDUCTION,
+    CREDIT_BALANCE_OUTSTANDING
 }
 
 Entity CardAccount {
@@ -68,6 +69,10 @@ Entity CardLine {
 }
 
 take CardAccount as CardLine { mapsame; }
+
+// The balance buckets (cardledger) are played in the APP: closing reads the cardholder's credit balance.
+Role CardBalance;
+take CardAccount as CardBalance { mapsame; }
 
 Entity IssuerPool {
     business("Issuer credit pool the lines are drawn from") String poolId;
@@ -181,6 +186,12 @@ atomic check checkStatusChange(CardAccount, CardLine, StatusChange) {
     if (statusChange.target == AccountStatus.CLOSED) {
         require(cardLine.held == 0 && cardLine.used == 0, RejectionCode.BALANCE_OUTSTANDING);
     }
+}
+
+// An overpayment still owed to the cardholder (credit balance below zero) blocks the close; the issuer refunds it
+// first with cardpayment.refundCreditBalance (1026.11), then closes. An account without a ledger position reads 0.
+atomic check checkNoCreditBalance(CardBalance) {
+    require(cardBalance.creditBalance == 0, RejectionCode.CREDIT_BALANCE_OUTSTANDING);
 }
 
 atomic calculate applyStatusChange(CardAccount, StatusChange, CardLine, LineMove) {
@@ -297,13 +308,17 @@ Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
     }
 }
 
-Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement, LineMove) {
+Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement, LineMove, CardBalance) {
     findCardAccount;
     identify(cardAccount);
     findCardLine by cardAccount;
     findIssuerPool;
     identify(issuerPool);
     checkStatusChange;
+    if (statusChange.target == AccountStatus.CLOSED) {
+        findCardBalance by cardAccount;
+        checkNoCreditBalance;
+    }
     if (statusChange.target == AccountStatus.ACTIVE && cardAccount.status == AccountStatus.PENDING
         && cardAccount.openingRevisionNo > 0) {
         findCardAgreement by cardAccount;

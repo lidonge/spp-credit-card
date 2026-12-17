@@ -107,6 +107,27 @@ test "An account with a balance cannot be closed" scenario changeAccountStatus {
     expect rejected BALANCE_OUTSTANDING;
 }
 
+// F13: an overpayment still owed to the cardholder blocks the close; once it is refunded the account closes.
+test "An account with a credit balance cannot be closed until it is refunded" scenario changeAccountStatus {
+    use issuerPool;
+    given CardAccount "A9" {
+        accountId = "A9"; customerId = "C9"; productCode = "GOLD"; groupId = "G1"; status = ACTIVE;
+        openedOn = "2026-01-01"; expiresOn = "2030-01-01"; creditLimit = 1000; cashLimit = 0
+    };
+    given CardLine "A9" { accountId = "A9"; available = 1000; held = 0; used = 0 };
+    given CardBalance "A9" { accountId = "A9"; creditBalance = -2500 };
+    fake cardledger.findCardBalance returns { accountId = "A9"; creditBalance = -2500 }
+    request { cardAccount = { accountId = "A9" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
+    expect rejected CREDIT_BALANCE_OUTSTANDING;
+    expect CardAccount "A9".status == ACTIVE;
+    expect CardLine "A9".available == 1000;
+    fake cardledger.findCardBalance returns { accountId = "A9"; creditBalance = 0 }
+    request { cardAccount = { accountId = "A9" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
+    expect accepted;
+    expect CardAccount "A9".status == CLOSED;
+    expect CardLine "A9".available == 0;
+}
+
 test "An account can be read back" scenario viewCardAccount {
     use goldAccount;
     request { cardAccount = { accountId = "A1" } }

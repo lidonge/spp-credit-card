@@ -9,6 +9,11 @@ header responseContext {
     String status(Default = "OK");
 }
 
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    creditBalance = creditBalance;
+}
+
 tables entities {
     table CREDIT_LIMIT_NOTICE(CreditLimitNotice) {
         primarykey(CreditLimitNotice.accountId, CreditLimitNotice.reductionOn);
