@@ -12,9 +12,13 @@ header responseContext {
 play CardBalance by cardledger.CardBalance {
     accountId = accountId;
     billedPurchase = billedPurchase;
+    billedCash = billedCash;
+    billedTransfer = billedTransfer;
+    billedPromo = billedPromo;
     cyclePurchase = cyclePurchase;
     interest = interest;
     fees = fees;
+    creditBalance = creditBalance;
 }
 
 play CardLine by cardaccount.CardLine {

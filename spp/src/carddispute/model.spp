@@ -47,6 +47,7 @@ Role InterestIncome;
 Role FeeIncome;
 
 Enum TxnStatus { POSTED, REVERSED, REJECTED }
+Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
 
 Reference CardTransaction from cardledger.CardTransaction {
     business("Transaction identifier") String txnId;
@@ -54,6 +55,7 @@ Reference CardTransaction from cardledger.CardTransaction {
     long amount;
     TxnStatus status;
     TxnKind kind;
+    BalanceSegment segment;
     Date postedOn;
 }
 
@@ -81,6 +83,9 @@ Entity DisputeCase {
     business("Fees already billed on the disputed amount when the notice arrived") long relatedFees;
     business("Cardholder liability for unauthorized use, kept on the account") long cardholderLiability;
     business("Amount moved to the dispute suspense as provisional credit") long provisionalAmount;
+    business("Balance segment of the disputed transaction; the provisional credit and a re-debit use it") BalanceSegment segment;
+    business("Part of the provisional credit taken from the billed balance of the segment") long fromBilled;
+    business("Part of the provisional credit given as a credit balance: the disputed charge was already repaid") long toCreditBalance;
     Date acknowledgeBy;
     Date resolveBy;
 }
@@ -202,6 +207,23 @@ atomic calculate planLiability(DisputeCase, DisputeState, LiabilityTerms) {
     disputeState.chargebackRaised = false;
 }
 
+// 1026.13(d)(1): the provisional credit leaves the segment the disputed transaction lives in (purchase, cash, balance
+// transfer, promotional). What the cardholder has already repaid of it is no longer billed: that part becomes a
+// credit balance instead of overdrawing the bucket.
+atomic calculate planProvisional(DisputeCase, CardTransaction, CardBalance) {
+    disputeCase.segment = cardTransaction.segment == null ? BalanceSegment.PURCHASE : cardTransaction.segment;
+    long billed = cardBalance.billedPurchase;
+    if (disputeCase.segment == BalanceSegment.CASH) {
+        billed = cardBalance.billedCash;
+    } else if (disputeCase.segment == BalanceSegment.BALANCE_TRANSFER) {
+        billed = cardBalance.billedTransfer;
+    } else if (disputeCase.segment == BalanceSegment.PROMOTIONAL) {
+        billed = cardBalance.billedPromo;
+    }
+    disputeCase.fromBilled = min(disputeCase.provisionalAmount, max(billed, 0));
+    disputeCase.toCreditBalance = disputeCase.provisionalAmount - disputeCase.fromBilled;
+}
+
 atomic check checkAcknowledgeable(DisputeCase, DisputeState, Acknowledgement) {
     require(disputeState.status == DisputeStatus.OPEN, RejectionCode.DISPUTE_NOT_OPEN);
     require(acknowledgement.acknowledgedOn >= disputeCase.noticeReceivedOn, RejectionCode.ACKNOWLEDGED_BEFORE_NOTICE);
@@ -235,6 +257,9 @@ atomic check checkResolvable(DisputeCase, DisputeState, Resolution) {
 // the principal first; the forfeited part is not collected and the issuer absorbs it.
 // A confirmed credit W also gives back the finance charges and fees billed on the disputed amount, pro rata W / P.
 atomic calculate planResolution(DisputeCase, DisputeState, Resolution) {
+    if (disputeCase.segment == null) {
+        disputeCase.segment = BalanceSegment.PURCHASE;
+    }
     resolution.upheld = disputeCase.provisionalAmount - resolution.creditedAmount;
     resolution.daysOpen = (resolution.resolvedOn - disputeCase.noticeReceivedOn) / 1 day;
     resolution.financeCharge = resolution.upheld * resolution.aprBps * resolution.daysOpen / 3650000;
@@ -287,20 +312,28 @@ atomic calculate stampSuspense(DisputeSuspense, Opening) {
     disputeSuspense.openedOn = opening.openedOn;
 }
 
-// Provisional credit: the disputed principal leaves the billed balance for the suspense, so it is not due, not in the
-// minimum payment and earns no interest while the case is open (1026.13(d)(1)); the credit line is given back.
+// Provisional credit: the disputed principal leaves the billed balance of its segment for the suspense, so it is not
+// due, not in the minimum payment and earns no interest while the case is open (1026.13(d)(1)); the credit line is
+// given back for it. A part already repaid is credited to the cardholder's credit balance (no line to give back).
 quantum update holdProvisional(DisputeCase, DisputeSuspense, CardBalance, CardLine) {
-    cardBalance.billedPurchase -> disputeSuspense.position : disputeCase.provisionalAmount;
-    cardLine.used -> cardLine.available : disputeCase.provisionalAmount;
+    cardBalance.billedPurchase -> disputeSuspense.position : disputeCase.segment == BalanceSegment.PURCHASE ? disputeCase.fromBilled : 0;
+    cardBalance.billedCash -> disputeSuspense.position : disputeCase.segment == BalanceSegment.CASH ? disputeCase.fromBilled : 0;
+    cardBalance.billedTransfer -> disputeSuspense.position : disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? disputeCase.fromBilled : 0;
+    cardBalance.billedPromo -> disputeSuspense.position : disputeCase.segment == BalanceSegment.PROMOTIONAL ? disputeCase.fromBilled : 0;
+    cardBalance.creditBalance -> disputeSuspense.position : disputeCase.toCreditBalance;
+    cardLine.used -> cardLine.available : disputeCase.fromBilled;
 }
 
 // Resolution, every leg of 1026.13(e) and (g) at once. The provisional credit leaves the suspense for the network
 // (chargeback), the issuer's loss or back to the billed balance (re-debit); related interest and fees given back go
 // to the income books, the finance charge on the re-debit comes from them; the credit line follows the balance.
-quantum update settleDispute(Resolution, DisputeSuspense, CardBalance, CardLine, InterestIncome, FeeIncome) {
+quantum update settleDispute(DisputeCase, Resolution, DisputeSuspense, CardBalance, CardLine, InterestIncome, FeeIncome) {
     disputeSuspense.position -> disputeSuspense.networkRecoverable : resolution.toNetwork;
     disputeSuspense.position -> disputeSuspense.absorbed : resolution.absorbed;
-    disputeSuspense.position -> cardBalance.billedPurchase : resolution.reDebit;
+    disputeSuspense.position -> cardBalance.billedPurchase : disputeCase.segment == BalanceSegment.PURCHASE ? resolution.reDebit : 0;
+    disputeSuspense.position -> cardBalance.billedCash : disputeCase.segment == BalanceSegment.CASH ? resolution.reDebit : 0;
+    disputeSuspense.position -> cardBalance.billedTransfer : disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? resolution.reDebit : 0;
+    disputeSuspense.position -> cardBalance.billedPromo : disputeCase.segment == BalanceSegment.PROMOTIONAL ? resolution.reDebit : 0;
     interestIncome.total -> cardBalance.interest : resolution.chargeToBill;
     cardBalance.interest -> interestIncome.total : resolution.creditedInterest;
     cardBalance.fees -> feeIncome.total : resolution.creditedFees;
@@ -332,11 +365,16 @@ Scenario openDispute(DisputeCase, DisputeState, CardTransaction, DisputeSuspense
     identify(cardLine);
     planDeadlines;
     planLiability;
+    planProvisional;
     transaction {
         insertDisputeCase;
         insertDisputeState;
         holdProvisional bounds {
             cardBalance.billedPurchase: [0, null];
+            cardBalance.billedCash: [0, null];
+            cardBalance.billedTransfer: [0, null];
+            cardBalance.billedPromo: [0, null];
+            cardBalance.creditBalance: [null, 0];
             cardLine.used: [0, null];
         };
     }

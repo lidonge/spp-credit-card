@@ -8,7 +8,7 @@ application cardplatform;
 // their rows and fakes the owners' reads; the suspense book is owned here. All legs of an event are one quantum update.
 fixture reads {
     fake cardledger.findCardTransaction returns { txnId = "T1"; accountId = "A1"; amount = 12000; status = POSTED }
-    fake cardledger.findCardBalance returns { accountId = "A1" }
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 50000 }
     fake cardaccount.findCardLine returns { accountId = "A1" }
     fake cardbilling.findInterestIncome returns { bookId = "INC" }
     fake cardbilling.findFeeIncome returns { bookId = "FINC" }
@@ -66,6 +66,61 @@ test "A billing error notice opens a case with its two deadlines and a full prov
     expect CardBalance "A1".billedPurchase == 38000;
     expect CardLine "A1".used == 38000;
     expect CardLine "A1".available == 112000;
+}
+
+// F7: the provisional credit leaves the segment of the disputed transaction. A disputed cash advance of 120.00 comes
+// out of the billed cash (200.00), the billed purchases stay as they are.
+test "A disputed cash advance is credited from the billed cash" scenario openDispute {
+    use reads;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 50000; billedCash = 20000; interest = 800; fees = 300 };
+    given CardLine "A1" { accountId = "A1"; available = 80000; held = 0; used = 70000 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; openedOn = "2026-01-01" };
+    fake cardledger.findCardTransaction returns { txnId = "T1"; accountId = "A1"; amount = 12000; status = POSTED; segment = CASH }
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 50000; billedCash = 20000 }
+    request {
+        disputeCase = {
+            disputeId = "D6"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
+    }
+    expect accepted;
+    expect reply.disputeCase.segment == CASH;
+    expect reply.disputeCase.fromBilled == 12000;
+    expect reply.disputeCase.toCreditBalance == 0;
+    expect CardBalance "A1".billedCash == 8000;
+    expect CardBalance "A1".billedPurchase == 50000;
+    expect DisputeSuspense "SUSP".position == 12000;
+    expect CardLine "A1".used == 58000;
+    expect CardLine "A1".available == 92000;
+}
+
+// F7: the cardholder has already repaid all but 50.00 of the billed purchases when a 120.00 charge is disputed. 50.00
+// leaves the billed purchases (and frees the line); the repaid 70.00 becomes a credit balance owed to the cardholder.
+test "A dispute of a charge already repaid credits the repaid part to the credit balance" scenario openDispute {
+    use reads;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 5000 };
+    given CardLine "A1" { accountId = "A1"; available = 145000; held = 0; used = 5000 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; openedOn = "2026-01-01" };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 5000 }
+    request {
+        disputeCase = {
+            disputeId = "D7"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+            disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10";
+            nextStatementOn = "2026-12-31"; relatedInterest = 0; relatedFees = 0
+        };
+        disputeSuspense = { suspenseId = "SUSP" }
+    }
+    expect accepted;
+    expect reply.disputeCase.segment == PURCHASE;
+    expect reply.disputeCase.fromBilled == 5000;
+    expect reply.disputeCase.toCreditBalance == 7000;
+    expect CardBalance "A1".billedPurchase == 0;
+    expect CardBalance "A1".creditBalance == -7000;
+    expect DisputeSuspense "SUSP".position == 12000;
+    expect CardLine "A1".used == 0;
+    expect CardLine "A1".available == 150000;
 }
 
 test "The 90-day limit wins when two billing cycles would run longer" scenario openDispute {
@@ -316,6 +371,35 @@ test "Lost: principal re-debited with the finance charge accrued while open" sce
     expect reply.resolution.creditedInterest == 0;
     expect reply.disputeOutcome.repayBy == "2027-01-19";
     expect reply.disputeOutcome.forfeited == 0;
+}
+
+// F7: a lost dispute of a cash advance re-debits the billed cash, not the billed purchases.
+test "Lost cash dispute: the principal goes back to the billed cash" scenario resolveDispute {
+    use reads;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 50000; billedCash = 8000; interest = 800; fees = 300 };
+    given CardLine "A1" { accountId = "A1"; available = 92000; held = 0; used = 58000 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; position = 12000; openedOn = "2026-01-01" };
+    given InterestIncome "INC" { bookId = "INC"; openedOn = "2026-01-01" };
+    given FeeIncome "FINC" { bookId = "FINC"; openedOn = "2026-01-01" };
+    given DisputeCase "D6" {
+        disputeId = "D6"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+        disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10"; nextStatementOn = "2026-12-31";
+        relatedInterest = 0; relatedFees = 0; cardholderLiability = 0; provisionalAmount = 12000;
+        segment = CASH; fromBilled = 12000; toCreditBalance = 0;
+        acknowledgeBy = "2027-01-09"; resolveBy = "2027-02-28"
+    };
+    given DisputeState "D6" { disputeId = "D6"; status = OPEN; acknowledgedLate = false; chargebackRaised = false };
+    request {
+        disputeCase = { disputeId = "D6" }; disputeState = { disputeId = "D6" };
+        resolution = { resolvedOn = "2027-01-09"; creditedAmount = 0; aprBps = 2400 };
+        disputeSuspense = { suspenseId = "SUSP" }; interestIncome = { bookId = "INC" }; feeIncome = { bookId = "FINC" }
+    }
+    expect accepted;
+    expect reply.resolution.reDebit == 12000;
+    expect CardBalance "A1".billedCash == 20000;
+    expect CardBalance "A1".billedPurchase == 50000;
+    expect DisputeSuspense "SUSP".position == 0;
+    expect CardLine "A1".used == 70236;
 }
 
 // Partly won: W = 5000, U = 7000; F = 7000 * 2400 * 30 / 3650000 = 504000000 / 3650000 = 138.08 -> 138.
