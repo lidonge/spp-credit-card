@@ -14,6 +14,10 @@ fixture fundedAccount {
         paymentAccount = { accountId = "A1" }; opening = { openedOn = "2026-11-01" }
     }
     expect accepted;
+    request openFundingPosition {
+        postingFunding = { fundingId = "BALANCE_TRANSFER" }; positionOpening = { openedOn = "2026-11-01" }
+    }
+    expect accepted;
     request cardpayment.openPaymentClearing {
         paymentClearing = { clearingId = "MAIN" }; opening = { openedOn = "2026-11-01" }
     }
@@ -110,7 +114,9 @@ test "A cash reversal replays later receipts in order and carries the difference
     expect Payment "A-LATER".toCyclePurchase == 2794;
     expect PaymentAccount "A1".paidOnStatement == 4000;
     expect PaymentClearing "MAIN".position == 9000;
-    expect NetworkSettlement "NET1".position == -15000;
+    // the 3000 balance transfer is paid out by its own funding position, not cleared through the network
+    expect NetworkSettlement "NET1".position == -12000;
+    expect PostingFunding "BALANCE_TRANSFER".position == -3000;
     expect CardBalance "A1".cyclePurchase == 3206;
     expect CardBalance "A1".billedPurchase == 0;
     expect CardBalance "A1".billedTransfer == 2000;

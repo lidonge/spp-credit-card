@@ -33,6 +33,9 @@ tables entities {
     table NETWORK_SETTLEMENT(NetworkSettlement) {
         primarykey(NetworkSettlement.networkId);
     }
+    table POSTING_FUNDING(PostingFunding) {
+        primarykey(PostingFunding.fundingId);
+    }
     table TRANSACTION_TYPE(TransactionType) {
         primarykey(TransactionType.typeCode);
     }

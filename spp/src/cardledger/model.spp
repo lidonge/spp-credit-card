@@ -10,6 +10,12 @@ Enum VerificationOutcome { VERIFIED, MISSING_CARD, MISSING_ACCOUNT }
 // Origin of a posting the network has already cleared (cardclearing hands it over with this source): the issuer owes
 // the network for it, so it is booked even when it takes the account over its limit (force post, bound lifted).
 const String CLEARING_SOURCE = "CLEARING";
+// Origin of an entry keyed in by an operator (CardDemo COTRN02C).
+const String OPERATOR_SOURCE = "OPERATOR";
+// Funding positions of postings that do not come through the card network: a balance transfer is paid out to the
+// other creditor from BALANCE_TRANSFER, an operator entry is offset in the MANUAL_ENTRY adjustment suspense.
+const String BALANCE_TRANSFER_FUNDING = "BALANCE_TRANSFER";
+const String MANUAL_ENTRY_FUNDING = "MANUAL_ENTRY";
 
 Enum RejectReason {
     NONE,
@@ -196,6 +202,14 @@ Entity NetworkSettlement {
     Date openedOn;
 }
 
+// Counterpart of a posting that is not cleared by a card network (see BALANCE_TRANSFER_FUNDING, MANUAL_ENTRY_FUNDING),
+// so those postings stay out of the network reconciliation.
+Entity PostingFunding {
+    business("Funding position: BALANCE_TRANSFER or MANUAL_ENTRY") String fundingId;
+    business("Paid out for postings booked against it, negative; reversals give it back") quantum long position;
+    Date openedOn;
+}
+
 Entity TransactionType {
     business("Transaction type code, two digits, not zero") String typeCode;
     String description;
@@ -220,6 +234,8 @@ Contract PostingPlan {
     long billedPrincipal;
     long surplus;
     business("The lower bound of open to buy is lifted: nothing is drawn from it, or the network already cleared the posting") boolean floorLifted;
+    business("The counterpart is a posting funding position, not the network") boolean funded;
+    business("Part of the amount whose counterpart is the network position: the amount, or zero when funded") long viaNetwork;
 }
 
 Contract VerificationResult {
@@ -287,6 +303,19 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
         cardTransaction.status = TxnStatus.REJECTED;
         postingPlan.matched = false;
     }
+}
+
+// A balance transfer is funded by the balance-transfer payout, an operator entry by the manual-entry suspense; every
+// other posting is cleared through the network position.
+atomic calculate selectFunding(CardTransaction, PostingFunding, PostingPlan) {
+    postingFunding.fundingId = BLANK;
+    if (cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER) {
+        postingFunding.fundingId = BALANCE_TRANSFER_FUNDING;
+    } else if (cardTransaction.source == OPERATOR_SOURCE) {
+        postingFunding.fundingId = MANUAL_ENTRY_FUNDING;
+    }
+    postingPlan.funded = postingFunding.fundingId != BLANK;
+    postingPlan.viaNetwork = postingPlan.funded ? 0 : cardTransaction.amount;
 }
 
 atomic calculate markHoldMatched(PendingAuthorization) {
@@ -467,6 +496,14 @@ atomic calculate stampNetwork(NetworkSettlement, PositionOpening) {
     networkSettlement.openedOn = positionOpening.openedOn;
 }
 
+atomic calculate stampFunding(PostingFunding, PositionOpening) {
+    postingFunding.openedOn = positionOpening.openedOn;
+}
+
+atomic check checkPositionAbsentFunding(PostingFunding) {
+    require(!postingFunding, RejectionCode.POSITION_EXISTS);
+}
+
 atomic calculate applyTypeChange(TransactionType, TypeChange) {
     transactionType.description = typeChange.description;
     transactionType.changedOn = typeChange.changedOn;
@@ -483,26 +520,43 @@ atomic check checkPositionAbsentNetwork(NetworkSettlement) {
 // Each posting is one update over the network position, the balance and the credit line: the amount is
 // taken from the matched hold, the rest of the hold released, the remainder from open to buy.
 quantum update bookPosting(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan) {
-    networkSettlement.position -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? cardTransaction.amount : 0;
-    networkSettlement.position -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? cardTransaction.amount : 0;
-    networkSettlement.position -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? cardTransaction.amount : 0;
-    networkSettlement.position -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? cardTransaction.amount : 0;
+    networkSettlement.position -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.viaNetwork : 0;
+    networkSettlement.position -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.viaNetwork : 0;
+    networkSettlement.position -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.viaNetwork : 0;
+    networkSettlement.position -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.viaNetwork : 0;
     cardLine.held -> cardLine.used : postingPlan.fromHold;
     cardLine.held -> cardLine.available : postingPlan.releasedHold;
     cardLine.available -> cardLine.used : postingPlan.fromAvailable;
+}
+
+// The money leg of a funded posting (balance transfer, operator entry): the funding position, not the network, pays it.
+quantum update bookFunding(PostingFunding, CardBalance, CardTransaction) {
+    postingFunding.position -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? cardTransaction.amount : 0;
+    postingFunding.position -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? cardTransaction.amount : 0;
+    postingFunding.position -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? cardTransaction.amount : 0;
+    postingFunding.position -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? cardTransaction.amount : 0;
+}
+
+// Its reversal: the open-cycle principal goes back to the funding position (after bookReversal has moved any billed
+// part back to the open cycle).
+quantum update unbookFunding(PostingFunding, CardBalance, CardTransaction) {
+    cardBalance.cyclePurchase -> postingFunding.position : cardTransaction.segment == BalanceSegment.PURCHASE ? cardTransaction.amount : 0;
+    cardBalance.cycleCash -> postingFunding.position : cardTransaction.segment == BalanceSegment.CASH ? cardTransaction.amount : 0;
+    cardBalance.cycleTransfer -> postingFunding.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? cardTransaction.amount : 0;
+    cardBalance.cyclePromo -> postingFunding.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? cardTransaction.amount : 0;
 }
 
 // Undo the authorization and credit-line legs using the amounts actually posted.
 // The principal follows its segment into the billed bucket at statement close.
 quantum update bookReversal(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan, ReplayBalance) {
     cardBalance.billedPurchase -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.billedPrincipal : 0;
-    cardBalance.cyclePurchase -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PURCHASE ? cardTransaction.amount : 0;
+    cardBalance.cyclePurchase -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.viaNetwork : 0;
     cardBalance.billedCash -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.billedPrincipal : 0;
-    cardBalance.cycleCash -> networkSettlement.position : cardTransaction.segment == BalanceSegment.CASH ? cardTransaction.amount : 0;
+    cardBalance.cycleCash -> networkSettlement.position : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.viaNetwork : 0;
     cardBalance.billedTransfer -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.billedPrincipal : 0;
-    cardBalance.cycleTransfer -> networkSettlement.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? cardTransaction.amount : 0;
+    cardBalance.cycleTransfer -> networkSettlement.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.viaNetwork : 0;
     cardBalance.billedPromo -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.billedPrincipal : 0;
-    cardBalance.cyclePromo -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? cardTransaction.amount : 0;
+    cardBalance.cyclePromo -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.viaNetwork : 0;
 
     cardLine.used -> cardLine.held : cardTransaction.fromHold;
     cardLine.available -> cardLine.held : cardTransaction.releasedHold;
@@ -554,7 +608,7 @@ atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
 atomic query findAllTransactionTypes(TransactionType[]);
 
 Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount) {
+        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
@@ -574,6 +628,11 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     }
     findBillingAccount by cardTransaction;
     findPaymentAccount by cardTransaction;
+    selectFunding;
+    if (postingPlan.funded) {
+        findPostingFunding;
+        identify(postingFunding);
+    }
     planPosting;
     stampPosting;
     if (cardTransaction.status == TxnStatus.POSTED) {
@@ -602,6 +661,9 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 cardLine.available: [null, null];
                 networkSettlement.position: [null, null];
             };
+            if (postingPlan.funded) {
+                bookFunding bounds { postingFunding.position: [null, null]; };
+            }
         }
     } else {
         transaction {
@@ -617,6 +679,9 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 cardLine.available: [0, null];
                 networkSettlement.position: [null, null];
             };
+            if (postingPlan.funded) {
+                bookFunding bounds { postingFunding.position: [null, null]; };
+            }
         }
     }
 }
@@ -660,7 +725,7 @@ Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance,
 }
 
 Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[]) {
+        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[], PostingFunding) {
     findCardTransaction;
     identify(cardTransaction);
     checkReversible;
@@ -677,6 +742,11 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
     findCardBalance by cardTransaction;
     identify(cardBalance);
     findBillingAccount by cardTransaction;
+    selectFunding;
+    if (postingPlan.funded) {
+        findPostingFunding;
+        identify(postingFunding);
+    }
     planReversal;
     if (postingPlan.matched) {
         findPendingAuthorization by cardTransaction;
@@ -716,6 +786,14 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
             cardBalance.billedPromo: [0, null];
             cardBalance.cyclePromo: [0, null];
         };
+        if (postingPlan.funded) {
+            unbookFunding bounds {
+                cardBalance.cyclePurchase: [0, null];
+                cardBalance.cycleCash: [0, null];
+                cardBalance.cycleTransfer: [0, null];
+                cardBalance.cyclePromo: [0, null];
+            };
+        }
     }
 }
 
@@ -749,6 +827,15 @@ Scenario openNetworkPosition(NetworkSettlement, PositionOpening) {
     stampNetwork;
     transaction {
         insertNetworkSettlement;
+    }
+}
+
+Scenario openFundingPosition(PostingFunding, PositionOpening) {
+    findPostingFunding;
+    checkPositionAbsentFunding;
+    stampFunding;
+    transaction {
+        insertPostingFunding;
     }
 }
 

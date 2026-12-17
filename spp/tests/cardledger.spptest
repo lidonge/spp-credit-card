@@ -42,6 +42,8 @@ fixture postedPurchase {
 
 test "An operator posting appears in the account's transaction journal" scenario postTransaction {
     use plainLine;
+    request openFundingPosition { postingFunding = { fundingId = "MANUAL_ENTRY" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
     given CardTransaction "OTHER" { txnId = "OTHER"; accountId = "A2"; amount = 300 }
     request {
         cardTransaction = { txnId = "MANUAL"; accountId = "A1"; cardNumber = "4111110000000013"; source = "OPERATOR"; amount = 700; postedOn = "2026-12-02" };
@@ -164,6 +166,66 @@ test "A frozen account takes no new posting except one the network cleared" scen
     expect accepted;
     expect reply.cardTransaction.status == POSTED;
     expect CardBalance "A1".cyclePurchase == 700;
+}
+
+// F15: an operator entry and a balance transfer are not cleared by the network. Each books against its own funding
+// position (manual-entry suspense, balance-transfer payout), so the network position and its reconciliation stay
+// untouched; a reversal gives the funding position back.
+test "Operator entries and balance transfers book against their own funding positions" scenario postTransaction {
+    use plainLine;
+    request cardclearing.openClearingNetwork { networkClearing = { networkId = "NET1" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 20 } }
+    expect accepted;
+    request openFundingPosition { postingFunding = { fundingId = "MANUAL_ENTRY" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request openFundingPosition { postingFunding = { fundingId = "BALANCE_TRANSFER" }; positionOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request openFundingPosition { postingFunding = { fundingId = "BALANCE_TRANSFER" }; positionOpening = { openedOn = "2026-12-02" } }
+    expect rejected POSITION_EXISTS;
+    request {
+        cardTransaction = { txnId = "ADJ1"; accountId = "A1"; cardNumber = "4111110000000013"; source = "OPERATOR"; amount = 700; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect transfer PostingFunding "MANUAL_ENTRY".position -> CardBalance "A1".cyclePurchase : 700;
+    request {
+        cardTransaction = { txnId = "BT1"; accountId = "A1"; cardNumber = "4111110000000013"; segment = BALANCE_TRANSFER; amount = 1500; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect CardBalance "A1".cyclePurchase == 700;
+    expect CardBalance "A1".cycleTransfer == 1500;
+    expect PostingFunding "MANUAL_ENTRY".position == -700;
+    expect PostingFunding "BALANCE_TRANSFER".position == -1500;
+    expect NetworkSettlement "NET1".position == 0;
+    expect CardLine "A1".used == 2200;
+    request cardclearing.reconcileNetwork { networkClearing = { networkId = "NET1" }; networkSettlement = { networkId = "NET1" } }
+    expect accepted;
+    request reverseTransaction { cardTransaction = { txnId = "BT1" } }
+    expect accepted;
+    expect CardBalance "A1".cycleTransfer == 0;
+    expect PostingFunding "BALANCE_TRANSFER".position == 0;
+    expect NetworkSettlement "NET1".position == 0;
+    expect CardLine "A1".used == 700;
+}
+
+test "An operator entry without its funding position is not booked" scenario postTransaction {
+    use plainLine;
+    request {
+        cardTransaction = { txnId = "ADJ2"; accountId = "A1"; cardNumber = "4111110000000013"; source = "OPERATOR"; amount = 700; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect rejected;
+    expect CardBalance "A1".cyclePurchase == 0;
+    expect NetworkSettlement "NET1".position == 0;
 }
 
 test "A card of another account is rejected" scenario postTransaction {
