@@ -183,9 +183,10 @@ atomic check checkStatusChange(CardAccount, CardLine, StatusChange) {
     }
 }
 
-atomic calculate applyStatusChange(CardAccount, StatusChange) {
+atomic calculate applyStatusChange(CardAccount, StatusChange, CardLine, LineMove) {
     cardAccount.status = statusChange.target;
     if (statusChange.target == AccountStatus.CLOSED) {
+        lineMove.amount = cardLine.available;
         cardAccount.creditLimit = 0;
         cardAccount.cashLimit = 0;
     }
@@ -203,8 +204,8 @@ quantum update lowerToLimit(IssuerPool, CardLine, LimitChange) {
     cardLine.available -> issuerPool.unassigned : limitChange.lower;
 }
 
-quantum update closeLine(IssuerPool, CardLine) {
-    cardLine.available -> issuerPool.unassigned : cardLine.available;
+quantum update closeLine(IssuerPool, CardLine, LineMove) {
+    cardLine.available -> issuerPool.unassigned : lineMove.amount;
 }
 
 quantum update placeHold(CardLine, LineMove) {
@@ -296,7 +297,7 @@ Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
     }
 }
 
-Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement) {
+Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement, LineMove) {
     findCardAccount;
     identify(cardAccount);
     findCardLine by cardAccount;
