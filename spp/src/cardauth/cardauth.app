@@ -12,6 +12,12 @@ header responseContext {
 bind placeHold to cardaccount.placeHold;
 bind releaseHold to cardaccount.releaseHold;
 
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    cycleCash = cycleCash;
+    billedCash = billedCash;
+}
+
 tables entities {
     table OVER_LIMIT_CONSENT(OverLimitConsent) {
         primarykey(OverLimitConsent.accountId);

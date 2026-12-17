@@ -44,6 +44,10 @@ Reference CardLine from cardaccount.CardLine {
     quantum long used;
 }
 
+// The balance buckets (cardledger) are played in the APP: the cash sub-limit counts the unpaid cash advances.
+Role CardBalance;
+take CardAccount as CardBalance { mapsame; }
+
 Reference LineMove from cardaccount.LineMove {
     long amount;
 }
@@ -163,7 +167,9 @@ atomic calculate recordConsent(CardAccount, OverLimitConsent, ConsentInstruction
     overLimitConsent.confirmationDeliveredOn = consentInstruction.confirmationDeliveredOn;
 }
 
-atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverLimitConsent) {
+// The cash sub-limit is cumulative: unpaid cash advances (open and billed cash buckets) plus the open cash holds plus
+// this request must stay within it.
+atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverLimitConsent, CardBalance, PendingAuthorization[]) {
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         if (cardAccount.status == AccountStatus.CLOSED) {
             pendingAuthorization.reason = DeclineReason.ACCOUNT_CLOSED;
@@ -173,8 +179,16 @@ atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverL
             (!overLimitConsent || !overLimitConsent.optedIn || overLimitConsent.confirmationDeliveredOn == null
                 || overLimitConsent.confirmationDeliveredOn > pendingAuthorization.authorizedOn)) {
             pendingAuthorization.reason = DeclineReason.INSUFFICIENT_FUNDS;
-        } else if (pendingAuthorization.cash && pendingAuthorization.amount > cardAccount.cashLimit) {
-            pendingAuthorization.reason = DeclineReason.CASH_LIMIT_EXCEEDED;
+        } else if (pendingAuthorization.cash) {
+            long cashUsed = cardBalance.cycleCash + cardBalance.billedCash;
+            for (PendingAuthorization other : pendingAuthorizations) {
+                if (other.cash && other.holdStatus == HoldStatus.OPEN) {
+                    cashUsed += other.heldAmount;
+                }
+            }
+            if (cashUsed + pendingAuthorization.amount > cardAccount.cashLimit) {
+                pendingAuthorization.reason = DeclineReason.CASH_LIMIT_EXCEEDED;
+            }
         }
     }
 }
@@ -238,9 +252,10 @@ Scenario setOverLimitConsent(CardAccount, OverLimitConsent, ConsentInstruction) 
     }
 }
 
-Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove, OverLimitConsent) {
+Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove, OverLimitConsent, CardBalance,
+        PendingAuthorization[]) {
     checkAuthorizationRequest;
-    findPendingAuthorization;
+    findPendingAuthorization(pendingAuthorization);
     checkAuthorizationAbsent;
     findCard;
     findCardAccount;
@@ -250,22 +265,26 @@ Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy
     if (pendingAuthorization.reason == DeclineReason.NONE && pendingAuthorization.amount > cardLine.available) {
         findOverLimitConsent by cardAccount;
     }
+    if (pendingAuthorization.reason == DeclineReason.NONE && pendingAuthorization.cash) {
+        findHoldsOfAccount;
+        findCardBalance by cardAccount;
+    }
     assessCredit;
     resolveHoldPolicy;
     decideAuthorization;
     if (pendingAuthorization.outcome == AuthOutcome.APPROVED && pendingAuthorization.amount > cardLine.available) {
         transaction {
-            insertPendingAuthorization;
+            insertPendingAuthorization(pendingAuthorization);
             placeHold bounds { cardLine.available: [null, null]; };
         }
     } else if (pendingAuthorization.outcome == AuthOutcome.APPROVED) {
         transaction {
-            insertPendingAuthorization;
+            insertPendingAuthorization(pendingAuthorization);
             placeHold bounds { cardLine.available: [0, null]; };
         }
     } else {
         transaction {
-            insertPendingAuthorization;
+            insertPendingAuthorization(pendingAuthorization);
         }
     }
 }

@@ -12,6 +12,7 @@ fixture activeAccount {
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 5000; held = 0; used = 0 }
     given CardLine "A1" { accountId = "A1"; available = 5000 }
     fake cardaccount.placeHold returns { transfers = [{ from = "cardLine.available"; to = "cardLine.held"; amount = 2500 }] }
+    fake cardledger.findCardBalance returns { accountId = "A1"; cycleCash = 0; billedCash = 0 }
 }
 
 test "An authorization within open to buy is approved and held" scenario authorize {
@@ -62,6 +63,45 @@ test "A cash advance above the cash limit is declined" scenario authorize {
     }
     expect accepted;
     expect reply.pendingAuthorization.reason == CASH_LIMIT_EXCEEDED;
+}
+
+// F5: the cash sub-limit (1000) is cumulative. Unpaid cash 200 + 100 and an open cash hold of 400 are already used; a
+// non-cash hold and a matched cash hold do not count. A cash advance of 300 reaches the limit, one more unit exceeds it.
+test "The cash sub-limit counts unpaid cash advances and open cash holds" scenario authorize {
+    use activeAccount;
+    given PendingAuthorization "H1" { authId = "H1"; accountId = "A1"; cash = true; holdStatus = OPEN; heldAmount = 400; amount = 400 };
+    given PendingAuthorization "H2" { authId = "H2"; accountId = "A1"; cash = false; holdStatus = OPEN; heldAmount = 3000; amount = 3000 };
+    given PendingAuthorization "H3" { authId = "H3"; accountId = "A1"; cash = true; holdStatus = MATCHED; heldAmount = 500; amount = 500 };
+    given PendingAuthorization "H4" { authId = "H4"; accountId = "A2"; cash = true; holdStatus = OPEN; heldAmount = 900; amount = 900 };
+    given CardBalance "A1" { accountId = "A1"; cycleCash = 200; billedCash = 100 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; cycleCash = 200; billedCash = 100 }
+    request {
+        pendingAuthorization = { authId = "AC1"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "6011"; amount = 300; cash = true; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == APPROVED;
+    request {
+        pendingAuthorization = { authId = "AC2"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "6011"; amount = 1; cash = true; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == DECLINED;
+    expect reply.pendingAuthorization.reason == CASH_LIMIT_EXCEEDED;
+    expect reply.pendingAuthorization.heldAmount == 0;
+}
+
+test "A cash advance within the sub-limit and no cash outstanding is approved" scenario authorize {
+    use activeAccount;
+    request {
+        pendingAuthorization = { authId = "AC3"; accountId = "A1"; cardNumber = "4111110000000013"; merchantCategory = "6011"; amount = 1000; cash = true; authorizedOn = "2026-12-01" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.pendingAuthorization.outcome == APPROVED;
 }
 
 test "An expired card is declined" scenario authorize {
