@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lidonge/spp-basic
-          ref: 2a0d1e93410e44caa615a614a90ed4d25a33d016 # Merge fix/ngr-xbod-gaps
+          ref: 813cb9d3c99aeb09709ea38edac2afe8a92ef280 # spp-basic main, verified 363x3 with analysis fixes
           path: spp-basic
       - uses: actions/setup-java@v4
         with:
