@@ -7,7 +7,7 @@ Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
 Enum TxnStatus { POSTED, REVERSED, REJECTED }
 Enum VerificationOutcome { VERIFIED, MISSING_CARD, MISSING_ACCOUNT }
 
-// Origin of a posting the network has already cleared (cardclearing hands it over with this source): the issuer owes
+// Origin of a posting the network has already cleared: the issuer owes
 // the network for it, so it is booked even when it takes the account over its limit (force post, bound lifted).
 const String CLEARING_SOURCE = "CLEARING";
 // Origin of an entry keyed in by an operator (CardDemo COTRN02C).
@@ -35,7 +35,14 @@ Enum RejectionCode {
     HOLD_NOT_MATCHED,
     TYPE_CODE_INVALID,
     TYPE_DESCRIPTION_REQUIRED,
-    POSITION_EXISTS
+    POSITION_EXISTS,
+    NETWORK_REQUIRED,
+    RECORD_TYPE_REQUIRED,
+    RECORD_REF_REQUIRED,
+    RECORD_EXISTS,
+    CLEARING_POSTING_REJECTED,
+    POSTING_DATE_REQUIRED,
+    USE_CLEARING_INTAKE
 }
 
 Reference CardAccount from cardaccount.CardAccount {
@@ -236,6 +243,19 @@ Contract PostingPlan {
     business("The lower bound of open to buy is lifted: nothing is drawn from it, or the network already cleared the posting") boolean floorLifted;
     business("The counterpart is a posting funding position, not the network") boolean funded;
     business("Part of the amount whose counterpart is the network position: the amount, or zero when funded") long viaNetwork;
+    long refundedPrincipal;
+    long networkPurchase;
+    long networkCash;
+    long networkTransfer;
+    long networkPromo;
+    long cyclePurchase;
+    long cycleCash;
+    long cycleTransfer;
+    long cyclePromo;
+    long billedPurchase;
+    long billedCash;
+    long billedTransfer;
+    long billedPromo;
 }
 
 Contract VerificationResult {
@@ -251,6 +271,22 @@ atomic check checkPostingInput(CardTransaction) {
 
 atomic check checkTransactionAbsent(CardTransaction) {
     require(!cardTransaction, RejectionCode.TRANSACTION_EXISTS);
+}
+
+// Split each source amount into the single segment that receives it.
+atomic calculate splitPostingBuckets(CardTransaction, PostingPlan) {
+    postingPlan.networkPurchase = cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.viaNetwork : 0;
+    postingPlan.cyclePurchase = cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.cyclePrincipal : 0;
+    postingPlan.billedPurchase = cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.billedPrincipal : 0;
+    postingPlan.networkCash = cardTransaction.segment == BalanceSegment.CASH ? postingPlan.viaNetwork : 0;
+    postingPlan.cycleCash = cardTransaction.segment == BalanceSegment.CASH ? postingPlan.cyclePrincipal : 0;
+    postingPlan.billedCash = cardTransaction.segment == BalanceSegment.CASH ? postingPlan.billedPrincipal : 0;
+    postingPlan.networkTransfer = cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.viaNetwork : 0;
+    postingPlan.cycleTransfer = cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.cyclePrincipal : 0;
+    postingPlan.billedTransfer = cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.billedPrincipal : 0;
+    postingPlan.networkPromo = cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.viaNetwork : 0;
+    postingPlan.cyclePromo = cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.cyclePrincipal : 0;
+    postingPlan.billedPromo = cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.billedPrincipal : 0;
 }
 
 atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, PendingAuthorization, PostingPlan) {
@@ -293,6 +329,9 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
             cardTransaction.reason = RejectReason.OVER_LIMIT;
         }
     }
+    postingPlan.cyclePrincipal = postingPlan.funded ? cardTransaction.amount : 0;
+    postingPlan.billedPrincipal = 0;
+    splitPostingBuckets;
     postingPlan.floorLifted = postingPlan.fromAvailable == 0 || networkCleared;
     if (cardTransaction.reason == RejectReason.NONE) {
         cardTransaction.status = TxnStatus.POSTED;
@@ -372,6 +411,8 @@ atomic calculate planReversal(CardTransaction, BillingAccount, PostingPlan, Repl
     replayBalance.deltaCycleTransfer = cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? -cardTransaction.amount : 0;
     replayBalance.deltaCyclePromo = cardTransaction.segment == BalanceSegment.PROMOTIONAL ? -cardTransaction.amount : 0;
     cardTransaction.status = TxnStatus.REVERSED;
+    postingPlan.cyclePrincipal = postingPlan.funded ? cardTransaction.amount : 0;
+    splitPostingBuckets;
 }
 
 // Any intervening credit that consumed principal becomes a credit balance when
@@ -445,6 +486,7 @@ atomic calculate recordCreditSurplus(CardTransaction, PaymentAccount, PostingPla
 }
 
 atomic calculate prepareMerchantCredit(CardTransaction, CardBalance, NetworkSettlement, PostingPlan) {
+    postingPlan.matched = false;
     cardTransaction.kind = TxnKind.MERCHANT_CREDIT;
     cardTransaction.status = TxnStatus.POSTED;
     cardTransaction.reason = RejectReason.NONE;
@@ -471,6 +513,8 @@ atomic calculate prepareMerchantCredit(CardTransaction, CardBalance, NetworkSett
     postingPlan.cyclePrincipal = min(cardTransaction.amount, cycle);
     postingPlan.billedPrincipal = min(cardTransaction.amount - postingPlan.cyclePrincipal, billed);
     postingPlan.surplus = cardTransaction.amount - postingPlan.cyclePrincipal - postingPlan.billedPrincipal;
+    postingPlan.refundedPrincipal = postingPlan.cyclePrincipal + postingPlan.billedPrincipal;
+    splitPostingBuckets;
 }
 
 atomic calculate verifyLinks(CardTransaction, Card, CardAccount, VerificationResult) {
@@ -519,44 +563,94 @@ atomic check checkPositionAbsentNetwork(NetworkSettlement) {
 
 // Each posting is one update over the network position, the balance and the credit line: the amount is
 // taken from the matched hold, the rest of the hold released, the remainder from open to buy.
-quantum update bookPosting(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan) {
-    networkSettlement.position -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.viaNetwork : 0;
-    networkSettlement.position -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.viaNetwork : 0;
-    networkSettlement.position -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.viaNetwork : 0;
-    networkSettlement.position -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.viaNetwork : 0;
+quantum update bookPosting(NetworkSettlement, CardBalance, CardLine, PostingPlan) {
+    networkSettlement.position -> cardBalance.cyclePurchase : postingPlan.networkPurchase;
+    networkSettlement.position -> cardBalance.cycleCash : postingPlan.networkCash;
+    networkSettlement.position -> cardBalance.cycleTransfer : postingPlan.networkTransfer;
+    networkSettlement.position -> cardBalance.cyclePromo : postingPlan.networkPromo;
     cardLine.held -> cardLine.used : postingPlan.fromHold;
     cardLine.held -> cardLine.available : postingPlan.releasedHold;
     cardLine.available -> cardLine.used : postingPlan.fromAvailable;
 }
 
 // The money leg of a funded posting (balance transfer, operator entry): the funding position, not the network, pays it.
-quantum update bookFunding(PostingFunding, CardBalance, CardTransaction) {
-    postingFunding.position -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? cardTransaction.amount : 0;
-    postingFunding.position -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? cardTransaction.amount : 0;
-    postingFunding.position -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? cardTransaction.amount : 0;
-    postingFunding.position -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? cardTransaction.amount : 0;
+quantum update bookFunding(PostingFunding, CardBalance, PostingPlan) {
+    postingFunding.position -> cardBalance.cyclePurchase : postingPlan.cyclePurchase;
+    postingFunding.position -> cardBalance.cycleCash : postingPlan.cycleCash;
+    postingFunding.position -> cardBalance.cycleTransfer : postingPlan.cycleTransfer;
+    postingFunding.position -> cardBalance.cyclePromo : postingPlan.cyclePromo;
 }
 
 // Its reversal: the open-cycle principal goes back to the funding position (after bookReversal has moved any billed
 // part back to the open cycle).
-quantum update unbookFunding(PostingFunding, CardBalance, CardTransaction) {
-    cardBalance.cyclePurchase -> postingFunding.position : cardTransaction.segment == BalanceSegment.PURCHASE ? cardTransaction.amount : 0;
-    cardBalance.cycleCash -> postingFunding.position : cardTransaction.segment == BalanceSegment.CASH ? cardTransaction.amount : 0;
-    cardBalance.cycleTransfer -> postingFunding.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? cardTransaction.amount : 0;
-    cardBalance.cyclePromo -> postingFunding.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? cardTransaction.amount : 0;
+quantum update unbookFunding(PostingFunding, CardBalance, PostingPlan) {
+    cardBalance.cyclePurchase -> postingFunding.position : postingPlan.cyclePurchase;
+    cardBalance.cycleCash -> postingFunding.position : postingPlan.cycleCash;
+    cardBalance.cycleTransfer -> postingFunding.position : postingPlan.cycleTransfer;
+    cardBalance.cyclePromo -> postingFunding.position : postingPlan.cyclePromo;
+}
+
+Contract ReversalMoves {
+    long restoreFees;
+    long removeFees;
+    long restoreInterest;
+    long removeInterest;
+    long restoreBilledPurchase;
+    long removeBilledPurchase;
+    long restoreCyclePurchase;
+    long removeCyclePurchase;
+    long restoreBilledCash;
+    long removeBilledCash;
+    long restoreCycleCash;
+    long removeCycleCash;
+    long restoreBilledTransfer;
+    long removeBilledTransfer;
+    long restoreCycleTransfer;
+    long removeCycleTransfer;
+    long restoreBilledPromo;
+    long removeBilledPromo;
+    long restoreCyclePromo;
+    long removeCyclePromo;
+    long restoreCreditBalance;
+    long removeCreditBalance;
+}
+
+atomic calculate planReversalMoves(ReplayBalance, ReversalMoves) {
+    reversalMoves.restoreFees = max(replayBalance.deltaFees, 0);
+    reversalMoves.removeFees = max(-replayBalance.deltaFees, 0);
+    reversalMoves.restoreInterest = max(replayBalance.deltaInterest, 0);
+    reversalMoves.removeInterest = max(-replayBalance.deltaInterest, 0);
+    reversalMoves.restoreBilledPurchase = max(replayBalance.deltaBilledPurchase, 0);
+    reversalMoves.removeBilledPurchase = max(-replayBalance.deltaBilledPurchase, 0);
+    reversalMoves.restoreCyclePurchase = max(replayBalance.deltaCyclePurchase, 0);
+    reversalMoves.removeCyclePurchase = max(-replayBalance.deltaCyclePurchase, 0);
+    reversalMoves.restoreBilledCash = max(replayBalance.deltaBilledCash, 0);
+    reversalMoves.removeBilledCash = max(-replayBalance.deltaBilledCash, 0);
+    reversalMoves.restoreCycleCash = max(replayBalance.deltaCycleCash, 0);
+    reversalMoves.removeCycleCash = max(-replayBalance.deltaCycleCash, 0);
+    reversalMoves.restoreBilledTransfer = max(replayBalance.deltaBilledTransfer, 0);
+    reversalMoves.removeBilledTransfer = max(-replayBalance.deltaBilledTransfer, 0);
+    reversalMoves.restoreCycleTransfer = max(replayBalance.deltaCycleTransfer, 0);
+    reversalMoves.removeCycleTransfer = max(-replayBalance.deltaCycleTransfer, 0);
+    reversalMoves.restoreBilledPromo = max(replayBalance.deltaBilledPromo, 0);
+    reversalMoves.removeBilledPromo = max(-replayBalance.deltaBilledPromo, 0);
+    reversalMoves.restoreCyclePromo = max(replayBalance.deltaCyclePromo, 0);
+    reversalMoves.removeCyclePromo = max(-replayBalance.deltaCyclePromo, 0);
+    reversalMoves.restoreCreditBalance = max(replayBalance.creditDelta, 0);
+    reversalMoves.removeCreditBalance = max(-replayBalance.creditDelta, 0);
 }
 
 // Undo the authorization and credit-line legs using the amounts actually posted.
 // The principal follows its segment into the billed bucket at statement close.
-quantum update bookReversal(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan, ReplayBalance) {
-    cardBalance.billedPurchase -> cardBalance.cyclePurchase : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.billedPrincipal : 0;
-    cardBalance.cyclePurchase -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.viaNetwork : 0;
-    cardBalance.billedCash -> cardBalance.cycleCash : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.billedPrincipal : 0;
-    cardBalance.cycleCash -> networkSettlement.position : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.viaNetwork : 0;
-    cardBalance.billedTransfer -> cardBalance.cycleTransfer : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.billedPrincipal : 0;
-    cardBalance.cycleTransfer -> networkSettlement.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.viaNetwork : 0;
-    cardBalance.billedPromo -> cardBalance.cyclePromo : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.billedPrincipal : 0;
-    cardBalance.cyclePromo -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.viaNetwork : 0;
+quantum update bookReversal(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan, ReversalMoves) {
+    cardBalance.billedPurchase -> cardBalance.cyclePurchase : postingPlan.billedPurchase;
+    cardBalance.cyclePurchase -> networkSettlement.position : postingPlan.networkPurchase;
+    cardBalance.billedCash -> cardBalance.cycleCash : postingPlan.billedCash;
+    cardBalance.cycleCash -> networkSettlement.position : postingPlan.networkCash;
+    cardBalance.billedTransfer -> cardBalance.cycleTransfer : postingPlan.billedTransfer;
+    cardBalance.cycleTransfer -> networkSettlement.position : postingPlan.networkTransfer;
+    cardBalance.billedPromo -> cardBalance.cyclePromo : postingPlan.billedPromo;
+    cardBalance.cyclePromo -> networkSettlement.position : postingPlan.networkPromo;
 
     cardLine.used -> cardLine.held : cardTransaction.fromHold;
     cardLine.available -> cardLine.held : cardTransaction.releasedHold;
@@ -564,43 +658,43 @@ quantum update bookReversal(NetworkSettlement, CardBalance, CardLine, CardTransa
 
     // The replay adjustments redistribute the original payment funds. The network
     // position is the offset here, and the adjustments to it sum to zero.
-    networkSettlement.position -> cardBalance.fees : max(replayBalance.deltaFees, 0);
-    cardBalance.fees -> networkSettlement.position : max(-replayBalance.deltaFees, 0);
-    networkSettlement.position -> cardBalance.interest : max(replayBalance.deltaInterest, 0);
-    cardBalance.interest -> networkSettlement.position : max(-replayBalance.deltaInterest, 0);
-    networkSettlement.position -> cardBalance.billedPurchase : max(replayBalance.deltaBilledPurchase, 0);
-    cardBalance.billedPurchase -> networkSettlement.position : max(-replayBalance.deltaBilledPurchase, 0);
-    networkSettlement.position -> cardBalance.cyclePurchase : max(replayBalance.deltaCyclePurchase, 0);
-    cardBalance.cyclePurchase -> networkSettlement.position : max(-replayBalance.deltaCyclePurchase, 0);
-    networkSettlement.position -> cardBalance.billedCash : max(replayBalance.deltaBilledCash, 0);
-    cardBalance.billedCash -> networkSettlement.position : max(-replayBalance.deltaBilledCash, 0);
-    networkSettlement.position -> cardBalance.cycleCash : max(replayBalance.deltaCycleCash, 0);
-    cardBalance.cycleCash -> networkSettlement.position : max(-replayBalance.deltaCycleCash, 0);
-    networkSettlement.position -> cardBalance.billedTransfer : max(replayBalance.deltaBilledTransfer, 0);
-    cardBalance.billedTransfer -> networkSettlement.position : max(-replayBalance.deltaBilledTransfer, 0);
-    networkSettlement.position -> cardBalance.cycleTransfer : max(replayBalance.deltaCycleTransfer, 0);
-    cardBalance.cycleTransfer -> networkSettlement.position : max(-replayBalance.deltaCycleTransfer, 0);
-    networkSettlement.position -> cardBalance.billedPromo : max(replayBalance.deltaBilledPromo, 0);
-    cardBalance.billedPromo -> networkSettlement.position : max(-replayBalance.deltaBilledPromo, 0);
-    networkSettlement.position -> cardBalance.cyclePromo : max(replayBalance.deltaCyclePromo, 0);
-    cardBalance.cyclePromo -> networkSettlement.position : max(-replayBalance.deltaCyclePromo, 0);
-    networkSettlement.position -> cardBalance.creditBalance : max(replayBalance.creditDelta, 0);
-    cardBalance.creditBalance -> networkSettlement.position : max(-replayBalance.creditDelta, 0);
-    cardLine.available -> cardLine.used : max(-replayBalance.creditDelta, 0);
-    cardLine.used -> cardLine.available : max(replayBalance.creditDelta, 0);
+    networkSettlement.position -> cardBalance.fees : reversalMoves.restoreFees;
+    cardBalance.fees -> networkSettlement.position : reversalMoves.removeFees;
+    networkSettlement.position -> cardBalance.interest : reversalMoves.restoreInterest;
+    cardBalance.interest -> networkSettlement.position : reversalMoves.removeInterest;
+    networkSettlement.position -> cardBalance.billedPurchase : reversalMoves.restoreBilledPurchase;
+    cardBalance.billedPurchase -> networkSettlement.position : reversalMoves.removeBilledPurchase;
+    networkSettlement.position -> cardBalance.cyclePurchase : reversalMoves.restoreCyclePurchase;
+    cardBalance.cyclePurchase -> networkSettlement.position : reversalMoves.removeCyclePurchase;
+    networkSettlement.position -> cardBalance.billedCash : reversalMoves.restoreBilledCash;
+    cardBalance.billedCash -> networkSettlement.position : reversalMoves.removeBilledCash;
+    networkSettlement.position -> cardBalance.cycleCash : reversalMoves.restoreCycleCash;
+    cardBalance.cycleCash -> networkSettlement.position : reversalMoves.removeCycleCash;
+    networkSettlement.position -> cardBalance.billedTransfer : reversalMoves.restoreBilledTransfer;
+    cardBalance.billedTransfer -> networkSettlement.position : reversalMoves.removeBilledTransfer;
+    networkSettlement.position -> cardBalance.cycleTransfer : reversalMoves.restoreCycleTransfer;
+    cardBalance.cycleTransfer -> networkSettlement.position : reversalMoves.removeCycleTransfer;
+    networkSettlement.position -> cardBalance.billedPromo : reversalMoves.restoreBilledPromo;
+    cardBalance.billedPromo -> networkSettlement.position : reversalMoves.removeBilledPromo;
+    networkSettlement.position -> cardBalance.cyclePromo : reversalMoves.restoreCyclePromo;
+    cardBalance.cyclePromo -> networkSettlement.position : reversalMoves.removeCyclePromo;
+    networkSettlement.position -> cardBalance.creditBalance : reversalMoves.restoreCreditBalance;
+    cardBalance.creditBalance -> networkSettlement.position : reversalMoves.removeCreditBalance;
+    cardLine.available -> cardLine.used : reversalMoves.removeCreditBalance;
+    cardLine.used -> cardLine.available : reversalMoves.restoreCreditBalance;
 }
 
-quantum update bookMerchantCredit(NetworkSettlement, CardBalance, CardLine, CardTransaction, PostingPlan) {
-    cardBalance.cyclePurchase -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.cyclePrincipal : 0;
-    cardBalance.cycleCash -> networkSettlement.position : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.cyclePrincipal : 0;
-    cardBalance.cycleTransfer -> networkSettlement.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.cyclePrincipal : 0;
-    cardBalance.cyclePromo -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.cyclePrincipal : 0;
-    cardBalance.billedPurchase -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PURCHASE ? postingPlan.billedPrincipal : 0;
-    cardBalance.billedCash -> networkSettlement.position : cardTransaction.segment == BalanceSegment.CASH ? postingPlan.billedPrincipal : 0;
-    cardBalance.billedTransfer -> networkSettlement.position : cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? postingPlan.billedPrincipal : 0;
-    cardBalance.billedPromo -> networkSettlement.position : cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.billedPrincipal : 0;
+quantum update bookMerchantCredit(NetworkSettlement, CardBalance, CardLine, PostingPlan) {
+    cardBalance.cyclePurchase -> networkSettlement.position : postingPlan.cyclePurchase;
+    cardBalance.cycleCash -> networkSettlement.position : postingPlan.cycleCash;
+    cardBalance.cycleTransfer -> networkSettlement.position : postingPlan.cycleTransfer;
+    cardBalance.cyclePromo -> networkSettlement.position : postingPlan.cyclePromo;
+    cardBalance.billedPurchase -> networkSettlement.position : postingPlan.billedPurchase;
+    cardBalance.billedCash -> networkSettlement.position : postingPlan.billedCash;
+    cardBalance.billedTransfer -> networkSettlement.position : postingPlan.billedTransfer;
+    cardBalance.billedPromo -> networkSettlement.position : postingPlan.billedPromo;
     cardBalance.creditBalance -> networkSettlement.position : postingPlan.surplus;
-    cardLine.used -> cardLine.available : postingPlan.cyclePrincipal + postingPlan.billedPrincipal;
+    cardLine.used -> cardLine.available : postingPlan.refundedPrincipal;
 }
 
 atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
@@ -608,7 +702,7 @@ atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
 atomic query findAllTransactionTypes(TransactionType[]);
 
 Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding) {
+        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding, NetworkClearing) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
@@ -629,6 +723,10 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     findBillingAccount by cardTransaction;
     findPaymentAccount by cardTransaction;
     selectFunding;
+    if (!postingPlan.funded) {
+        findNetworkClearing by networkSettlement;
+        checkStandalonePosting;
+    }
     if (postingPlan.funded) {
         findPostingFunding;
         identify(postingFunding);
@@ -686,7 +784,8 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     }
 }
 
-Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan, PaymentAccount) {
+Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan,
+        PaymentAccount, NetworkClearing) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
@@ -698,6 +797,8 @@ Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance,
     identify(cardBalance);
     findNetworkSettlement;
     identify(networkSettlement);
+    findNetworkClearing by networkSettlement;
+    checkStandalonePosting;
     prepareMerchantCredit;
     if (paymentAccount) {
         recordCreditSurplus;
@@ -725,7 +826,7 @@ Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance,
 }
 
 Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[], PostingFunding) {
+        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[], PostingFunding, ReversalMoves, NetworkClearing) {
     findCardTransaction;
     identify(cardTransaction);
     checkReversible;
@@ -743,6 +844,10 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
     identify(cardBalance);
     findBillingAccount by cardTransaction;
     selectFunding;
+    if (!postingPlan.funded) {
+        findNetworkClearing by networkSettlement;
+        checkStandalonePosting;
+    }
     if (postingPlan.funded) {
         findPostingFunding;
         identify(postingFunding);
@@ -756,6 +861,7 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
     findReplayPayments;
     replayAllocations;
     finishReversal;
+    planReversalMoves;
     if (paymentAccount) {
         recordReplayCredit;
     }

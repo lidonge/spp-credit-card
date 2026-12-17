@@ -143,6 +143,12 @@ Contract Resolution {
     business("Amount the issuer absorbs") long absorbed;
     long creditedInterest;
     long creditedFees;
+    long toBilledPurchase;
+    long toBilledCash;
+    long toBilledTransfer;
+    long toBilledPromo;
+    long toUsed;
+    long toAvailable;
 }
 
 atomic check checkOpeningInput(DisputeCase) {
@@ -285,6 +291,12 @@ atomic calculate planResolution(DisputeCase, DisputeState, Resolution) {
         resolution.creditedInterest = disputeCase.relatedInterest * resolution.creditedAmount / disputeCase.provisionalAmount;
         resolution.creditedFees = disputeCase.relatedFees * resolution.creditedAmount / disputeCase.provisionalAmount;
     }
+    resolution.toBilledPurchase = disputeCase.segment == BalanceSegment.PURCHASE ? resolution.reDebit : 0;
+    resolution.toBilledCash = disputeCase.segment == BalanceSegment.CASH ? resolution.reDebit : 0;
+    resolution.toBilledTransfer = disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? resolution.reDebit : 0;
+    resolution.toBilledPromo = disputeCase.segment == BalanceSegment.PROMOTIONAL ? resolution.reDebit : 0;
+    resolution.toUsed = resolution.reDebit + resolution.chargeToBill;
+    resolution.toAvailable = resolution.creditedInterest + resolution.creditedFees;
 }
 
 atomic calculate applyResolution(DisputeCase, DisputeState, DisputeOutcome, Resolution) {
@@ -327,18 +339,18 @@ quantum update holdProvisional(DisputeCase, DisputeSuspense, CardBalance, CardLi
 // Resolution, every leg of 1026.13(e) and (g) at once. The provisional credit leaves the suspense for the network
 // (chargeback), the issuer's loss or back to the billed balance (re-debit); related interest and fees given back go
 // to the income books, the finance charge on the re-debit comes from them; the credit line follows the balance.
-quantum update settleDispute(DisputeCase, Resolution, DisputeSuspense, CardBalance, CardLine, InterestIncome, FeeIncome) {
+quantum update settleDispute(Resolution, DisputeSuspense, CardBalance, CardLine, InterestIncome, FeeIncome) {
     disputeSuspense.position -> disputeSuspense.networkRecoverable : resolution.toNetwork;
     disputeSuspense.position -> disputeSuspense.absorbed : resolution.absorbed;
-    disputeSuspense.position -> cardBalance.billedPurchase : disputeCase.segment == BalanceSegment.PURCHASE ? resolution.reDebit : 0;
-    disputeSuspense.position -> cardBalance.billedCash : disputeCase.segment == BalanceSegment.CASH ? resolution.reDebit : 0;
-    disputeSuspense.position -> cardBalance.billedTransfer : disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? resolution.reDebit : 0;
-    disputeSuspense.position -> cardBalance.billedPromo : disputeCase.segment == BalanceSegment.PROMOTIONAL ? resolution.reDebit : 0;
+    disputeSuspense.position -> cardBalance.billedPurchase : resolution.toBilledPurchase;
+    disputeSuspense.position -> cardBalance.billedCash : resolution.toBilledCash;
+    disputeSuspense.position -> cardBalance.billedTransfer : resolution.toBilledTransfer;
+    disputeSuspense.position -> cardBalance.billedPromo : resolution.toBilledPromo;
     interestIncome.total -> cardBalance.interest : resolution.chargeToBill;
     cardBalance.interest -> interestIncome.total : resolution.creditedInterest;
     cardBalance.fees -> feeIncome.total : resolution.creditedFees;
-    cardLine.available -> cardLine.used : resolution.reDebit + resolution.chargeToBill;
-    cardLine.used -> cardLine.available : resolution.creditedInterest + resolution.creditedFees;
+    cardLine.available -> cardLine.used : resolution.toUsed;
+    cardLine.used -> cardLine.available : resolution.toAvailable;
 }
 
 Scenario openDisputeSuspense(DisputeSuspense, Opening) {
@@ -542,7 +554,7 @@ quantum update holdIssuerClaim(IssuerClaim, DisputeSuspense, CardBalance, CardLi
     cardBalance.billedPurchase -> disputeSuspense.position : issuerClaim.billedPrincipal;
     cardBalance.interest -> disputeSuspense.position : issuerClaim.relatedInterest;
     cardBalance.fees -> disputeSuspense.position : issuerClaim.relatedFees;
-    cardLine.used -> cardLine.held : issuerClaim.protectedAmount;
+    cardLine.used -> cardLine.protectedCredit : issuerClaim.protectedAmount;
 }
 
 quantum update restoreIssuerClaim(IssuerClaim, DisputeSuspense, CardBalance, CardLine) {
@@ -550,12 +562,12 @@ quantum update restoreIssuerClaim(IssuerClaim, DisputeSuspense, CardBalance, Car
     disputeSuspense.position -> cardBalance.billedPurchase : issuerClaim.billedPrincipal;
     disputeSuspense.position -> cardBalance.interest : issuerClaim.relatedInterest;
     disputeSuspense.position -> cardBalance.fees : issuerClaim.relatedFees;
-    cardLine.held -> cardLine.used : issuerClaim.protectedAmount;
+    cardLine.protectedCredit -> cardLine.used : issuerClaim.protectedAmount;
 }
 
 quantum update absorbIssuerClaim(IssuerClaim, DisputeSuspense, CardLine) {
     disputeSuspense.position -> disputeSuspense.absorbed : issuerClaim.protectedAmount;
-    cardLine.held -> cardLine.available : issuerClaim.protectedAmount;
+    cardLine.protectedCredit -> cardLine.available : issuerClaim.protectedAmount;
 }
 
 atomic query findClaimsOfAccount(ClaimProtection, IssuerClaim[]);
@@ -603,13 +615,13 @@ Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspe
         transaction {
             updateIssuerClaim;
             insertClaimFinding;
-            restoreIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.held: [0, null]; };
+            restoreIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.protectedCredit: [0, null]; };
         }
     } else {
         transaction {
             updateIssuerClaim;
             insertClaimFinding;
-            absorbIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.held: [0, null]; };
+            absorbIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.protectedCredit: [0, null]; };
         }
     }
 }

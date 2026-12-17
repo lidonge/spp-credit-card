@@ -647,3 +647,40 @@ test "Curing the penalty APR clears the review date" scenario ageAccount {
     expect reply.delinquencyState.penaltyStatus == NONE;
     expect reply.delinquencyState.nextReviewOn == null;
 }
+
+test "An open dispute blocks charge-off with its own reason" scenario chargeOff {
+    use eligible;
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 7000; held = 0; used = 42000; protectedCredit = 1000 }
+    request {
+        delinquencyState = { accountId = "A1" }; chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" }; chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect rejected DISPUTE_PROTECTION_OUTSTANDING;
+    expect ChargeOffLoss "LOSS".total == 0;
+    expect DelinquencyState "A1".stage == CHARGE_OFF_ELIGIBLE;
+}
+
+test "Ageing persists the stage, penalty notice and event when both are due" scenario ageAccount {
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = {} }
+    expect accepted;
+    expect DelinquencyState "A1".stage == COLLECTIONS;
+    expect DelinquencyState "A1".penaltyNoticeNo == 1;
+    expect reply.penaltyNotice.noticeNo == 1;
+    expect reply.stageEvent.seqNo == 1;
+    expect reply.stageEvent.toStage == COLLECTIONS;
+}
+
+test "A conflicting stage event rolls back the ageing state and penalty notice" scenario ageAccount {
+    given DelinquencyState "A1" { accountId = "A1"; stage = CURRENT; bucket = CURRENT; penaltyStatus = NONE;
+        penaltyNoticeNo = 0; stageChanges = 0 };
+    given StageEvent "spp-composite:QTE.MQ" { accountId = "A1"; seqNo = 1; fromStage = CURRENT; toStage = EARLY; occurredOn = "2026-10-12" };
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = {} }
+    expect rejected PERSISTENCE_ALREADY_EXISTS;
+    expect DelinquencyState "A1".stage == CURRENT;
+    expect DelinquencyState "A1".penaltyNoticeNo == 0;
+    expect DelinquencyState "A1".stageChanges == 0;
+}

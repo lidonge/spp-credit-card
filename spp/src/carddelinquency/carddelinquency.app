@@ -30,6 +30,7 @@ play CardBalance by cardledger.CardBalance {
 play CardLine by cardaccount.CardLine {
     accountId = accountId;
     available = available;
+    protectedCredit = protectedCredit;
     held = held;
     used = used;
 }

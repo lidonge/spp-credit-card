@@ -6,6 +6,8 @@ application cardglapp {
     environment testing {
         deploy cardgl;
         deploy cardledger;
+        deploy cardclearing;
+        deploy carddispute;
         deploy cardbilling;
         deploy carddelinquency;
         deploy cardpayment;

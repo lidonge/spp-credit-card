@@ -14,6 +14,8 @@ bind findReplayPayments to cardpayment.findReplayPayments;
 bind replayAllocations to cardpayment.replayAllocations;
 bind storeReplayPayments to cardpayment.storeReplayPayments;
 bind updatePaymentAccount to cardpayment.updatePaymentAccount;
+bind lockNetworkClearing to cardclearing.lockNetworkClearing;
+bind updateNetworkClearing to cardclearing.updateNetworkClearing;
 
 play CardLine by cardaccount.CardLine {
     accountId = accountId;
@@ -23,6 +25,11 @@ play CardLine by cardaccount.CardLine {
 }
 
 tables entities {
+    table CLEARING_RECORD(ClearingRecord) {
+        primarykey(ClearingRecord.networkId, ClearingRecord.recordRef);
+        index byFile(ClearingRecord.fileId, ClearingRecord.networkId);
+        index byOriginal(ClearingRecord.networkId, ClearingRecord.originalRef);
+    }
     table CARD_TRANSACTION(CardTransaction) {
         primarykey(CardTransaction.txnId);
         index byAccount(CardTransaction.accountId);
@@ -43,6 +50,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query clearingRecords using mybatis "mappers/cardclearing.xml#reversalHistory" findReversalHistory;
         repository cardTransactionArray where (accountId == cardTransaction.accountId) using records findTransactionsOfAccount;
         repository transactionTypeArray using records findAllTransactionTypes;
         query transactionPeriodTotals using mybatis "mappers/cardledger.xml#transactionPeriodTotals" summarizeTransactionPeriod;

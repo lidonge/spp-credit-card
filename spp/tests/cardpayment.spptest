@@ -395,3 +395,23 @@ test "A branch closing before five is valid for a payment made in person" scenar
     }
     expect rejected INVALID_PAYMENT_CUTOFF;
 }
+
+test "After cycle close a return restores the old open-cycle allocation to billed buckets" scenario reversePayment {
+    use funds;
+    given Payment "P1" { paymentId = "P1"; accountId = "A1"; clearingId = "MAIN"; amount = 6000;
+        cycleNo = 2; receivedOn = "2026-06-15"; creditedOn = "2026-06-15";
+        toBilledPromo = 1000; toCyclePromo = 2000; toCycleCash = 3000 };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01" };
+    fake cardledger.findCardBalance returns { accountId = "A1" }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3 }
+    request {
+        payment = { paymentId = "P1" }; paymentClearing = { clearingId = "MAIN" };
+        returnRequest = { returnedOn = "2026-06-20" }
+    }
+    expect accepted;
+    expect CardBalance "A1".billedPromo == 3000;
+    expect CardBalance "A1".billedCash == 3000;
+    expect CardBalance "A1".cyclePromo == 0;
+    expect CardBalance "A1".cycleCash == 0;
+    expect CardLine "A1".used == 206000;
+}

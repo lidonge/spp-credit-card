@@ -49,7 +49,9 @@ year to date (restart when the feed says the statement opens a new calendar year
 Activity totals (purchases, cash, transfers, payments) come from the caller, who
 reads them from the ledger and the payment allocation; `closeCycle` rejects a close
 where `previous + charges + fees + interest - payments` differs from the balances
-(`ACTIVITY_MISMATCH`). Not done: the minimum-payment warning (1026.7(b)(12)).
+(`ACTIVITY_MISMATCH`). The statement includes postings through its balance snapshot.
+Postings after that snapshot remain in the open-cycle buckets for the next statement.
+Not done: the minimum-payment warning (1026.7(b)(12)).
 
 ## Fees (1026.52(b))
 

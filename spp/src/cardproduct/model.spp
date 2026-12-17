@@ -347,7 +347,8 @@ atomic check checkProtectedBalances(TermsChange, AgreementDate, CardAccount, Car
         RejectionCode.FIRST_YEAR_INCREASE);
     // The billing engine prices aggregate buckets. An empty line and fresh cycle
     // keep protected transactions and their historical balances at their old rates.
-    require(cardLine.used == 0 && cardLine.held == 0 && (!billingAccount || billingAccount.days == 0),
+    require(cardLine.used == 0 && cardLine.held == 0 && cardLine.protectedCredit == 0
+        && (!billingAccount || billingAccount.days == 0),
         RejectionCode.PROTECTED_BALANCES_OUTSTANDING);
 }
 

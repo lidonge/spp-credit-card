@@ -22,7 +22,8 @@ Enum RejectionCode {
     LIMIT_NOTICE_EXISTS,
     LIMIT_NOTICE_DELIVERY_REQUIRED,
     LIMIT_NOTICE_WRONG_REDUCTION,
-    CREDIT_BALANCE_OUTSTANDING
+    CREDIT_BALANCE_OUTSTANDING,
+    DISPUTE_PROTECTION_OUTSTANDING
 }
 
 Entity CardAccount {
@@ -63,9 +64,10 @@ take CardAccount as CardAgreement { mapsame; }
 
 Entity CardLine {
     business("Card account number the credit line belongs to") String accountId;
-    business("Open to buy: limit minus held minus used") quantum long available;
+    business("Open to buy: limit minus held, used and protected credit") quantum long available;
     business("Reserved by approved, not yet posted authorizations") quantum long held;
     business("Posted and unpaid balance") quantum long used;
+    business("Reserved credit for unresolved cardholder claims") quantum long protectedCredit;
 }
 
 take CardAccount as CardLine { mapsame; }
@@ -185,6 +187,7 @@ atomic check checkStatusChange(CardAccount, CardLine, StatusChange) {
     require(allowed, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
     if (statusChange.target == AccountStatus.CLOSED) {
         require(cardLine.held == 0 && cardLine.used == 0, RejectionCode.BALANCE_OUTSTANDING);
+        require(cardLine.protectedCredit == 0, RejectionCode.DISPUTE_PROTECTION_OUTSTANDING);
     }
 }
 

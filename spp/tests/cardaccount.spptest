@@ -177,3 +177,14 @@ unit test "Unsettling a hold reverses the settle" for unsettleHold {
     expect accepted;
     expect transfer CardLine "A1".used -> CardLine "A1".held : 300;
 }
+
+test "A card account cannot close while dispute credit is protected" scenario changeAccountStatus {
+    use issuerPool;
+    given CardAccount "A1" { accountId = "A1"; status = ACTIVE };
+    given CardLine "A1" { accountId = "A1"; available = 9000; held = 0; used = 0; protectedCredit = 1000 };
+    request { cardAccount = { accountId = "A1" }; issuerPool = { poolId = "POOL" }; statusChange = { target = CLOSED } }
+    expect rejected DISPUTE_PROTECTION_OUTSTANDING;
+    expect CardAccount "A1".status == ACTIVE;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".protectedCredit == 1000;
+}

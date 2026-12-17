@@ -452,37 +452,75 @@ atomic calculate planRefund(PaymentAccount, CardBalance, RefundRequest, RefundPl
     paymentAccount.holdingCredit = refundPlan.refund < -cardBalance.creditBalance;
 }
 
+Contract PaymentMove {
+    long toFees;
+    long toInterest;
+    long toBilledPurchase;
+    long toCyclePurchase;
+    long toBilledCash;
+    long toCycleCash;
+    long toBilledTransfer;
+    long toCycleTransfer;
+    long toBilledPromo;
+    long toCyclePromo;
+    long toCredit;
+    long toBalance;
+}
+
+take Payment as PaymentMove {
+    mapsame;
+    toBalance = amount - toCredit;
+}
+
+atomic calculate planPaymentReceipt(Payment, PaymentMove) {
+    paymentMove = payment;
+}
+
+atomic calculate planPaymentReturn(Payment, BillingAccount, PaymentMove) {
+    planPaymentReceipt;
+    if (billingAccount.cycleNo > payment.cycleNo) {
+        paymentMove.toBilledPurchase += paymentMove.toCyclePurchase;
+        paymentMove.toCyclePurchase = 0;
+        paymentMove.toBilledCash += paymentMove.toCycleCash;
+        paymentMove.toCycleCash = 0;
+        paymentMove.toBilledTransfer += paymentMove.toCycleTransfer;
+        paymentMove.toCycleTransfer = 0;
+        paymentMove.toBilledPromo += paymentMove.toCyclePromo;
+        paymentMove.toCyclePromo = 0;
+    }
+}
+
 // Receipt: each allocated part from its bucket to clearing, the overpayment from the
 // credit balance (it goes negative: owed to the cardholder), and the paid balance
 // from used credit back to open to buy. A returned payment runs them backwards.
-quantum update receivePayment(Payment, PaymentClearing, CardBalance, CardLine) {
-    cardBalance.fees -> paymentClearing.position : payment.toFees;
-    cardBalance.interest -> paymentClearing.position : payment.toInterest;
-    cardBalance.billedPurchase -> paymentClearing.position : payment.toBilledPurchase;
-    cardBalance.cyclePurchase -> paymentClearing.position : payment.toCyclePurchase;
-    cardBalance.billedCash -> paymentClearing.position : payment.toBilledCash;
-    cardBalance.cycleCash -> paymentClearing.position : payment.toCycleCash;
-    cardBalance.billedTransfer -> paymentClearing.position : payment.toBilledTransfer;
-    cardBalance.cycleTransfer -> paymentClearing.position : payment.toCycleTransfer;
-    cardBalance.billedPromo -> paymentClearing.position : payment.toBilledPromo;
-    cardBalance.cyclePromo -> paymentClearing.position : payment.toCyclePromo;
-    cardBalance.creditBalance -> paymentClearing.position : payment.toCredit;
-    cardLine.used -> cardLine.available : payment.amount - payment.toCredit;
+quantum update receivePayment(PaymentMove, PaymentClearing, CardBalance, CardLine) {
+    cardBalance.fees -> paymentClearing.position : paymentMove.toFees;
+    cardBalance.interest -> paymentClearing.position : paymentMove.toInterest;
+    cardBalance.billedPurchase -> paymentClearing.position : paymentMove.toBilledPurchase;
+    cardBalance.cyclePurchase -> paymentClearing.position : paymentMove.toCyclePurchase;
+    cardBalance.billedCash -> paymentClearing.position : paymentMove.toBilledCash;
+    cardBalance.cycleCash -> paymentClearing.position : paymentMove.toCycleCash;
+    cardBalance.billedTransfer -> paymentClearing.position : paymentMove.toBilledTransfer;
+    cardBalance.cycleTransfer -> paymentClearing.position : paymentMove.toCycleTransfer;
+    cardBalance.billedPromo -> paymentClearing.position : paymentMove.toBilledPromo;
+    cardBalance.cyclePromo -> paymentClearing.position : paymentMove.toCyclePromo;
+    cardBalance.creditBalance -> paymentClearing.position : paymentMove.toCredit;
+    cardLine.used -> cardLine.available : paymentMove.toBalance;
 }
 
-quantum update returnPayment(Payment, PaymentClearing, CardBalance, CardLine, BillingAccount) {
-    paymentClearing.position -> cardBalance.fees : payment.toFees;
-    paymentClearing.position -> cardBalance.interest : payment.toInterest;
-    paymentClearing.position -> cardBalance.billedPurchase : payment.toBilledPurchase + (billingAccount.cycleNo > payment.cycleNo ? payment.toCyclePurchase : 0);
-    paymentClearing.position -> cardBalance.cyclePurchase : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCyclePurchase;
-    paymentClearing.position -> cardBalance.billedCash : payment.toBilledCash + (billingAccount.cycleNo > payment.cycleNo ? payment.toCycleCash : 0);
-    paymentClearing.position -> cardBalance.cycleCash : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCycleCash;
-    paymentClearing.position -> cardBalance.billedTransfer : payment.toBilledTransfer + (billingAccount.cycleNo > payment.cycleNo ? payment.toCycleTransfer : 0);
-    paymentClearing.position -> cardBalance.cycleTransfer : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCycleTransfer;
-    paymentClearing.position -> cardBalance.billedPromo : payment.toBilledPromo + (billingAccount.cycleNo > payment.cycleNo ? payment.toCyclePromo : 0);
-    paymentClearing.position -> cardBalance.cyclePromo : billingAccount.cycleNo > payment.cycleNo ? 0 : payment.toCyclePromo;
-    paymentClearing.position -> cardBalance.creditBalance : payment.toCredit;
-    cardLine.available -> cardLine.used : payment.amount - payment.toCredit;
+quantum update returnPayment(PaymentMove, PaymentClearing, CardBalance, CardLine) {
+    paymentClearing.position -> cardBalance.fees : paymentMove.toFees;
+    paymentClearing.position -> cardBalance.interest : paymentMove.toInterest;
+    paymentClearing.position -> cardBalance.billedPurchase : paymentMove.toBilledPurchase;
+    paymentClearing.position -> cardBalance.cyclePurchase : paymentMove.toCyclePurchase;
+    paymentClearing.position -> cardBalance.billedCash : paymentMove.toBilledCash;
+    paymentClearing.position -> cardBalance.cycleCash : paymentMove.toCycleCash;
+    paymentClearing.position -> cardBalance.billedTransfer : paymentMove.toBilledTransfer;
+    paymentClearing.position -> cardBalance.cycleTransfer : paymentMove.toCycleTransfer;
+    paymentClearing.position -> cardBalance.billedPromo : paymentMove.toBilledPromo;
+    paymentClearing.position -> cardBalance.cyclePromo : paymentMove.toCyclePromo;
+    paymentClearing.position -> cardBalance.creditBalance : paymentMove.toCredit;
+    cardLine.available -> cardLine.used : paymentMove.toBalance;
 }
 
 quantum update payOutCredit(PaymentClearing, CardBalance, RefundPlan) {
@@ -507,7 +545,7 @@ Scenario openPaymentAccount(PaymentAccount, Opening) {
     }
 }
 
-Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement) {
+Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove) {
     findPayment;
     checkPaymentAbsent;
     findPaymentClearing;
@@ -534,6 +572,7 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
     checkReceipt;
     creditReceipt;
     allocatePayment;
+    planPaymentReceipt;
     transaction {
         insertPayment;
         updatePaymentAccount;
@@ -555,7 +594,7 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
 }
 
 Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
-        ReturnRequest, ReturnOutcome) {
+        ReturnRequest, ReturnOutcome, PaymentMove) {
     findPayment;
     identify(payment);
     if (payment.clearingId != BLANK) {
@@ -572,6 +611,7 @@ Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, C
     identify(billingAccount);
     checkReturnable;
     applyReturn;
+    planPaymentReturn;
     transaction {
         updatePayment;
         updatePaymentAccount;

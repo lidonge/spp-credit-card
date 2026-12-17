@@ -69,14 +69,14 @@ Not built: cash-basis booking, accrual reversal at cycle close, multi-currency, 
 ## cardclearing
 
 The network file is read by an adapter into neutral records (CSV or JSON; ISO 8583 and card
-network layouts stay reference-only). A batch driver (front end) calls `ingestPresentment` per
-record and then calls cardledger with the returned `PostingRequest`; this domain never calls
-cardledger scenarios.
+network layouts stay reference-only). A batch driver calls `cardledger.ingestPresentment` once per
+record, with the posting date for a debit or credit. Clearing acceptance and the ledger effect commit
+together. The response describes the applied operation and ledger transaction identifier.
 
 | Service | What it does |
 | --- | --- |
 | `openClearingNetwork`, `openIssuerFunding` | Network with its match tolerance; issuer funding account |
-| `ingestPresentment` | Presentment: matched to an open hold of the same account when amount <= hold * (100 + tolerance) / 100, else forced (no hold). Credit: merchant credit. Reversal: cancels an earlier cleared presentment of the same amount. Unknown card, unknown original, amount mismatch: stored as REJECTED, no transfer. Idempotent by network reference. Returns `PostingRequest.kind` = POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE or NONE |
+| `ingestPresentment` | Presentment: matched to an open hold of the same account when amount <= hold * (100 + tolerance) / 100, else forced (no hold). Credit: merchant credit. Reversal: cancels an earlier cleared presentment of the same amount. Unknown card, unknown original, amount mismatch: stored as REJECTED, no transfer. Idempotent by network and record reference. Booking failure rolls back acceptance and permits a retry. Returns `PostingRequest.kind` = POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE or NONE |
 | `settleWithNetwork` | Pays what is due (in steps, never above it) or receives what the network owes |
 | `settleChargebackWithNetwork` | The network's answer to a chargeback raised by `carddispute`, one record per answer (idempotent by recovery id), never above `DisputeSuspense.networkRecoverable`. `RECOVERED`: one update (`settleChargeback`) `DisputeSuspense.networkRecoverable -> NetworkSettlement.position`, so the credit is part of what the network owes and is paid out by `settleWithNetwork`. `WRITTEN_OFF`: `networkRecoverable -> absorbed` (the issuer's loss) |
 | `reconcileNetwork` | `NetworkClearing.cleared + cardledger NetworkSettlement.position` must equal `NetworkClearing.settled + NetworkClearing.recovered` (`recovered` = chargeback credits taken into the network position) |

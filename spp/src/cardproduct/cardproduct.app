@@ -75,6 +75,7 @@ header responseContext {
 play CardLine by cardaccount.CardLine {
     accountId = accountId;
     used = used;
+    protectedCredit = protectedCredit;
     held = held;
 }
 

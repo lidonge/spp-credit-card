@@ -88,7 +88,7 @@ transfer between two domains is a local transfer.
 | carddispute | `raiseChargeback` (Scenario) | Card Case / Chargeback / Execute | SD |
 | carddelinquency | `ageAccounts` (Scenario, batch) | Delinquent Account Handling / Assessment / Execute | LR, SD |
 | carddelinquency | `chargeOff`, `recoverAfterChargeOff` (Scenario) | Card Collections / Resolution / Execute | FN charge-off |
-| cardclearing | `ingestPresentment` (Scenario) | Card Clearing / Capture, Matching / Execute | SD |
+| cardledger | `ingestPresentment` (Scenario) | Card Clearing / Capture, Matching / Execute | SD |
 | cardclearing | `settleWithNetwork` (Scenario) | Card Financial Settlement / Payment / Execute | SD |
 | cardrewards | `awardPoints`, `redeemPoints`, `expirePoints` (Scenario) | Reward Points Awards and Redemption / Award, Redemption; Reward Points Account / Expiration | LR, SD |
 | cardgl | `bookCardEvents` (Scenario, batch) | Financial Accounting / LedgerPosting / Execute | FN accounting rules |
@@ -113,8 +113,9 @@ is no undo log and no pending credit.
 | `CardLine.available` | card account | Open-to-buy |
 | `CardLine.held` | card account | Reserved by approved, not yet posted authorizations |
 | `CardLine.used` | card account | Consumed by posted, unpaid balance (principal, interest, fees) |
+| `CardLine.protectedCredit` | card account | Credit reserved for unresolved cardholder claims |
 
-Invariant per account: `available + held + used = credit limit`.
+Invariant per account: `available + held + used + protectedCredit = credit limit`.
 `CardLine.available` has bound `[0, null]`, so an authorization that would
 overdraw it fails the transfer and is declined. The bound is lifted for an
 account with an over-limit opt-in (RZ §1026.56), for a posting the network has
@@ -195,11 +196,11 @@ funds: `PaymentClearing.position` and `ChargeOffLoss.recovered` are bounded
 | Dispute provisional credit D = b + c | `CardLine.used -> CardLine.available : b` | `CardBalance.billed<Segment> -> DisputeSuspense.position : b`; `CardBalance.creditBalance -> DisputeSuspense.position : c` | RZ §1026.13(d)(1). Segment of the disputed transaction; b = min(D, billed balance of the segment), c = the part already repaid, credited to the cardholder |
 | Dispute won by cardholder, credit W confirmed | related interest and fees given back: `CardLine.used -> CardLine.available` | chargeback raised: `DisputeSuspense.position -> DisputeSuspense.networkRecoverable : W`; not raised: `DisputeSuspense.position -> DisputeSuspense.absorbed : W`; related charges: `CardBalance.interest -> InterestIncome.total`, `CardBalance.fees -> FeeIncome.total` | Settled by `cardclearing.settleChargebackWithNetwork`: `DisputeSuspense.networkRecoverable -> NetworkSettlement.position` (network credit) or `-> DisputeSuspense.absorbed` (written off) |
 | Dispute lost by cardholder (upheld part U, finance charge F) | `CardLine.available -> CardLine.used : U + F` (bound lifted) | `DisputeSuspense.position -> CardBalance.billed<Segment> : U` (segment of the disputed transaction); `InterestIncome.total -> CardBalance.interest : F` | Re-debit after notice; a missed deadline moves up to 50.00 of U + F to `DisputeSuspense.absorbed` instead (1026.13(f)) |
-| Purchase claim asserted (§1026.12(c)), protected amount C | `CardLine.used -> CardLine.held : C` | `CardBalance.cyclePurchase`, `.billedPurchase`, `.interest`, `.fees -> DisputeSuspense.position` (together C) | `holdIssuerClaim`: the amount stays within the limit but out of collection and interest |
-| Purchase claim denied | `CardLine.held -> CardLine.used : C` | the same four legs back from `DisputeSuspense.position` | `restoreIssuerClaim` |
-| Purchase claim upheld | `CardLine.held -> CardLine.available : C` | `DisputeSuspense.position -> DisputeSuspense.absorbed : C` | `absorbIssuerClaim` |
+| Purchase claim asserted (§1026.12(c)), protected amount C | `CardLine.used -> CardLine.protectedCredit : C` | `CardBalance.cyclePurchase`, `.billedPurchase`, `.interest`, `.fees -> DisputeSuspense.position` (together C) | `holdIssuerClaim`: the amount stays within the limit but out of collection and interest |
+| Purchase claim denied | `CardLine.protectedCredit -> CardLine.used : C` | the same four legs back from `DisputeSuspense.position` | `restoreIssuerClaim` |
+| Purchase claim upheld | `CardLine.protectedCredit -> CardLine.available : C` | `DisputeSuspense.position -> DisputeSuspense.absorbed : C` | `absorbIssuerClaim` |
 | Transaction reversal | reverse of the posting transfers | reverse of the posting transfers | Later payment allocations re-run (FN reverse-replay) |
-| Charge-off of balance B | holds already released; `CardLine.used -> IssuerPool.unassigned : used`, `CardLine.available -> IssuerPool.unassigned : max(0, available)`; over limit: `IssuerPool.unassigned -> CardLine.available : max(0, -available)` | every billed bucket (`billedPurchase`, `billedCash`, `billedTransfer`, `billedPromo`) and `.interest`, `.fees` `-> ChargeOffLoss.total` (one update) | The account must be frozen first (A-546 class C: freeze, then compute, then transfer); open-cycle buckets must be zero (cycle closed first); amounts are captured before the update; the front end closes the account afterwards |
+| Charge-off of balance B | authorization holds released and claims resolved; `CardLine.used -> IssuerPool.unassigned : used`, `CardLine.available -> IssuerPool.unassigned : max(0, available)`; over limit: `IssuerPool.unassigned -> CardLine.available : max(0, -available)` | every billed bucket (`billedPurchase`, `billedCash`, `billedTransfer`, `billedPromo`) and `.interest`, `.fees` `-> ChargeOffLoss.total` (one update) | The account must be frozen first (A-546 class C: freeze, then compute, then transfer); open-cycle buckets must be zero (cycle closed first); amounts are captured before the update; the front end closes the account afterwards |
 | Recovery after charge-off, r | none | `ChargeOffLoss.total -> ChargeOffLoss.recovered : r` | Bounded by the net loss; the cash is held in `recovered` until swept |
 | Recovery sweep r | none | `ChargeOffLoss.recovered -> IssuerFunding.position : r` | `cardclearing.sweepRecoveredCash`; at most what was recovered |
 | Close account (zero balance) | `CardLine.available -> IssuerPool.unassigned : L` | none | Needs `held = used = 0` and no credit balance (CREDIT_BALANCE_OUTSTANDING); refund the credit balance first |

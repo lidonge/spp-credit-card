@@ -1,0 +1,342 @@
+domain cardledger;
+
+// Accept the clearing record and book its ledger effect as one event.
+const String CLEARING_TXN_PREFIX = "CLEARING:";
+const String KEY_SEPARATOR = ":";
+
+Enum RecordType { PRESENTMENT, CREDIT, REVERSAL }
+Enum Outcome { MATCHED, FORCED, CREDITED, REVERSED, REJECTED }
+Enum PostingKind { POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE, NONE }
+
+Enum ClearingRejectReason {
+    NONE,
+    UNKNOWN_CARD,
+    ORIGINAL_NOT_FOUND,
+    ORIGINAL_NOT_CLEARED,
+    AMOUNT_MISMATCH
+}
+
+Entity ClearingRecord {
+    business("Card network") String networkId;
+    business("Network reference of the record, unique per network") String recordRef;
+    business("Clearing file the record came in") String fileId;
+    RecordType recordType;
+    business("Card number as presented") String cardNumber;
+    business("Authorization the presentment refers to, blank when none") String authId;
+    business("Merchant category code") String categoryCode;
+    String merchantName;
+    business("Amount in minor units, always positive") long amount;
+    business("Network reference of the record a reversal cancels") String originalRef;
+    business("Account the record is posted to") String accountId;
+    Outcome outcome;
+    ClearingRejectReason reason;
+    business("Ledger posting date") Date postedOn;
+    BalanceSegment segment;
+    business("Identifier of the ledger transaction booked by this record") String postedTxnId;
+}
+
+Contract ReversalOf {
+    business("Card network") String networkId;
+    business("Network reference of the cancelled record") String recordRef;
+}
+
+Contract PostingRequest {
+    business("Identifier of the resulting ledger transaction") String txnId;
+    business("Account to post to") String accountId;
+    business("Card number") String cardNumber;
+    business("Merchant category") String categoryCode;
+    business("Merchant") String merchantName;
+    business("Authorization to match, blank for a forced posting") String authId;
+    long amount;
+    business("Ledger operation applied by clearing intake") PostingKind kind;
+    business("Transaction to reverse, for a reversal") String originalTxnId;
+    business("Origin of the posting") String source;
+}
+
+Reference NetworkClearing from cardclearing.NetworkClearing {
+    business("Card network") String networkId;
+    long tolerancePct;
+    long cleared;
+    long settled;
+    long recovered;
+}
+
+take ClearingRecord as Card { mapsame; }
+take ClearingRecord as PendingAuthorization { mapsame; }
+take ClearingRecord as NetworkClearing { mapsame; }
+take ClearingRecord as NetworkSettlement { mapsame; }
+take NetworkSettlement as NetworkClearing { mapsame; }
+
+take ClearingRecord as PostingRequest {
+    mapsame;
+    txnId = postedTxnId;
+    source = CLEARING_SOURCE;
+}
+
+take ClearingRecord as CardTransaction {
+    mapsame;
+    txnId = postedTxnId;
+    source = CLEARING_SOURCE;
+}
+
+atomic query lockNetworkClearing(NetworkClearing);
+
+atomic update updateNetworkClearing(NetworkClearing);
+
+atomic query findReversalHistory(ReversalOf, ClearingRecord[]);
+
+atomic check checkRecordInput(ClearingRecord) {
+    require(clearingRecord.networkId != BLANK, RejectionCode.NETWORK_REQUIRED);
+    require(clearingRecord.recordRef != BLANK, RejectionCode.RECORD_REF_REQUIRED);
+    require(clearingRecord.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+    require(clearingRecord.recordType != null, RejectionCode.RECORD_TYPE_REQUIRED);
+}
+
+atomic check checkRecordAbsent(ClearingRecord) {
+    require(!clearingRecord, RejectionCode.RECORD_EXISTS);
+}
+
+atomic calculate selectOriginal(ClearingRecord, ReversalOf) {
+    reversalOf.networkId = clearingRecord.networkId;
+    reversalOf.recordRef = clearingRecord.originalRef;
+}
+
+atomic calculate evaluateReversal(ClearingRecord, ReversalOf, ClearingRecord[], Card) {
+    clearingRecord.outcome = Outcome.REJECTED;
+    clearingRecord.reason = ClearingRejectReason.ORIGINAL_NOT_FOUND;
+    if (card && clearingRecord.originalRef != BLANK) {
+        boolean alreadyReversed = false;
+        for (ClearingRecord prior : clearingRecords) {
+            if (prior.recordType == RecordType.REVERSAL && prior.outcome == Outcome.REVERSED
+                    && prior.originalRef == reversalOf.recordRef) {
+                alreadyReversed = true;
+            }
+            if (prior.recordRef == reversalOf.recordRef && prior.recordType == RecordType.PRESENTMENT
+                    && (prior.outcome == Outcome.MATCHED || prior.outcome == Outcome.FORCED)
+                    && prior.cardNumber == clearingRecord.cardNumber && prior.accountId == card.accountId) {
+                clearingRecord.outcome = prior.amount == clearingRecord.amount ? Outcome.REVERSED : Outcome.REJECTED;
+                clearingRecord.reason = prior.amount == clearingRecord.amount ? ClearingRejectReason.NONE : ClearingRejectReason.AMOUNT_MISMATCH;
+            }
+        }
+        if (alreadyReversed) {
+            clearingRecord.outcome = Outcome.REJECTED;
+            clearingRecord.reason = ClearingRejectReason.ORIGINAL_NOT_CLEARED;
+        }
+    }
+}
+
+// A presentment matches an open hold for the account within the configured tolerance.
+atomic calculate decide(ClearingRecord, Card, PendingAuthorization, NetworkClearing, ClearingRecord[], PostingRequest) {
+    clearingRecord.accountId = BLANK;
+    if (card && card.accountId != BLANK) {
+        clearingRecord.accountId = card.accountId;
+    }
+    PostingKind kind = PostingKind.NONE;
+    String matchedAuth = BLANK;
+    String originalTxn = BLANK;
+    if (clearingRecord.accountId == BLANK) {
+        clearingRecord.outcome = Outcome.REJECTED;
+        clearingRecord.reason = ClearingRejectReason.UNKNOWN_CARD;
+    } else if (clearingRecord.recordType == RecordType.PRESENTMENT) {
+        clearingRecord.reason = ClearingRejectReason.NONE;
+        clearingRecord.outcome = Outcome.FORCED;
+        kind = PostingKind.POST_FORCED;
+        if (clearingRecord.authId != BLANK && pendingAuthorization
+                && pendingAuthorization.holdStatus == HoldStatus.OPEN
+                && pendingAuthorization.accountId == card.accountId
+                && clearingRecord.amount * 100
+                    <= pendingAuthorization.heldAmount * (100 + networkClearing.tolerancePct)) {
+            clearingRecord.outcome = Outcome.MATCHED;
+            kind = PostingKind.POST_MATCHED;
+            matchedAuth = clearingRecord.authId;
+        }
+    } else if (clearingRecord.recordType == RecordType.CREDIT) {
+        clearingRecord.reason = ClearingRejectReason.NONE;
+        clearingRecord.outcome = Outcome.CREDITED;
+        kind = PostingKind.POST_CREDIT;
+    } else if (clearingRecord.outcome == Outcome.REVERSED) {
+        kind = PostingKind.REVERSE;
+        ClearingRecord original = clearingRecords[recordRef == clearingRecord.originalRef].first;
+        originalTxn = original.postedTxnId == BLANK ? original.recordRef : original.postedTxnId;
+    }
+    clearingRecord.postedTxnId = BLANK;
+    if (kind == PostingKind.POST_MATCHED || kind == PostingKind.POST_FORCED || kind == PostingKind.POST_CREDIT) {
+        // Network references are only unique within a network. Length-prefix the network in the ledger key.
+        clearingRecord.postedTxnId = CLEARING_TXN_PREFIX + clearingRecord.networkId.length + KEY_SEPARATOR
+            + clearingRecord.networkId + clearingRecord.recordRef;
+    }
+    postingRequest = clearingRecord;
+    postingRequest.kind = kind;
+    postingRequest.authId = matchedAuth;
+    postingRequest.originalTxnId = originalTxn;
+}
+
+atomic calculate tallyCleared(ClearingRecord, NetworkClearing) {
+    networkClearing.cleared = networkClearing.cleared
+        + (clearingRecord.recordType == RecordType.PRESENTMENT ? clearingRecord.amount : -clearingRecord.amount);
+}
+
+atomic calculate prepareClearingTransaction(ClearingRecord, PostingRequest, CardTransaction, PostingPlan) {
+    cardTransaction = clearingRecord;
+    cardTransaction.authId = postingRequest.authId;
+    if (postingRequest.kind == PostingKind.REVERSE) {
+        cardTransaction.txnId = postingRequest.originalTxnId;
+    }
+    postingPlan.funded = false;
+    postingPlan.viaNetwork = clearingRecord.amount;
+}
+
+atomic check checkClearingReversalLink(ClearingRecord, CardTransaction) {
+    require(cardTransaction.networkId == clearingRecord.networkId && cardTransaction.accountId == clearingRecord.accountId
+        && cardTransaction.amount == clearingRecord.amount, RejectionCode.CLEARING_POSTING_REJECTED);
+}
+
+atomic check checkClearingPostingDate(CardTransaction) {
+    require(cardTransaction.postedOn != null, RejectionCode.POSTING_DATE_REQUIRED);
+}
+
+atomic check checkClearingPosting(CardTransaction) {
+    require(cardTransaction.status == TxnStatus.POSTED, RejectionCode.CLEARING_POSTING_REJECTED);
+}
+
+atomic check checkStandalonePosting(NetworkClearing) {
+    require(!networkClearing, RejectionCode.USE_CLEARING_INTAKE);
+}
+
+Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
+        PostingRequest, CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan,
+        BillingAccount, PaymentAccount, ReplayBalance, Payment[], ReversalMoves) {
+    checkRecordInput;
+    findClearingRecord(clearingRecord);
+    checkRecordAbsent;
+    findNetworkClearing by clearingRecord;
+    identify(networkClearing);
+    findCard by clearingRecord;
+    if (clearingRecord.authId != BLANK) {
+        findPendingAuthorization by clearingRecord;
+    }
+    if (clearingRecord.recordType == RecordType.REVERSAL) {
+        if (clearingRecord.originalRef != BLANK) {
+            selectOriginal;
+            findReversalHistory;
+        }
+        evaluateReversal;
+    }
+    decide;
+    if (postingRequest.kind != PostingKind.NONE) {
+        prepareClearingTransaction;
+        findCardTransaction;
+        if (postingRequest.kind == PostingKind.REVERSE) {
+            identify(cardTransaction);
+            checkReversible;
+            checkClearingReversalLink;
+        } else {
+            checkTransactionAbsent;
+            checkClearingPostingDate;
+        }
+        findCardAccount by cardTransaction;
+        identify(cardAccount);
+        findCardLine by cardTransaction;
+        identify(cardLine);
+        findCardBalance by cardTransaction;
+        identify(cardBalance);
+        findNetworkSettlement by clearingRecord;
+        identify(networkSettlement);
+        findBillingAccount by cardTransaction;
+        findPaymentAccount by cardTransaction;
+
+        if (postingRequest.kind == PostingKind.REVERSE) {
+            planReversal;
+            if (postingPlan.matched) {
+                findPendingAuthorization by cardTransaction;
+                checkMatchedHold;
+                markHoldOpen;
+            }
+            findReplayPayments;
+            replayAllocations;
+            finishReversal;
+            planReversalMoves;
+            if (paymentAccount) {
+                recordReplayCredit;
+            }
+        } else if (postingRequest.kind == PostingKind.POST_CREDIT) {
+            prepareMerchantCredit;
+            if (paymentAccount) {
+                recordCreditSurplus;
+            }
+        } else {
+            planPosting;
+            checkClearingPosting;
+            stampPosting;
+            if (paymentAccount) {
+                touchAllocationOrder;
+            }
+            if (postingPlan.matched) {
+                markHoldMatched;
+            }
+        }
+    }
+    transaction {
+        if (postingRequest.kind != PostingKind.NONE) {
+            // Serialize changes to the control row with cash settlement and chargeback collection.
+            lockNetworkClearing;
+        }
+        insertClearingRecord(clearingRecord);
+        if (postingRequest.kind != PostingKind.NONE) {
+            if (paymentAccount) {
+                updatePaymentAccount;
+            }
+            if (postingPlan.matched) {
+                updatePendingAuthorization;
+            }
+            if (postingRequest.kind == PostingKind.REVERSE) {
+                if (payments.length > 0) {
+                    storeReplayPayments;
+                }
+                updateCardTransaction;
+                bookReversal bounds {
+                            cardLine.used: [0, null];
+                            cardLine.available: [null, null];
+                            networkSettlement.position: [null, null];
+                            cardBalance.creditBalance: [null, 0];
+                            cardBalance.fees: [0, null];
+                            cardBalance.interest: [0, null];
+                            cardBalance.billedPurchase: [0, null];
+                            cardBalance.cyclePurchase: [0, null];
+                            cardBalance.billedCash: [0, null];
+                            cardBalance.cycleCash: [0, null];
+                            cardBalance.billedTransfer: [0, null];
+                            cardBalance.cycleTransfer: [0, null];
+                            cardBalance.billedPromo: [0, null];
+                            cardBalance.cyclePromo: [0, null];
+                        };
+            } else {
+                insertCardTransaction;
+                if (postingRequest.kind == PostingKind.POST_CREDIT) {
+                    bookMerchantCredit bounds {
+                                cardLine.used: [0, null];
+                                networkSettlement.position: [null, null];
+                                cardLine.available: [null, null];
+                                cardBalance.cyclePurchase: [0, null];
+                                cardBalance.cycleCash: [0, null];
+                                cardBalance.cycleTransfer: [0, null];
+                                cardBalance.cyclePromo: [0, null];
+                                cardBalance.billedPurchase: [0, null];
+                                cardBalance.billedCash: [0, null];
+                                cardBalance.billedTransfer: [0, null];
+                                cardBalance.billedPromo: [0, null];
+                                cardBalance.creditBalance: [null, 0];
+                            };
+                } else {
+                    bookPosting bounds {
+                                cardLine.held: [0, null];
+                                cardLine.available: [null, null];
+                                networkSettlement.position: [null, null];
+                            };
+                }
+            }
+            tallyCleared;
+            updateNetworkClearing;
+        }
+    }
+}

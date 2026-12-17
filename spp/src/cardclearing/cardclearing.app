@@ -37,11 +37,6 @@ tables entities {
     table ISSUER_FUNDING(IssuerFunding) {
         primarykey(IssuerFunding.fundId);
     }
-    table CLEARING_RECORD(ClearingRecord) {
-        primarykey(ClearingRecord.networkId, ClearingRecord.recordRef);
-        index byFile(ClearingRecord.fileId, ClearingRecord.networkId);
-        index byOriginal(ClearingRecord.networkId, ClearingRecord.originalRef);
-    }
     table SWEEP_RECORD(SweepRecord) {
         primarykey(SweepRecord.sweepId);
     }
@@ -56,7 +51,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
-        query clearingRecords using mybatis "mappers/cardclearing.xml#reversalHistory" findReversalHistory;
+        repository networkClearing where (networkId == networkClearing.networkId) using records for update lockNetworkClearing;
         query fileTotals using mybatis "mappers/cardclearing.xml#clearingControl" sumClearingFile;
         query fileTotals using mybatis "mappers/cardclearing.xml#settlementControl" sumSettlementFile;
         query fileSummaries using mybatis "mappers/cardclearing.xml#fileSummary" summarizeFile;

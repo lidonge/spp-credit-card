@@ -99,18 +99,15 @@ test "A purchase above open to buy is rejected and books nothing" scenario postT
 
 // F1: the network has cleared a presentment without a hold (FORCED), so the issuer owes the network for it. The posting
 // is booked even though it takes the account over its limit, and the network still reconciles.
-test "A forced posting the network cleared is booked over the limit and the network reconciles" scenario postTransaction {
+test "A forced posting the network cleared is booked over the limit and the network reconciles" scenario ingestPresentment {
     use plainLine;
-    // cardclearing has counted the forced presentment R9 (6000) in cleared (see cardclearing.spptest)
-    given NetworkClearing "NET1" { networkId = "NET1"; tolerancePct = 20; cleared = 6000; settled = 0; recovered = 0 };
-    request cardclearing.reconcileNetwork { networkClearing = { networkId = "NET1" }; networkSettlement = { networkId = "NET1" } }
-    expect rejected UNRECONCILED;
+    request cardclearing.openClearingNetwork {
+        networkClearing = { networkId = "NET1" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 20 }
+    }
+    expect accepted;
     request {
-        cardTransaction = { txnId = "R9"; accountId = "A1"; cardNumber = "4111110000000013"; source = "CLEARING"; categoryCode = "5411"; amount = 6000; postedOn = "2026-12-02" };
-        card = { cardNumber = "4111110000000013" };
-        cardAccount = { accountId = "A1" };
-        cardBalance = { accountId = "A1" };
-        networkSettlement = { networkId = "NET1" }
+        clearingRecord = { networkId = "NET1"; recordRef = "R9"; fileId = "F1"; recordType = PRESENTMENT;
+            cardNumber = "4111110000000013"; categoryCode = "5411"; amount = 6000; postedOn = "2026-12-02" }
     }
     expect accepted;
     expect reply.cardTransaction.status == POSTED;

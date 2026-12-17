@@ -13,7 +13,7 @@
   </select>
 
   <select id="reversalHistory" resultType="result">
-    select networkId, recordRef, originalRef, recordType, cardNumber, accountId, amount, outcome
+    select networkId, recordRef, originalRef, recordType, cardNumber, accountId, amount, outcome, postedTxnId
     from CLEARING_RECORD
     where networkId = #{reversalOf.networkId}
       and (recordRef = #{reversalOf.recordRef} or originalRef = #{reversalOf.recordRef})

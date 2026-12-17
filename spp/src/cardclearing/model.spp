@@ -1,43 +1,17 @@
 domain cardclearing;
 
-// Inbound clearing. The network's clearing file is read by an adapter into neutral records
-// (CSV or JSON; ISO 8583 and card network file layouts are reference-only per the licence
-// register and live only behind a bank-supplied adapter). One record per call of
-// ingestPresentment; a batch driver (a front end) loops over the file.
-//
-// For every record this domain decides how it is to be posted and returns a PostingRequest
-// that the front end hands to cardledger (postTransaction, postMerchantCredit or
-// reverseTransaction); only front ends call scenarios. The clearing side keeps its own
-// control totals per network (NetworkClearing: cleared, settled). What the issuer owes the network is the one
-// cardledger.NetworkSettlement.position that the postings move (negative: the issuer owes); settlement in cash is a
-// quantum update from or to the issuer funding position, played over it. Reconciliation: cleared + position == settled.
-
-const String CLEARING_SOURCE = "CLEARING";
-
-Enum RecordType { PRESENTMENT, CREDIT, REVERSAL }
+// Cash settlement, chargeback collection and control totals for the clearing records
+// accepted and posted by cardledger.ingestPresentment.
 Enum Outcome { MATCHED, FORCED, CREDITED, REVERSED, REJECTED }
-Enum PostingKind { POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE, NONE }
-Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
 Enum SettlementDirection { PAY_NETWORK, RECEIVE_FROM_NETWORK }
 Enum RecoveryKind { RECOVERED, WRITTEN_OFF }
 
-Enum RejectReason {
-    NONE,
-    UNKNOWN_CARD,
-    ORIGINAL_NOT_FOUND,
-    ORIGINAL_NOT_CLEARED,
-    AMOUNT_MISMATCH
-}
-
 Enum RejectionCode {
     NETWORK_REQUIRED,
-    RECORD_TYPE_REQUIRED,
-    RECORD_REF_REQUIRED,
     AMOUNT_NOT_POSITIVE,
     TOLERANCE_NEGATIVE,
     NETWORK_EXISTS,
     FUND_EXISTS,
-    RECORD_EXISTS,
     RECOVERY_ID_REQUIRED,
     RECOVERY_EXISTS,
     RECOVERY_KIND_REQUIRED,
@@ -55,18 +29,6 @@ Enum RejectionCode {
     SWEEP_ID_REQUIRED,
     SWEEP_EXISTS,
     AMOUNT_ABOVE_SWEEPABLE
-}
-
-Reference Card from carddevice.Card {
-    business("Card number") String cardNumber;
-    business("Account the card belongs to") String accountId;
-}
-
-Reference PendingAuthorization from cardauth.PendingAuthorization {
-    business("Authorization identifier assigned by the switch") String authId;
-    business("Account the authorization was requested against") String accountId;
-    long heldAmount;
-    HoldStatus holdStatus;
 }
 
 Role NetworkSettlement;
@@ -92,22 +54,6 @@ Entity IssuerFunding {
     business("Issuer funding account used to settle with networks") String fundId;
     Date openedOn;
     business("Cash position of the funding account, minor units") quantum long position;
-}
-
-Entity ClearingRecord {
-    business("Card network") String networkId;
-    business("Network reference of the record, unique per network") String recordRef;
-    business("Clearing file the record came in") String fileId;
-    RecordType recordType;
-    business("Card number as presented") String cardNumber;
-    business("Authorization the presentment refers to, blank when none") String authId;
-    business("Merchant category code") String categoryCode;
-    String merchantName;
-    business("Amount in minor units, always positive") long amount;
-    business("Network reference of the record a reversal cancels") String originalRef;
-    business("Account the record is posted to") String accountId;
-    Outcome outcome;
-    RejectReason reason;
 }
 
 Entity SettlementRecord {
@@ -161,30 +107,6 @@ Contract NetworkOpening {
     business("Tolerance for new networks, percent") long tolerancePct;
 }
 
-Contract ReversalOf {
-    business("Card network") String networkId;
-    business("Network reference of the cancelled record") String recordRef;
-}
-
-Contract PostingRequest {
-    business("Transaction identifier to post; the network reference of the record") String txnId;
-    business("Account to post to") String accountId;
-    business("Card number") String cardNumber;
-    business("Merchant category") String categoryCode;
-    business("Merchant") String merchantName;
-    business("Authorization to match, blank for a forced posting") String authId;
-    long amount;
-    business("What the front end is to call on cardledger") PostingKind kind;
-    business("Transaction to reverse, for a reversal") String originalTxnId;
-    business("Origin of the posting") String source;
-}
-
-take ClearingRecord as PostingRequest {
-    mapsame;
-    txnId = recordRef;
-    source = CLEARING_SOURCE;
-}
-
 Contract SettlementMove {
     long pay;
     long receive;
@@ -200,7 +122,7 @@ Contract FileSummary short fileSummary, fileSummaries {
     long amountTotal;
 }
 
-atomic query findReversalHistory(ReversalOf, ClearingRecord[]);
+atomic query lockNetworkClearing(NetworkClearing);
 
 atomic query summarizeFile(FileQuery, FileSummary[]);
 
@@ -228,93 +150,6 @@ atomic calculate stampFunding(IssuerFunding, NetworkOpening) {
     issuerFunding.openedOn = networkOpening.openedOn;
 }
 
-atomic check checkRecordInput(ClearingRecord) {
-    require(clearingRecord.networkId != BLANK, RejectionCode.NETWORK_REQUIRED);
-    require(clearingRecord.recordRef != BLANK, RejectionCode.RECORD_REF_REQUIRED);
-    require(clearingRecord.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
-    require(clearingRecord.recordType != null, RejectionCode.RECORD_TYPE_REQUIRED);
-}
-
-atomic check checkRecordAbsent(ClearingRecord) {
-    require(!clearingRecord, RejectionCode.RECORD_EXISTS);
-}
-
-// The record names the network, the card and the authorization; the other participants are
-// found by those keys.
-atomic calculate selectKeys(ClearingRecord, Card, PendingAuthorization, NetworkClearing) {
-    card.cardNumber = clearingRecord.cardNumber;
-    pendingAuthorization.authId = clearingRecord.authId;
-    networkClearing.networkId = clearingRecord.networkId;
-}
-
-atomic calculate selectOriginal(ClearingRecord, ReversalOf) {
-    reversalOf.networkId = clearingRecord.networkId;
-    reversalOf.recordRef = clearingRecord.originalRef;
-}
-
-atomic calculate evaluateReversal(ClearingRecord, ReversalOf, ClearingRecord[], Card) {
-    clearingRecord.outcome = Outcome.REJECTED;
-    clearingRecord.reason = RejectReason.ORIGINAL_NOT_FOUND;
-    if (card) {
-        boolean alreadyReversed = false;
-        for (ClearingRecord prior : clearingRecords) {
-            if (prior.recordType == RecordType.REVERSAL && prior.outcome == Outcome.REVERSED
-                    && prior.originalRef == reversalOf.recordRef) {
-                alreadyReversed = true;
-            }
-            if (prior.recordRef == reversalOf.recordRef && prior.recordType == RecordType.PRESENTMENT
-                    && (prior.outcome == Outcome.MATCHED || prior.outcome == Outcome.FORCED)
-                    && prior.cardNumber == clearingRecord.cardNumber && prior.accountId == card.accountId) {
-                clearingRecord.outcome = prior.amount == clearingRecord.amount ? Outcome.REVERSED : Outcome.REJECTED;
-                clearingRecord.reason = prior.amount == clearingRecord.amount ? RejectReason.NONE : RejectReason.AMOUNT_MISMATCH;
-            }
-        }
-        if (alreadyReversed) {
-            clearingRecord.outcome = Outcome.REJECTED;
-            clearingRecord.reason = RejectReason.ORIGINAL_NOT_CLEARED;
-        }
-    }
-}
-
-// A presentment matches an open hold for the account within the configured tolerance.
-atomic calculate decide(ClearingRecord, Card, PendingAuthorization, NetworkClearing, PostingRequest) {
-    clearingRecord.accountId = BLANK;
-    if (card && card.accountId != BLANK) {
-        clearingRecord.accountId = card.accountId;
-    }
-    PostingKind kind = PostingKind.NONE;
-    String matchedAuth = BLANK;
-    String originalTxn = BLANK;
-    if (clearingRecord.accountId == BLANK) {
-        clearingRecord.outcome = Outcome.REJECTED;
-        clearingRecord.reason = RejectReason.UNKNOWN_CARD;
-    } else if (clearingRecord.recordType == RecordType.PRESENTMENT) {
-        clearingRecord.reason = RejectReason.NONE;
-        clearingRecord.outcome = Outcome.FORCED;
-        kind = PostingKind.POST_FORCED;
-        if (clearingRecord.authId != BLANK && pendingAuthorization
-                && pendingAuthorization.holdStatus == HoldStatus.OPEN
-                && pendingAuthorization.accountId == card.accountId
-                && clearingRecord.amount * 100
-                    <= pendingAuthorization.heldAmount * (100 + networkClearing.tolerancePct)) {
-            clearingRecord.outcome = Outcome.MATCHED;
-            kind = PostingKind.POST_MATCHED;
-            matchedAuth = clearingRecord.authId;
-        }
-    } else if (clearingRecord.recordType == RecordType.CREDIT) {
-        clearingRecord.reason = RejectReason.NONE;
-        clearingRecord.outcome = Outcome.CREDITED;
-        kind = PostingKind.POST_CREDIT;
-    } else if (clearingRecord.outcome == Outcome.REVERSED) {
-        kind = PostingKind.REVERSE;
-        originalTxn = clearingRecord.originalRef;
-    }
-    postingRequest = clearingRecord;
-    postingRequest.kind = kind;
-    postingRequest.authId = matchedAuth;
-    postingRequest.originalTxnId = originalTxn;
-}
-
 atomic check checkSettlementInput(SettlementRecord) {
     require(settlementRecord.networkId != BLANK, RejectionCode.NETWORK_REQUIRED);
     require(settlementRecord.settlementId != BLANK, RejectionCode.SETTLEMENT_ID_REQUIRED);
@@ -325,12 +160,6 @@ atomic check checkSettlementInput(SettlementRecord) {
 
 atomic check checkSettlementAbsent(SettlementRecord) {
     require(!settlementRecord, RejectionCode.SETTLEMENT_EXISTS);
-}
-
-// A presentment adds to what was cleared, a credit or reversal takes from it; a rejected record counts for nothing.
-atomic calculate tallyCleared(ClearingRecord, NetworkClearing) {
-    networkClearing.cleared = networkClearing.cleared
-        + (clearingRecord.recordType == RecordType.PRESENTMENT ? clearingRecord.amount : -clearingRecord.amount);
 }
 
 // Paying the network settles what the issuer owes (amount at most minus the network position);
@@ -442,39 +271,6 @@ Scenario openIssuerFunding(IssuerFunding, NetworkOpening) {
     stampFunding;
     transaction {
         insertIssuerFunding;
-    }
-}
-
-Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
-        PostingRequest) {
-    checkRecordInput;
-    findClearingRecord(clearingRecord);
-    checkRecordAbsent;
-    selectKeys;
-    findNetworkClearing;
-    identify(networkClearing);
-    findCard;
-    if (clearingRecord.authId != BLANK) {
-        findPendingAuthorization;
-    }
-    if (clearingRecord.recordType == RecordType.REVERSAL) {
-        if (clearingRecord.originalRef != BLANK) {
-            selectOriginal;
-            findReversalHistory;
-        }
-        evaluateReversal;
-    }
-    decide;
-    if (clearingRecord.outcome == Outcome.REJECTED) {
-        transaction {
-            insertClearingRecord(clearingRecord);
-        }
-    } else {
-        tallyCleared;
-        transaction {
-            insertClearingRecord(clearingRecord);
-            updateNetworkClearing;
-        }
     }
 }
 

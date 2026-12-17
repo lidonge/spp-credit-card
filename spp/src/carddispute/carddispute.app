@@ -25,7 +25,7 @@ play CardLine by cardaccount.CardLine {
     accountId = accountId;
     available = available;
     used = used;
-    held = held;
+    protectedCredit = protectedCredit;
 }
 
 play InterestIncome by cardbilling.InterestIncome {

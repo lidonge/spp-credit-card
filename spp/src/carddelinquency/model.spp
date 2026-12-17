@@ -23,6 +23,7 @@ Enum RejectionCode {
     NOT_CHARGED_OFF,
     ACCOUNT_NOT_FROZEN,
     HOLDS_OUTSTANDING,
+    DISPUTE_PROTECTION_OUTSTANDING,
     CYCLE_NOT_CLOSED,
     LEDGER_MISMATCH,
     RECOVERY_NOT_POSITIVE,
@@ -474,6 +475,7 @@ atomic check checkAccountFrozen(CardAccount) {
 // are the whole credit line in use.
 atomic check checkWritable(CardLine, CardBalance) {
     require(cardLine.held == 0, RejectionCode.HOLDS_OUTSTANDING);
+    require(cardLine.protectedCredit == 0, RejectionCode.DISPUTE_PROTECTION_OUTSTANDING);
     require(cardBalance.cyclePurchase + cardBalance.cycleCash + cardBalance.cycleTransfer
         + cardBalance.cyclePromo == 0, RejectionCode.CYCLE_NOT_CLOSED);
     require(cardBalance.billedPurchase + cardBalance.billedCash + cardBalance.billedTransfer + cardBalance.billedPromo
@@ -577,24 +579,22 @@ Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[
     deriveAgeing;
     assessStage;
     assessPenalty;
-    if (delinquencyState) {
-        transaction {
-            updateDelinquencyState;
-        }
-    } else {
-        transaction {
-            insertDelinquencyState;
-        }
-    }
     if (ageingRun.noticeSent) {
         prepareNotice;
-        transaction {
-            insertPenaltyNotice;
-        }
     }
     if (ageingRun.stageChanged) {
         prepareStageEvent;
-        transaction {
+    }
+    transaction {
+        if (delinquencyState) {
+            updateDelinquencyState;
+        } else {
+            insertDelinquencyState;
+        }
+        if (ageingRun.noticeSent) {
+            insertPenaltyNotice;
+        }
+        if (ageingRun.stageChanged) {
             insertStageEvent;
         }
     }
