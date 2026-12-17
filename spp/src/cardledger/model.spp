@@ -16,7 +16,8 @@ Enum RejectReason {
     INVALID_CARD,
     MISSING_ACCOUNT,
     CARD_EXPIRED,
-    OVER_LIMIT
+    OVER_LIMIT,
+    ACCOUNT_NOT_OPEN
 }
 
 Enum RejectionCode {
@@ -33,6 +34,7 @@ Enum RejectionCode {
 
 Reference CardAccount from cardaccount.CardAccount {
     business("Card account number") String accountId;
+    AccountStatus status;
 }
 
 // The credit line (cardaccount.CardLine) is played in the APP: a posting moves the line and the ledger in one update.
@@ -252,6 +254,11 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
         cardTransaction.reason = RejectReason.MISSING_ACCOUNT;
     } else if (card.expiresOn < cardTransaction.postedOn) {
         cardTransaction.reason = RejectReason.CARD_EXPIRED;
+    } else if (!networkCleared
+            && (cardAccount.status == AccountStatus.FROZEN || cardAccount.status == AccountStatus.CLOSED)) {
+        // A frozen or closed account takes no new debit (it is frozen before charge-off); a posting the network
+        // already cleared is still booked, the issuer owes the network for it.
+        cardTransaction.reason = RejectReason.ACCOUNT_NOT_OPEN;
     } else {
         long hold = 0;
         if (pendingAuthorization && pendingAuthorization.holdStatus == HoldStatus.OPEN

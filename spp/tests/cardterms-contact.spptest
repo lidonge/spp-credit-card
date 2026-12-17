@@ -78,6 +78,7 @@ test "Charge-off clears an over-limit line and returns only the original credit 
     fake cardaccount.findCardLine returns { accountId = "A1"; available = -200; held = 0; used = 4200 }
     fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 4200 }
     fake cardaccount.findIssuerPool returns { poolId = "POOL"; unassigned = -4000 }
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = FROZEN }
     request {
         delinquencyState = { accountId = "A1" }; chargeOffRun = { chargedOffOn = "2026-12-10" };
         issuerPool = { poolId = "POOL" }; chargeOffLoss = { lossId = "LOSS" }

@@ -137,6 +137,35 @@ test "A posting from another origin above open to buy is still rejected" scenari
     expect NetworkSettlement "NET1".position == 0;
 }
 
+// F3: a frozen account takes no new debit from the cardholder side, so a charge-off snapshot cannot be overtaken;
+// a posting the network already cleared is still booked.
+test "A frozen account takes no new posting except one the network cleared" scenario postTransaction {
+    use plainLine;
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = FROZEN }
+    request {
+        cardTransaction = { txnId = "T9"; accountId = "A1"; cardNumber = "4111110000000013"; source = "POS TERM"; categoryCode = "5411"; amount = 700; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect reply.cardTransaction.status == REJECTED;
+    expect reply.cardTransaction.reason == ACCOUNT_NOT_OPEN;
+    expect CardBalance "A1".cyclePurchase == 0;
+    expect CardLine "A1".used == 0;
+    request {
+        cardTransaction = { txnId = "R10"; accountId = "A1"; cardNumber = "4111110000000013"; source = "CLEARING"; categoryCode = "5411"; amount = 700; postedOn = "2026-12-02" };
+        card = { cardNumber = "4111110000000013" };
+        cardAccount = { accountId = "A1" };
+        cardBalance = { accountId = "A1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect reply.cardTransaction.status == POSTED;
+    expect CardBalance "A1".cyclePurchase == 700;
+}
+
 test "A card of another account is rejected" scenario postTransaction {
     use plainLine;
     fake carddevice.findCard returns { cardNumber = "4111110000000013"; accountId = "A2"; expiresOn = "2029-12-01" }

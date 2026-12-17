@@ -9,6 +9,7 @@ Enum AgeBucket { CURRENT, DPD_1_29, DPD_30_59, DPD_60_89, DPD_90_119, DPD_120_14
 Enum PenaltyStatus { NONE, NOTICE_SENT, ACTIVE }
 Enum PlanKind { ARRANGEMENT, WORKOUT }
 Enum PlanStatus { ACTIVE, COMPLETED, DEFAULTED, REAGED }
+Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
 
 const int INSTALLMENT_DAYS = 30;
 const int MIN_WORKOUT_INSTALLMENTS = 3;
@@ -20,6 +21,7 @@ Enum RejectionCode {
     ALREADY_CHARGED_OFF,
     NOT_CHARGE_OFF_ELIGIBLE,
     NOT_CHARGED_OFF,
+    ACCOUNT_NOT_FROZEN,
     HOLDS_OUTSTANDING,
     CYCLE_NOT_CLOSED,
     LEDGER_MISMATCH,
@@ -61,6 +63,13 @@ Contract AgeingInput {
 
 Reference BillingAccount from cardbilling.BillingAccount { business("Card account number") String accountId; }
 Reference PaymentAccount from cardpayment.PaymentAccount { business("Card account number") String accountId; }
+// Charge-off needs a frozen account (A-546 class C: freeze, then compute, then transfer): once frozen, no new
+// authorization or cardholder posting can reach the buckets between the snapshot and the write-off.
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    AccountStatus status;
+}
+take DelinquencyState as CardAccount { mapsame; }
 take DelinquencyState as BillingAccount { mapsame; }
 take DelinquencyState as PaymentAccount { mapsame; }
 
@@ -457,7 +466,11 @@ atomic check checkChargeOffEligible(DelinquencyState) {
     require(delinquencyState.stage == DelinquencyStage.CHARGE_OFF_ELIGIBLE, RejectionCode.NOT_CHARGE_OFF_ELIGIBLE);
 }
 
-// The front end expires holds (cardauth) and closes the cycle (billing) first, so only billed buckets remain, and they
+atomic check checkAccountFrozen(CardAccount) {
+    require(cardAccount && cardAccount.status == AccountStatus.FROZEN, RejectionCode.ACCOUNT_NOT_FROZEN);
+}
+
+// The front end freezes the account (cardaccount), expires holds (cardauth) and closes the cycle (billing) first, so only billed buckets remain, and they
 // are the whole credit line in use.
 atomic check checkWritable(CardLine, CardBalance) {
     require(cardLine.held == 0, RejectionCode.HOLDS_OUTSTANDING);
@@ -588,10 +601,12 @@ Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[
 }
 
 Scenario chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool,
-        CollectionPlan) {
+        CollectionPlan, CardAccount) {
     findDelinquencyState;
     identify(delinquencyState);
     checkChargeOffEligible;
+    findCardAccount by delinquencyState;
+    checkAccountFrozen;
     findCardLine by delinquencyState;
     identify(cardLine);
     findCardBalance by delinquencyState;

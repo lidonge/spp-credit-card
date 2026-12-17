@@ -329,6 +329,7 @@ fixture writeOffBooks {
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 8000; held = 0; used = 42000 }
     fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 39000; billedPromo = 1000; interest = 1500; fees = 500; billedCash = 0; billedTransfer = 0 }
     fake cardaccount.findIssuerPool returns { poolId = "POOL"; unassigned = -50000 }
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = FROZEN }
 }
 
 fixture eligible {
@@ -377,6 +378,22 @@ test "An account that is not charge-off eligible is not written off" scenario ch
         chargeOffLoss = { lossId = "LOSS" }
     }
     expect rejected NOT_CHARGE_OFF_ELIGIBLE;
+}
+
+// F3: the front end freezes the account before charge-off, so nothing can reach the buckets after the snapshot.
+test "An account that is not frozen is not written off" scenario chargeOff {
+    use eligible;
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = ACTIVE }
+    request {
+        delinquencyState = { accountId = "A1" };
+        chargeOffRun = { chargedOffOn = "2026-12-10" };
+        issuerPool = { poolId = "POOL" };
+        chargeOffLoss = { lossId = "LOSS" }
+    }
+    expect rejected ACCOUNT_NOT_FROZEN;
+    expect ChargeOffLoss "LOSS".total == 0;
+    expect CardLine "A1".used == 42000;
+    expect DelinquencyState "A1".stage == CHARGE_OFF_ELIGIBLE;
 }
 
 test "Open authorization holds block the charge-off" scenario chargeOff {
