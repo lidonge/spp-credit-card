@@ -51,7 +51,10 @@ Enum RejectionCode {
     UNRECONCILED,
     FILE_REFERENCE_REQUIRED,
     FILE_TOTAL_INVALID,
-    FILE_CONTROL_MISMATCH
+    FILE_CONTROL_MISMATCH,
+    SWEEP_ID_REQUIRED,
+    SWEEP_EXISTS,
+    AMOUNT_ABOVE_SWEEPABLE
 }
 
 Reference Card from carddevice.Card {
@@ -67,6 +70,8 @@ Reference PendingAuthorization from cardauth.PendingAuthorization {
 }
 
 Role NetworkSettlement;
+// Owner: cardpayment. Funds received from cardholders and not yet swept to the issuer funding account.
+Role PaymentClearing;
 // Owner: carddispute. The credit confirmed to cardholders and claimed from the network by chargeback (networkRecoverable).
 Role DisputeSuspense;
 
@@ -112,6 +117,21 @@ Entity SettlementRecord {
 }
 
 take SettlementRecord as NetworkClearing { mapsame; }
+
+// Sweep of cash received into the issuer funding account. One record per sweep, unique by sweepId.
+Entity SweepRecord {
+    business("Sweep identifier, unique") String sweepId;
+    business("Payment clearing position swept") String clearingId;
+    business("Issuer funding account credited") String fundId;
+    business("Amount swept, minor units") long amount;
+}
+
+Contract SweepMove {
+    business("Amount moved to the issuer funding account") long amount;
+}
+
+take SweepRecord as PaymentClearing { mapsame; }
+take SweepRecord as IssuerFunding { mapsame; }
 
 // The network's answer to chargebacks raised by carddispute: it credits the issuer (RECOVERED, the receivable becomes
 // part of what the network owes, settled in cash by settleWithNetwork) or the issuer gives the claim up (WRITTEN_OFF,
@@ -358,6 +378,28 @@ atomic calculate prepareRecovery(RecoveryRecord, NetworkClearing, RecoveryMove) 
     networkClearing.recovered = networkClearing.recovered + recoveryMove.recover;
 }
 
+atomic check checkSweepInput(SweepRecord) {
+    require(sweepRecord.sweepId != BLANK, RejectionCode.SWEEP_ID_REQUIRED);
+    require(sweepRecord.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+atomic check checkSweepAbsent(SweepRecord) {
+    require(!sweepRecord, RejectionCode.SWEEP_EXISTS);
+}
+
+atomic check checkPaymentsSweepable(SweepRecord, PaymentClearing) {
+    require(sweepRecord.amount <= paymentClearing.position, RejectionCode.AMOUNT_ABOVE_SWEEPABLE);
+}
+
+atomic calculate prepareSweep(SweepRecord, SweepMove) {
+    sweepMove.amount = sweepRecord.amount;
+}
+
+// Payment sweep: cardholder funds held in the payment clearing position move to the issuer funding account.
+quantum update sweepPayments(PaymentClearing, IssuerFunding, SweepMove) {
+    paymentClearing.position -> issuerFunding.position : sweepMove.amount;
+}
+
 // Settlement in cash, either way: the leg that does not apply moves zero.
 quantum update settleNetwork(IssuerFunding, NetworkSettlement, SettlementMove) {
     issuerFunding.position -> networkSettlement.position : settlementMove.pay;
@@ -461,6 +503,25 @@ Scenario settleChargebackWithNetwork(RecoveryRecord, NetworkClearing, DisputeSus
             disputeSuspense.networkRecoverable: [0, null];
             disputeSuspense.absorbed: [null, null];
             networkSettlement.position: [null, null];
+        };
+    }
+}
+
+Scenario sweepPaymentClearing(SweepRecord, PaymentClearing, IssuerFunding, SweepMove) {
+    checkSweepInput;
+    findSweepRecord;
+    checkSweepAbsent;
+    findPaymentClearing by sweepRecord;
+    identify(paymentClearing);
+    findIssuerFunding by sweepRecord;
+    identify(issuerFunding);
+    checkPaymentsSweepable;
+    prepareSweep;
+    transaction {
+        insertSweepRecord;
+        sweepPayments bounds {
+            paymentClearing.position: [0, null];
+            issuerFunding.position: [null, null];
         };
     }
 }

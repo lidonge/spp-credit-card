@@ -464,3 +464,37 @@ test "Reconciliation allows for chargeback credits from the network" scenario se
     request reconcileNetwork { networkClearing = { networkId = "VISA" }; networkSettlement = { networkId = "VISA" } }
     expect rejected UNRECONCILED;
 }
+
+// F9: payments received sit in the payment clearing position until they are swept to the issuer funding account.
+fixture paymentsReceived {
+    use networkOnly;
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; position = 30000; openedOn = "2026-12-01" };
+    fake cardpayment.findPaymentClearing returns { clearingId = "MAIN"; position = 30000 }
+}
+
+test "A payment sweep moves received funds to the issuer funding account" scenario sweepPaymentClearing {
+    use paymentsReceived;
+    request { sweepRecord = { sweepId = "W1"; clearingId = "MAIN"; fundId = "F1"; amount = 30000 } }
+    expect accepted;
+    expect transfer PaymentClearing "MAIN".position -> IssuerFunding "F1".position : 30000;
+    expect PaymentClearing "MAIN".position == 0;
+    expect IssuerFunding "F1".position == 30000;
+    expect SweepRecord "W1".amount == 30000;
+}
+
+test "A sweep above the funds received, a repeated one or a bad one is rejected" scenario sweepPaymentClearing {
+    use paymentsReceived;
+    request { sweepRecord = { sweepId = "W1"; clearingId = "MAIN"; fundId = "F1"; amount = 30001 } }
+    expect rejected AMOUNT_ABOVE_SWEEPABLE;
+    expect PaymentClearing "MAIN".position == 30000;
+    request { sweepRecord = { sweepId = "W2"; clearingId = "MAIN"; fundId = "F1"; amount = 10000 } }
+    expect accepted;
+    request { sweepRecord = { sweepId = "W2"; clearingId = "MAIN"; fundId = "F1"; amount = 1 } }
+    expect rejected SWEEP_EXISTS;
+    request { sweepRecord = { sweepId = "W3"; clearingId = "MAIN"; fundId = "F1"; amount = 0 } }
+    expect rejected AMOUNT_NOT_POSITIVE;
+    request { sweepRecord = { sweepId = ""; clearingId = "MAIN"; fundId = "F1"; amount = 1 } }
+    expect rejected SWEEP_ID_REQUIRED;
+    expect PaymentClearing "MAIN".position == 20000;
+    expect IssuerFunding "F1".position == 10000;
+}

@@ -14,6 +14,11 @@ play NetworkSettlement by cardledger.NetworkSettlement {
     position = position;
 }
 
+play PaymentClearing by cardpayment.PaymentClearing {
+    clearingId = clearingId;
+    position = position;
+}
+
 play DisputeSuspense by carddispute.DisputeSuspense {
     suspenseId = suspenseId;
     networkRecoverable = networkRecoverable;
@@ -31,6 +36,9 @@ tables entities {
         primarykey(ClearingRecord.networkId, ClearingRecord.recordRef);
         index byFile(ClearingRecord.fileId, ClearingRecord.networkId);
         index byOriginal(ClearingRecord.networkId, ClearingRecord.originalRef);
+    }
+    table SWEEP_RECORD(SweepRecord) {
+        primarykey(SweepRecord.sweepId);
     }
     table RECOVERY_RECORD(RecoveryRecord) {
         primarykey(RecoveryRecord.recoveryId);
