@@ -63,7 +63,7 @@ own the issuer positions of their business, so each event is one quantum update:
 
 | Service | Rule |
 | --- | --- |
-| `openDispute` | Notice at most 60 days after the first statement that shows the error (1026.13(b)(1)); acknowledge-by = notice + 30 days (c)(1); resolve-by = the earlier of the next statement date + 2 months (two complete cycles) and notice + 90 days (c)(2); unauthorized use leaves liability min(50.00 or the issuer cap, amount) with the cardholder, none without the (b)(2) conditions or after notice (1026.12(b)); provisional credit = disputed amount - liability, moved off the billed purchases into the suspense (`holdProvisional`, with the line given back) so it is not due and earns no interest (d)(1). |
+| `openDispute` | Notice at most 60 days after the first statement that shows the error (1026.13(b)(1)); acknowledge-by = notice + 30 days (c)(1); resolve-by = the earlier of the next statement date + 2 months (two complete cycles) and notice + 90 days (c)(2); unauthorized use leaves liability min(50.00 or the issuer cap, amount) with the cardholder, none without the (b)(2) conditions or after notice (1026.12(b)); provisional credit = disputed amount - liability, moved off the billed balance of the disputed transaction's segment (purchase, cash, balance transfer, promotional) into the suspense (`holdProvisional`, with the line given back) so it is not due and earns no interest (d)(1); a part the cardholder has already repaid is credited to the credit balance instead. |
 | `acknowledgeDispute` | Marks the acknowledgement late if after the 30 days. |
 | `raiseChargeback` | Records the network case reference. |
 | `resolveDispute` | Credit confirmed W of provisional credit P; upheld U = P - W is re-debited with the finance charge F = U x APR bp x days open / 3,650,000 (rounded down) (g)(1); a missed deadline forfeits U + F up to 50.00, principal first (f); W gives back the related interest and fees pro rata W / P (e); W goes to the network receivable if a chargeback was raised, else the issuer absorbs it; pay-by date = resolution + 10 days (g)(2). |
@@ -79,14 +79,14 @@ amounts, written once at resolution).
 | --- | --- |
 | `ageAccount` (one account and day; the batch driver loops) | Days past due from the oldest unpaid minimum; buckets 1-29, 30-59, 60-89, 90-119, 120-149, 150-179, 180+; stages CURRENT, EARLY (1-29), COLLECTIONS (30-89), LATE_COLLECTIONS (90 to charge-off age), CHARGE_OFF_ELIGIBLE (180 by default, `chargeOffDays`); each change is logged in `StageEvent`. Penalty APR (1026.55(b)(4)): above 60 days (`penaltyDays`) a notice is recorded with an effective date 45 days later (1026.9(g), `noticeDays`); the status becomes ACTIVE on that date; it ends after 6 (`cureCount`) consecutive minimum payments received by their due dates; a notice is withdrawn if the account is current before it takes effect. Each statement counts once (by cycle number). |
 | `reviewPenaltyApr`, `planPenaltyReview` (readonly) | Reg Z 1026.59: an ACTIVE penalty APR is reviewed at least every six months. `DelinquencyState.nextReviewOn` is set when the rate takes effect (effective date + 6 months). `reviewPenaltyApr` records the review (`PenaltyReview`: due date, review date, `late`, `justified`, evaluation reference): if the factors still justify the rate the next review is due 6 months after this one, otherwise the penalty APR ends at once (the rule allows 45 days) and billing stops applying it. The evaluation of the factors is the issuer's decision and comes with the request; `planPenaltyReview` says whether a review is due on a day. |
-| `chargeOff` | Needs stage CHARGE_OFF_ELIGIBLE, no holds, open cycle closed, and billed buckets = `CardAccount.used`. Writes principal, interest and fees to `ChargeOffLoss.total`, returns the line to the issuer pool, records the amounts. The front end closes the account afterwards. |
-| `recoverAfterChargeOff` | Books cash against `ChargeOffLoss` (`total -> recovered`), never above the amount written off. |
+| `chargeOff` | Needs stage CHARGE_OFF_ELIGIBLE, a frozen account (freeze, then compute, then transfer), no holds, open cycle closed, and billed buckets = `CardLine.used`. Writes principal, interest and fees to `ChargeOffLoss.total`, returns the line to the issuer pool, records the amounts. The front end closes the account afterwards. |
+| `recoverAfterChargeOff` | Books cash against `ChargeOffLoss` (`total -> recovered`), never above the amount written off; `cardclearing.sweepRecoveredCash` moves the recovered cash to `IssuerFunding`. |
 
 ### Played positions and what the front end passes
 
 | Domain | Owns | Plays | Updates |
 | --- | --- | --- | --- |
-| `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`; opened by `openDisputeSuspense`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` (cardbilling) | `holdProvisional`: billed purchases to the suspense, line used back to available. `settleDispute`: suspense to network recoverable, absorbed or back to the billed purchases; finance charge from the income book to `interest`; related interest and fees back to the income books; the line follows |
+| `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`; opened by `openDisputeSuspense`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` (cardbilling) | `holdProvisional`: billed balance of the segment (and, for a repaid part, the credit balance) to the suspense, line used back to available. `settleDispute`: suspense to network recoverable, absorbed or back to the billed balance of the segment; finance charge from the income book to `interest`; related interest and fees back to the income books; the line follows |
 | `carddelinquency` | `ChargeOffLoss` (`total`, `recovered`; opened by `openChargeOffLoss`) | `CardBalance`, `CardLine`, `IssuerPool` | `writeOff`: every billed bucket whole to `total`, the line in use and open to buy to `IssuerPool.unassigned`. `recordRecovery`: `total -> recovered` |
 
 The ageing facts (`AgeingInput`: `hasDue`, `oldestUnpaidDueOn`, `overdueMinimum`, `lastDueCycle`, `lastDuePaidOnTime`) are
@@ -114,7 +114,12 @@ Tests seed the played rows with `given` and fake the owners' reads; the legs are
   expense, the line back to open to buy. The pseudo counterparty `REWARDS` on the network position is gone.
 * `cardclearing` has no money book of its own. What the issuer owes a network is `cardledger.NetworkSettlement.position`,
   played; `settleWithNetwork` is one update (`settleNetwork`) between it and `IssuerFunding`. `NetworkClearing` keeps the
-  match tolerance and two control totals (`cleared`, `settled`); reconciliation: `cleared + position == settled`.
+  match tolerance and the control totals (`cleared`, `settled`, `recovered`); reconciliation:
+  `cleared + position == settled + recovered`. A posting the network cleared is booked even over the limit, so the
+  reconciliation holds; operator entries and balance transfers book against `cardledger.PostingFunding`
+  (`MANUAL_ENTRY`, `BALANCE_TRANSFER`, opened by `openFundingPosition`), not the network position.
+  `sweepPaymentClearing` moves cardholder funds from `cardpayment.PaymentClearing` to `IssuerFunding` (`sweepPayments`),
+  `sweepRecoveredCash` moves recovered cash from `carddelinquency.ChargeOffLoss.recovered` to it (`sweepRecoveries`).
 
 ## P3: fees, card replacement, autopay and the lifecycle journey
 
