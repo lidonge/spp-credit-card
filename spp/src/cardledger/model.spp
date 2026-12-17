@@ -7,6 +7,10 @@ Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
 Enum TxnStatus { POSTED, REVERSED, REJECTED }
 Enum VerificationOutcome { VERIFIED, MISSING_CARD, MISSING_ACCOUNT }
 
+// Origin of a posting the network has already cleared (cardclearing hands it over with this source): the issuer owes
+// the network for it, so it is booked even when it takes the account over its limit (force post, bound lifted).
+const String CLEARING_SOURCE = "CLEARING";
+
 Enum RejectReason {
     NONE,
     INVALID_CARD,
@@ -213,6 +217,7 @@ Contract PostingPlan {
     long cyclePrincipal;
     long billedPrincipal;
     long surplus;
+    business("The lower bound of open to buy is lifted: nothing is drawn from it, or the network already cleared the posting") boolean floorLifted;
 }
 
 Contract VerificationResult {
@@ -240,6 +245,7 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
         cardTransaction.segment = BalanceSegment.PURCHASE;
     }
     cardTransaction.reason = RejectReason.NONE;
+    boolean networkCleared = cardTransaction.source == CLEARING_SOURCE;
     if (!card) {
         cardTransaction.reason = RejectReason.INVALID_CARD;
     } else if (!cardAccount || card.accountId != cardAccount.accountId) {
@@ -260,10 +266,11 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
             postingPlan.fromHold = hold;
             postingPlan.fromAvailable = cardTransaction.amount - hold;
         }
-        if (postingPlan.fromAvailable > 0 && postingPlan.fromAvailable > cardLine.available) {
+        if (!networkCleared && postingPlan.fromAvailable > 0 && postingPlan.fromAvailable > cardLine.available) {
             cardTransaction.reason = RejectReason.OVER_LIMIT;
         }
     }
+    postingPlan.floorLifted = postingPlan.fromAvailable == 0 || networkCleared;
     if (cardTransaction.reason == RejectReason.NONE) {
         cardTransaction.status = TxnStatus.POSTED;
         cardTransaction.fromHold = postingPlan.fromHold;
@@ -574,7 +581,7 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
         transaction {
             insertCardTransaction;
         }
-    } else if (postingPlan.fromAvailable == 0) {
+    } else if (postingPlan.floorLifted) {
         transaction {
             insertCardTransaction;
             if (paymentAccount) {
