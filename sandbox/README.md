@@ -1,7 +1,7 @@
 # Local credit card sandboxes
 
 The native sandbox exposes the generated S++ REST API. The BIAN sandbox
-implements BIAN 14.0 semantic API shapes for 200 operations. Coverage is published in the
+implements BIAN 14.0 semantic API shapes for 221 operations. Coverage is published in the
 [operation catalog](bian/operations.csv) and the local
 conformance report. Keep public BIAN claims to that wording. Use synthetic data
 in both sandboxes.
@@ -58,5 +58,5 @@ validates requests and 2xx responses against the original BIAN contracts.
   --summary sandbox/runtime/bian/dist/conformance.json
 ```
 
-The expected result is 200 passing operations. The catalog marks 208 other
+The expected result is 221 passing operations. The catalog marks 187 other
 operations HTTP 501. See [BIAN API coverage and deviations](../docs/bian-api.md).

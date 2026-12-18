@@ -1,6 +1,6 @@
 # BIAN 14.0 API sandbox
 
-The credit-card sandbox implements BIAN 14.0 semantic API shapes for 200
+The credit-card sandbox implements BIAN 14.0 semantic API shapes for 221
 operations. Coverage is published in the
 [operation catalog](../sandbox/bian/operations.csv). APP interface adapters
 map HTTP routes, JSON fields and business rejections to existing S++ scenarios.
@@ -23,7 +23,7 @@ contracts.
 The catalog lists 408 operations across 27 service domains. Local conformance
 replays synthetic requests against a fresh BIAN jar and validates each request
 and 2xx response using the upstream contracts. The integration run passed
-200 of 200 implemented operations. The proxy returns HTTP 501 for the 208
+221 of 221 implemented operations. The proxy returns HTTP 501 for the 187
 remaining catalog operations. See the [service-domain mapping](bian-mapping.md)
 for broader business coverage.
 
