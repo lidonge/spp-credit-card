@@ -98,6 +98,14 @@ Tests: spp/tests/cardbilling.spptest (US-REGZ account with a 400.00 initial limi
 its cap, regime required at opening), spp/tests/cardposting.spptest (posting path). Existing test fixtures gained `regimeCode`.
 Demo data only; this is not a statement of regulatory compliance.
 
+Extension: the penalty APR rules are bound to the same field. `carddelinquency.ageAccount` reads `BillingAccount.regimeCode`
+(`findBillingAccount`) and runs the penalty states (notice after more than the policy days past due, effective date by date
+operators, cure after the policy count of on-time minimums, six-monthly review of 1026.59) only for `US-REGZ`. An account of
+another regime is aged normally (days past due, bucket, stage, contact) but never gets a penalty notice or status, so
+`cardbilling.closeCycle` never applies a penalty rate to it. The day counts stay in `AgeingPolicy` (zero means 60, 45 and 6);
+`penaltyAprBp` stays a product term. No rejection: ageing is a batch over every account, so an unknown regime is not an error
+there. Tests: spp/tests/carddelinquency.spptest ("another regime", "notice day count comes from the policy").
+
 ## D6 minimum payment warning figures use one blended APR
 
 `cardbilling.computeMinimumPaymentWarning` (run in `closeCycle` after `buildStatement`) stores the figures of Reg Z 1026.7(b)(12) on the

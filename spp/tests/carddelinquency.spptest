@@ -5,6 +5,7 @@ application cardplatform;
 // counts use calendar days: a payment due on 2026-11-25 and still unpaid on 2026-12-10 is 15 days past due.
 
 test "An account with no statement yet is current" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -15,6 +16,7 @@ test "An account with no statement yet is current" scenario ageAccount {
 }
 
 test "15 days past due is early delinquency in the 1-29 bucket" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -28,11 +30,13 @@ test "15 days past due is early delinquency in the 1-29 bucket" scenario ageAcco
 }
 
 test "Paying on the due date is not late, the next day is one day past due" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-12-10"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.dpd == 0;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-12-10"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -42,6 +46,7 @@ test "Paying on the due date is not late, the next day is one day past due" scen
 }
 
 test "A satisfied minimum is not past due even when the old due date has passed" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P5"; statementId = "S5"; minimumApplied = 2500; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -50,6 +55,7 @@ test "A satisfied minimum is not past due even when the old due date has passed"
 }
 
 test "Ageing buckets at 46, 60 and 90 days" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -57,6 +63,7 @@ test "Ageing buckets at 46, 60 and 90 days" scenario ageAccount {
     expect reply.delinquencyState.dpd == 46;
     expect reply.delinquencyState.bucket == DPD_30_59;
     expect reply.delinquencyState.stage == COLLECTIONS;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -64,6 +71,7 @@ test "Ageing buckets at 46, 60 and 90 days" scenario ageAccount {
     expect reply.delinquencyState.dpd == 60;
     expect reply.delinquencyState.bucket == DPD_60_89;
     expect reply.delinquencyState.stage == COLLECTIONS;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-09-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -74,22 +82,26 @@ test "Ageing buckets at 46, 60 and 90 days" scenario ageAccount {
 }
 
 test "Stage changes are counted as the account ages and cures" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.stageChanges == 1;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.stageChanges == 1;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.stageChanges == 2;
     expect reply.stageEvent.toStage == COLLECTIONS;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S6"; cycleNo = 6; dueOn = "2026-12-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-26" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -100,6 +112,7 @@ test "Stage changes are counted as the account ages and cures" scenario ageAccou
 }
 
 test "Charge-off eligibility at 180 days past due by default" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-06-14"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -107,6 +120,7 @@ test "Charge-off eligibility at 180 days past due by default" scenario ageAccoun
     // 2026-06-14 to 2026-12-10: 16 + 31 + 31 + 30 + 31 + 30 + 10 = 179 days.
     expect reply.delinquencyState.dpd == 179;
     expect reply.delinquencyState.stage == LATE_COLLECTIONS;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-06-14"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -117,6 +131,7 @@ test "Charge-off eligibility at 180 days past due by default" scenario ageAccoun
 }
 
 test "The charge-off age is configurable" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-08-07"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -124,6 +139,7 @@ test "The charge-off age is configurable" scenario ageAccount {
     expect accepted;
     expect reply.delinquencyState.dpd == 125;
     expect reply.delinquencyState.stage == LATE_COLLECTIONS;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-08-07"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A2" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 120 } }
@@ -132,12 +148,14 @@ test "The charge-off age is configurable" scenario ageAccount {
 }
 
 test "Penalty APR: 60 days late is not enough, 61 days sends the notice" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.dpd == 60;
     expect reply.delinquencyState.penaltyStatus == NONE;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -150,17 +168,52 @@ test "Penalty APR: 60 days late is not enough, 61 days sends the notice" scenari
     expect reply.penaltyNotice.effectiveOn == "2027-01-25";
 }
 
+test "Penalty APR rules do not apply to an account of another regime" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "OTHER" }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    // 61 days past due is ageing as usual, but no penalty notice is produced and the status stays NONE
+    expect accepted;
+    expect reply.delinquencyState.dpd == 61;
+    expect reply.delinquencyState.bucket == DPD_60_89;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    expect reply.delinquencyState.penaltyNoticeNo == 0;
+    expect reply.ageingRun.noticeSent == false;
+}
+
+test "Penalty APR notice day count comes from the policy, not a fixed 45 days" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 90; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
+    // a 90-day threshold: 61 days past due is not yet enough
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-10" }; ageingPolicy = { penaltyDays = 90; noticeDays = 30; cureCount = 0; chargeOffDays = 0 } }
+    // 91 days past due: notice sent 2027-01-10, effective 30 days later: 2027-01-10 + 30 days = 2027-02-09
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    expect reply.penaltyNotice.effectiveOn == "2027-02-09";
+}
+
 test "Penalty APR applies from the effective date of the notice, not before" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-24" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -172,11 +225,13 @@ test "Penalty APR applies from the effective date of the notice, not before" sce
 }
 
 test "A notice is withdrawn when the account is brought current before it takes effect" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S6"; cycleNo = 6; dueOn = "2027-01-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -186,42 +241,50 @@ test "A notice is withdrawn when the account is brought current before it takes 
 }
 
 test "The penalty APR ends after six consecutive on-time minimum payments" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == ACTIVE;
     // Paid up; statements 6 to 10 are paid on time (5 payments), the 11th makes six.
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S6"; cycleNo = 6; dueOn = "2027-02-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 1;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S7"; cycleNo = 7; dueOn = "2027-03-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 2;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S8"; cycleNo = 8; dueOn = "2027-04-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 3;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S9"; cycleNo = 9; dueOn = "2027-05-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P9"; statementId = "S9"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 4;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S10"; cycleNo = 10; dueOn = "2027-06-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P10"; statementId = "S10"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 5;
     expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S11"; cycleNo = 11; dueOn = "2027-07-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -231,29 +294,35 @@ test "The penalty APR ends after six consecutive on-time minimum payments" scena
 }
 
 test "A late payment restarts the on-time count and the same statement is never counted twice" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S6"; cycleNo = 6; dueOn = "2027-02-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S7"; cycleNo = 7; dueOn = "2027-03-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 2;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S7"; cycleNo = 7; dueOn = "2027-03-10"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 2;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S8"; cycleNo = 8; dueOn = "2027-04-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; minimumApplied = 2500; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -263,39 +332,48 @@ test "A late payment restarts the on-time count and the same statement is never 
 }
 
 test "A second spell of 61 days past due after a cure sends a new notice" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-25" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S6"; cycleNo = 6; dueOn = "2027-02-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S7"; cycleNo = 7; dueOn = "2027-03-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S8"; cycleNo = 8; dueOn = "2027-04-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S9"; cycleNo = 9; dueOn = "2027-05-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P9"; statementId = "S9"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S10"; cycleNo = 10; dueOn = "2027-06-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P10"; statementId = "S10"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S11"; cycleNo = 11; dueOn = "2027-07-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NONE;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S11"; cycleNo = 11; dueOn = "2027-07-10"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-09-09" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -307,6 +385,7 @@ test "A second spell of 61 days past due after a cure sends a new notice" scenar
 }
 
 test "An account without an id is rejected" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -315,6 +394,7 @@ test "An account without an id is rejected" scenario ageAccount {
 
 test "A charged-off account is not aged again" scenario ageAccount {
     given DelinquencyState "A9" { accountId = "A9"; stage = CHARGED_OFF; chargedOffTotal = 1000; recoveredTotal = 0 };
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A9" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -533,6 +613,7 @@ test "Charge-off closes an active plan and recovery debits the same loss book" s
 
 // Ageing facts come from the statements of cardbilling and the payments of cardpayment (read through their queries).
 test "The oldest unpaid minimum of the statement history sets the days past due" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [
         { statementId = "S2"; cycleNo = 2; dueOn = "2026-11-25"; minimumDue = 3000 },
         { statementId = "S1"; cycleNo = 1; dueOn = "2026-10-25"; minimumDue = 2500 }] }
@@ -545,6 +626,7 @@ test "The oldest unpaid minimum of the statement history sets the days past due"
 }
 
 test "A met minimum on a later statement settles the arrears before it" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [
         { statementId = "S2"; cycleNo = 2; dueOn = "2026-11-25"; minimumDue = 3000 },
         { statementId = "S1"; cycleNo = 1; dueOn = "2026-10-25"; minimumDue = 2500 }] }
@@ -556,6 +638,7 @@ test "A met minimum on a later statement settles the arrears before it" scenario
 }
 
 test "A part payment leaves the minimum overdue from its due date" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [
         { paymentId = "P1"; statementId = "S1"; minimumApplied = 1000; creditedAfterDue = false },
@@ -574,6 +657,7 @@ test "A part payment leaves the minimum overdue from its due date" scenario ageA
 }
 
 test "A statement is late only after its due date" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2026-12-10"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -640,6 +724,7 @@ test "A review is due on the day six months after the rate took effect" scenario
 
 test "Curing the penalty APR clears the review date" scenario ageAccount {
     given DelinquencyState "A1" { accountId = "A1"; stage = CURRENT; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; onTimeCount = 5; lastCountedCycle = 10; nextReviewOn = "2027-07-25" };
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S11"; cycleNo = 11; dueOn = "2027-06-09"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
@@ -661,6 +746,7 @@ test "An open dispute blocks charge-off with its own reason" scenario chargeOff 
 }
 
 test "Ageing persists the stage, penalty notice and event when both are due" scenario ageAccount {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = {} }
@@ -676,6 +762,7 @@ test "A conflicting stage event rolls back the ageing state and penalty notice" 
     given DelinquencyState "A1" { accountId = "A1"; stage = CURRENT; bucket = CURRENT; penaltyStatus = NONE;
         penaltyNoticeNo = 0; stageChanges = 0 };
     given StageEvent "spp-composite:QTE.MQ" { accountId = "A1"; seqNo = 1; fromStage = CURRENT; toStage = EARLY; occurredOn = "2026-10-12" };
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-10-11"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = {} }
