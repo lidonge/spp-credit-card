@@ -53,11 +53,13 @@ Scenario maintainRewardAward(RewardAward, AwardTerms) {
 }
 
 Scenario redeemRewardAward(RewardRedemption, RewardAward, RewardLot[], PointsBalance,
-        PointsPool, RewardProgram, PointsMove) {
+        PointsPool, RewardProgram, PointsMove, PointsAccountControl) {
     findRewardRedemption;
     checkRedemptionAbsent;
     findPointsBalance by rewardRedemption;
     identify(pointsBalance);
+    findPointsAccountControl by rewardRedemption;
+    checkNotFrozen;
     findPointsPool;
     identify(pointsPool);
     findRewardProgram;

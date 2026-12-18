@@ -1,0 +1,98 @@
+domain cardoffer;
+application cardplatform;
+
+fixture proposedOffer {
+    request proposeCardOffer {
+        offerProposal = {
+            offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "GOLD-REV-1";
+            offeredOn = "2026-12-01"; expiresOn = "2026-12-15"
+        }
+    }
+    expect accepted;
+}
+
+fixture acceptedOffer {
+    use proposedOffer;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-05"; decision = ACCEPTED } }
+    expect accepted;
+}
+
+fixture goldAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A1"; productCode = "GOLD" }
+}
+
+fixture basicAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A2"; productCode = "BASIC" }
+}
+
+test "An accepted offer is fulfilled once by an account on the offered product" scenario fulfilCardOffer {
+    use acceptedOffer;
+    use goldAccount;
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = "A1"; fulfilledOn = "2026-12-06" } }
+    expect accepted;
+    expect OfferFulfilment "O1".accountId == "A1";
+    expect OfferFulfilment "O1".fulfilledOn == "2026-12-06";
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = "A1"; fulfilledOn = "2026-12-07" } }
+    expect rejected ALREADY_FULFILLED;
+    expect OfferFulfilment "O1".fulfilledOn == "2026-12-06";
+}
+
+test "An offer that was declined, terminated or not answered cannot be fulfilled" scenario fulfilCardOffer {
+    use proposedOffer;
+    use goldAccount;
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = "A1"; fulfilledOn = "2026-12-06" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-05"; decision = DECLINED } }
+    expect accepted;
+    request fulfilCardOffer { offerFulfilmentRequest = { offerId = "O1"; accountId = "A1"; fulfilledOn = "2026-12-06" } }
+    expect rejected OFFER_NOT_ACCEPTED;
+    request { offerFulfilmentRequest = { offerId = "UNKNOWN"; accountId = "A1"; fulfilledOn = "2026-12-06" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Fulfilment needs an account, a date not before the acceptance and the offered product" scenario fulfilCardOffer {
+    use acceptedOffer;
+    use basicAccount;
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = ""; fulfilledOn = "2026-12-06" } }
+    expect rejected ACCOUNT_REQUIRED;
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = "A2"; fulfilledOn = "2026-12-04" } }
+    expect rejected FULFILMENT_DATE_INVALID;
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = "A2" } }
+    expect rejected FULFILMENT_DATE_INVALID;
+    request { offerFulfilmentRequest = { offerId = "O1"; accountId = "A2"; fulfilledOn = "2026-12-05" } }
+    expect rejected ACCOUNT_PRODUCT_MISMATCH;
+}
+
+test "A disclosure acknowledgment is stored per offer and document and can be retrieved" scenario acknowledgeOfferDisclosure {
+    use proposedOffer;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "SCHUMER-BOX-1"; acknowledgedOn = "2026-12-02" } }
+    expect accepted;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "SCHUMER-BOX-2"; acknowledgedOn = "2026-12-15" } }
+    expect accepted;
+    request viewOfferDisclosure { disclosureSelection = { offerId = "O1"; disclosureRef = "SCHUMER-BOX-1" } }
+    expect accepted;
+    expect reply.offerDisclosureAck.acknowledgedOn == "2026-12-02";
+    request viewOfferDisclosure { disclosureSelection = { offerId = "O1"; disclosureRef = "SCHUMER-BOX-2" } }
+    expect accepted;
+    expect reply.offerDisclosureAck.acknowledgedOn == "2026-12-15";
+    request viewOfferDisclosure { disclosureSelection = { offerId = "O1"; disclosureRef = "OTHER" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "A disclosure is acknowledged once, inside the offer window, for an existing offer" scenario acknowledgeOfferDisclosure {
+    use proposedOffer;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "SCHUMER-BOX-1"; acknowledgedOn = "2026-12-02" } }
+    expect accepted;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "SCHUMER-BOX-1"; acknowledgedOn = "2026-12-03" } }
+    expect rejected DISCLOSURE_ALREADY_ACKNOWLEDGED;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "X"; acknowledgedOn = "2026-11-30" } }
+    expect rejected ACKNOWLEDGMENT_OUTSIDE_WINDOW;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "X"; acknowledgedOn = "2026-12-16" } }
+    expect rejected ACKNOWLEDGMENT_OUTSIDE_WINDOW;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = "X" } }
+    expect rejected ACKNOWLEDGMENT_OUTSIDE_WINDOW;
+    request { disclosureAcknowledgment = { offerId = "O1"; disclosureRef = ""; acknowledgedOn = "2026-12-02" } }
+    expect rejected DISCLOSURE_REF_REQUIRED;
+    request { disclosureAcknowledgment = { offerId = "UNKNOWN"; disclosureRef = "X"; acknowledgedOn = "2026-12-02" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

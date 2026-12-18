@@ -1,0 +1,115 @@
+domain cardoffer;
+
+Enum FulfilmentRejection {
+    ACCOUNT_REQUIRED, OFFER_NOT_ACCEPTED, FULFILMENT_DATE_INVALID, ALREADY_FULFILLED,
+    ACCOUNT_PRODUCT_MISMATCH, DISCLOSURE_REF_REQUIRED, ACKNOWLEDGMENT_OUTSIDE_WINDOW, DISCLOSURE_ALREADY_ACKNOWLEDGED
+}
+
+Reference CardAccount from cardaccount.CardAccount {
+    business("Card account number") String accountId;
+    String productCode;
+}
+
+// The card account opened because the customer accepted the offer.
+Entity OfferFulfilment {
+    business("Issuer offer identifier") String offerId;
+    business("Card account opened for the offer") String accountId;
+    Date fulfilledOn;
+}
+
+Contract OfferFulfilmentRequest {
+    business("Issuer offer identifier") String offerId;
+    business("Card account opened for the offer") String accountId;
+    Date fulfilledOn;
+}
+
+take OfferFulfilmentRequest as CardOffer { mapsame; }
+take OfferFulfilmentRequest as OfferResponse { mapsame; }
+take OfferFulfilmentRequest as OfferFulfilment { mapsame; }
+take OfferFulfilmentRequest as CardAccount { mapsame; }
+
+atomic check checkFulfilment(OfferResponse, OfferFulfilmentRequest) {
+    require(!offerFulfilmentRequest.accountId.isBlank, FulfilmentRejection.ACCOUNT_REQUIRED);
+    require(offerResponse.decision == OfferDecision.ACCEPTED, FulfilmentRejection.OFFER_NOT_ACCEPTED);
+    require(offerFulfilmentRequest.fulfilledOn != null && offerFulfilmentRequest.fulfilledOn >= offerResponse.decidedOn,
+        FulfilmentRejection.FULFILMENT_DATE_INVALID);
+}
+
+// A missing account has no product, so it fails the same check.
+atomic check checkFulfilmentAccount(CardOffer, CardAccount) {
+    require(cardAccount.productCode == cardOffer.productCode, FulfilmentRejection.ACCOUNT_PRODUCT_MISMATCH);
+}
+
+atomic check requireNewFulfilment(OfferFulfilment) {
+    require(!offerFulfilment, FulfilmentRejection.ALREADY_FULFILLED);
+}
+
+atomic calculate prepareFulfilment(OfferFulfilment, OfferFulfilmentRequest) {
+    offerFulfilment = offerFulfilmentRequest;
+}
+
+Scenario fulfilCardOffer(CardOffer, OfferResponse, OfferFulfilment, OfferFulfilmentRequest, CardAccount) {
+    findCardOffer by offerFulfilmentRequest;
+    identify(cardOffer);
+    findOfferResponse by offerFulfilmentRequest;
+    identify(offerResponse);
+    checkFulfilment;
+    findCardAccount by offerFulfilmentRequest;
+    checkFulfilmentAccount;
+    findOfferFulfilment by offerFulfilmentRequest;
+    requireNewFulfilment;
+    prepareFulfilment;
+    transaction { insertOfferFulfilment; }
+}
+
+// The customer confirms receipt of one disclosure document of an offer (application and solicitation disclosures,
+// 12 CFR 1026.60).
+Entity OfferDisclosureAck {
+    business("Issuer offer identifier") String offerId;
+    business("Reference of the disclosure document shown to the customer") String disclosureRef;
+    Date acknowledgedOn;
+}
+
+Contract DisclosureAcknowledgment {
+    business("Issuer offer identifier") String offerId;
+    business("Reference of the disclosure document shown to the customer") String disclosureRef;
+    Date acknowledgedOn;
+}
+
+Contract DisclosureSelection {
+    business("Issuer offer identifier") String offerId;
+    business("Reference of the disclosure document shown to the customer") String disclosureRef;
+}
+
+take DisclosureAcknowledgment as CardOffer { mapsame; }
+take DisclosureAcknowledgment as OfferDisclosureAck { mapsame; }
+take DisclosureSelection as OfferDisclosureAck { mapsame; }
+
+atomic check checkDisclosureAcknowledgment(CardOffer, DisclosureAcknowledgment) {
+    require(!disclosureAcknowledgment.disclosureRef.isBlank, FulfilmentRejection.DISCLOSURE_REF_REQUIRED);
+    require(disclosureAcknowledgment.acknowledgedOn != null && disclosureAcknowledgment.acknowledgedOn >= cardOffer.offeredOn
+        && disclosureAcknowledgment.acknowledgedOn <= cardOffer.expiresOn, FulfilmentRejection.ACKNOWLEDGMENT_OUTSIDE_WINDOW);
+}
+
+atomic check requireNewDisclosureAck(OfferDisclosureAck) {
+    require(!offerDisclosureAck, FulfilmentRejection.DISCLOSURE_ALREADY_ACKNOWLEDGED);
+}
+
+atomic calculate prepareDisclosureAck(OfferDisclosureAck, DisclosureAcknowledgment) {
+    offerDisclosureAck = disclosureAcknowledgment;
+}
+
+Scenario acknowledgeOfferDisclosure(CardOffer, OfferDisclosureAck, DisclosureAcknowledgment) {
+    findCardOffer by disclosureAcknowledgment;
+    identify(cardOffer);
+    checkDisclosureAcknowledgment;
+    findOfferDisclosureAck by disclosureAcknowledgment;
+    requireNewDisclosureAck;
+    prepareDisclosureAck;
+    transaction { insertOfferDisclosureAck; }
+}
+
+readonly Scenario viewOfferDisclosure(OfferDisclosureAck, DisclosureSelection) {
+    findOfferDisclosureAck by disclosureSelection;
+    identify(offerDisclosureAck);
+}

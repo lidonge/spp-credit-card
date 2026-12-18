@@ -14,6 +14,9 @@ tables entities {
         primarykey(Card.cardNumber);
         index byAccount(Card.accountId);
     }
+    table CARD_DELIVERY(CardDelivery) {
+        primarykey(CardDelivery.cardNumber);
+    }
 }
 
 scope {

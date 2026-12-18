@@ -1,0 +1,127 @@
+domain carddevice;
+
+Enum DeliveryStatus { DISPATCHED, IN_TRANSIT, DELIVERED, RETURNED }
+Enum DeliveryRejection {
+    CARRIER_REQUIRED,
+    DELIVERY_STATUS_INVALID,
+    UPDATE_DATE_REQUIRED,
+    CARD_NOT_AWAITING_DELIVERY,
+    FIRST_EVENT_NOT_DISPATCH,
+    DELIVERY_CLOSED,
+    DELIVERY_NOT_FORWARD,
+    UPDATE_BEFORE_LAST_EVENT,
+    NOT_IN_TRANSIT
+}
+
+// The mailing of a newly issued card to the cardholder, one record per card.
+Entity CardDelivery {
+    business("Card number") String cardNumber;
+    business("Carrier tracking reference") String carrierRef;
+    DeliveryStatus deliveryStatus;
+    Date dispatchedOn;
+    business("Date of the latest tracking event") Date updatedOn;
+}
+
+Contract TrackingUpdate {
+    business("Card number") String cardNumber;
+    business("Carrier tracking reference") String carrierRef;
+    DeliveryStatus deliveryStatus;
+    Date updatedOn;
+}
+
+Contract ReturnReport {
+    business("Card number") String cardNumber;
+    business("Day the carrier returned the card as undeliverable") Date returnedOn;
+}
+
+take TrackingUpdate as Card { mapsame; }
+take TrackingUpdate as CardDelivery { mapsame; }
+take ReturnReport as Card { mapsame; }
+take ReturnReport as CardDelivery { mapsame; }
+
+atomic check checkTrackingUpdate(TrackingUpdate) {
+    require(!trackingUpdate.carrierRef.isBlank, DeliveryRejection.CARRIER_REQUIRED);
+    require(trackingUpdate.deliveryStatus == DeliveryStatus.DISPATCHED
+        || trackingUpdate.deliveryStatus == DeliveryStatus.IN_TRANSIT
+        || trackingUpdate.deliveryStatus == DeliveryStatus.DELIVERED, DeliveryRejection.DELIVERY_STATUS_INVALID);
+    require(trackingUpdate.updatedOn != null, DeliveryRejection.UPDATE_DATE_REQUIRED);
+}
+
+// Only a card that has not been activated is in the mail.
+atomic check checkAwaitingDelivery(Card) {
+    require(card.status == CardStatus.ISSUED, DeliveryRejection.CARD_NOT_AWAITING_DELIVERY);
+}
+
+atomic check checkFirstTrackingEvent(TrackingUpdate) {
+    require(trackingUpdate.deliveryStatus == DeliveryStatus.DISPATCHED, DeliveryRejection.FIRST_EVENT_NOT_DISPATCH);
+}
+
+atomic calculate startTracking(CardDelivery, TrackingUpdate) {
+    cardDelivery = trackingUpdate;
+    cardDelivery.dispatchedOn = trackingUpdate.updatedOn;
+}
+
+// Tracking only moves forward: dispatched, in transit, delivered.
+atomic check checkTrackingProgress(CardDelivery, TrackingUpdate) {
+    require(cardDelivery.deliveryStatus == DeliveryStatus.DISPATCHED
+        || cardDelivery.deliveryStatus == DeliveryStatus.IN_TRANSIT, DeliveryRejection.DELIVERY_CLOSED);
+    require((cardDelivery.deliveryStatus == DeliveryStatus.DISPATCHED
+            && trackingUpdate.deliveryStatus != DeliveryStatus.DISPATCHED)
+        || trackingUpdate.deliveryStatus == DeliveryStatus.DELIVERED, DeliveryRejection.DELIVERY_NOT_FORWARD);
+    require(trackingUpdate.updatedOn >= cardDelivery.updatedOn, DeliveryRejection.UPDATE_BEFORE_LAST_EVENT);
+}
+
+atomic calculate advanceTracking(CardDelivery, TrackingUpdate) {
+    cardDelivery.carrierRef = trackingUpdate.carrierRef;
+    cardDelivery.deliveryStatus = trackingUpdate.deliveryStatus;
+    cardDelivery.updatedOn = trackingUpdate.updatedOn;
+}
+
+// A returned card is held back from activation until the issuer reissues it.
+atomic check checkReturnable(Card, CardDelivery, ReturnReport) {
+    require(card.status == CardStatus.ISSUED, DeliveryRejection.CARD_NOT_AWAITING_DELIVERY);
+    require(cardDelivery.deliveryStatus == DeliveryStatus.DISPATCHED
+        || cardDelivery.deliveryStatus == DeliveryStatus.IN_TRANSIT, DeliveryRejection.NOT_IN_TRANSIT);
+    require(returnReport.returnedOn != null && returnReport.returnedOn >= cardDelivery.updatedOn,
+        DeliveryRejection.UPDATE_BEFORE_LAST_EVENT);
+}
+
+atomic calculate markReturned(Card, CardDelivery, ReturnReport) {
+    cardDelivery.deliveryStatus = DeliveryStatus.RETURNED;
+    cardDelivery.updatedOn = returnReport.returnedOn;
+    card.status = CardStatus.BLOCKED;
+}
+
+Scenario updateCardTracking(Card, CardDelivery, TrackingUpdate) {
+    checkTrackingUpdate;
+    findCard by trackingUpdate;
+    identify(card);
+    checkAwaitingDelivery;
+    findCardDelivery by trackingUpdate;
+    if (!cardDelivery) {
+        checkFirstTrackingEvent;
+        startTracking;
+        transaction {
+            insertCardDelivery;
+        }
+    } else {
+        checkTrackingProgress;
+        advanceTracking;
+        transaction {
+            updateCardDelivery;
+        }
+    }
+}
+
+Scenario returnCardToIssuer(Card, CardDelivery, ReturnReport) {
+    findCard by returnReport;
+    identify(card);
+    findCardDelivery by returnReport;
+    identify(cardDelivery);
+    checkReturnable;
+    markReturned;
+    transaction {
+        updateCardDelivery;
+        updateCard;
+    }
+}

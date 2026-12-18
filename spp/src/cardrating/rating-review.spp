@@ -1,0 +1,76 @@
+domain cardrating;
+
+Enum ReviewState { REQUESTED, CONFIRMED, WITHDRAWN }
+Enum RatingReviewRejection {
+    INVALID_REVIEW_REQUEST, REVIEW_EXISTS, REVIEW_OUTCOME_INVALID, REVIEW_ALREADY_CLOSED, REVIEW_CLOSED_BEFORE_REQUEST
+}
+
+// A customer or the issuer asks for an assessment to be looked at again. One review per assessment.
+Entity RatingReview {
+    String assessmentRef;
+    business("Issuer reference of the reason for the review") String reasonRef;
+    Date requestedOn;
+    ReviewState reviewState;
+    Date closedOn;
+}
+
+Contract RatingReviewRequest {
+    String assessmentRef;
+    String reasonRef;
+    Date requestedOn;
+}
+
+Contract RatingReviewClosure {
+    String assessmentRef;
+    business("CONFIRMED keeps the assessment, WITHDRAWN retracts it") ReviewState reviewState;
+    Date closedOn;
+}
+
+take RatingReviewRequest as CustomerCreditRating { mapsame; }
+take RatingReviewRequest as RatingReview { mapsame; }
+take RatingReviewClosure as RatingReview { mapsame; }
+
+atomic check validateRatingReviewRequest(RatingReviewRequest) {
+    require(!ratingReviewRequest.assessmentRef.isBlank && !ratingReviewRequest.reasonRef.isBlank &&
+        ratingReviewRequest.requestedOn != null, RatingReviewRejection.INVALID_REVIEW_REQUEST);
+}
+
+atomic check requireNewRatingReview(RatingReview) {
+    require(!ratingReview, RatingReviewRejection.REVIEW_EXISTS);
+}
+
+atomic calculate openRatingReview(RatingReview, RatingReviewRequest) {
+    ratingReview = ratingReviewRequest;
+    ratingReview.reviewState = ReviewState.REQUESTED;
+}
+
+atomic check checkRatingReviewClosure(RatingReview, RatingReviewClosure) {
+    require(ratingReview.reviewState == ReviewState.REQUESTED, RatingReviewRejection.REVIEW_ALREADY_CLOSED);
+    require(ratingReviewClosure.reviewState == ReviewState.CONFIRMED
+        || ratingReviewClosure.reviewState == ReviewState.WITHDRAWN, RatingReviewRejection.REVIEW_OUTCOME_INVALID);
+    require(ratingReviewClosure.closedOn != null && ratingReviewClosure.closedOn >= ratingReview.requestedOn,
+        RatingReviewRejection.REVIEW_CLOSED_BEFORE_REQUEST);
+}
+
+atomic calculate closeRatingReviewRecord(RatingReview, RatingReviewClosure) {
+    ratingReview.reviewState = ratingReviewClosure.reviewState;
+    ratingReview.closedOn = ratingReviewClosure.closedOn;
+}
+
+Scenario requestRatingReview(RatingReviewRequest, CustomerCreditRating, RatingReview) {
+    validateRatingReviewRequest;
+    findCustomerCreditRating by ratingReviewRequest;
+    requireMonitoringRating;
+    findRatingReview by ratingReviewRequest;
+    requireNewRatingReview;
+    openRatingReview;
+    transaction { insertRatingReview; }
+}
+
+Scenario closeRatingReview(RatingReviewClosure, RatingReview) {
+    findRatingReview by ratingReviewClosure;
+    identify(ratingReview);
+    checkRatingReviewClosure;
+    closeRatingReviewRecord;
+    transaction { updateRatingReview; }
+}

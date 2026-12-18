@@ -1,0 +1,140 @@
+domain cardrewards;
+application cardplatform;
+
+// Product GOLD: 1 point = 1 minor unit of statement credit, points live 12 months, smallest redemption 500 points.
+
+fixture program {
+    request maintainRewardProgram {
+        rewardProgram = { productCode = "GOLD" };
+        programChange = { minorPer100Points = 100; expiryMonths = 12; minRedeem = 500; maintainedBy = "ops" }
+    }
+    expect accepted;
+}
+
+fixture pointsAccount {
+    use program;
+    request openPointsPool { pointsPool = { poolId = "POOL" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request openPointsAccount { pointsBalance = { accountId = "A1"; productCode = "GOLD" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+}
+
+fixture bonusGranted {
+    use pointsAccount;
+    request grantBonusPoints { bonusGrant = { accountId = "A1"; bonusRef = "WELCOME"; points = 700; grantedOn = "2026-12-05" }; pointsPool = { poolId = "POOL" } }
+    expect accepted;
+}
+
+fixture bagAward {
+    request maintainRewardAward {
+        rewardAward = { productCode = "GOLD"; awardCode = "BAG" }; awardTerms = { pointCost = 600; enabled = true }
+    }
+    expect accepted;
+}
+
+test "A bonus moves points from the pool to the cardholder and creates an expiring lot" scenario grantBonusPoints {
+    use pointsAccount;
+    request { bonusGrant = { accountId = "A1"; bonusRef = "WELCOME"; points = 700; grantedOn = "2026-12-05" }; pointsPool = { poolId = "POOL" } }
+    expect accepted;
+    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 700;
+    expect PointsBalance "A1".points == 700;
+    expect PointsPool "POOL".issued == -700;
+    request viewRewardTransaction { rewardTransactionSelection = { accountId = "A1"; transactionRef = "WELCOME"; kind = AWARD } }
+    expect accepted;
+    expect reply.rewardLot.earned == 700;
+    expect reply.rewardLot.remaining == 700;
+    expect reply.rewardLot.amount == 0;
+    expect reply.rewardLot.categoryCode == "BONUS";
+    expect reply.rewardLot.expiryDay == 20271205;
+    expect reply.rewardLot.status == OPEN;
+}
+
+test "A bonus is rejected without points, reference, date or an existing points account" scenario grantBonusPoints {
+    use pointsAccount;
+    request { bonusGrant = { accountId = "A1"; bonusRef = "B1"; points = 0; grantedOn = "2026-12-05" }; pointsPool = { poolId = "POOL" } }
+    expect rejected POINTS_NOT_POSITIVE;
+    request { bonusGrant = { accountId = "A1"; bonusRef = ""; points = 10; grantedOn = "2026-12-05" }; pointsPool = { poolId = "POOL" } }
+    expect rejected TXN_ID_REQUIRED;
+    request { bonusGrant = { accountId = "A1"; bonusRef = "B1"; points = 10 }; pointsPool = { poolId = "POOL" } }
+    expect rejected BONUS_DATE_REQUIRED;
+    request { bonusGrant = { accountId = ""; bonusRef = "B1"; points = 10; grantedOn = "2026-12-05" }; pointsPool = { poolId = "POOL" } }
+    expect rejected ACCOUNT_ID_REQUIRED;
+    request { bonusGrant = { accountId = "A9"; bonusRef = "B1"; points = 10; grantedOn = "2026-12-05" }; pointsPool = { poolId = "POOL" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    expect PointsBalance "A1".points == 0;
+}
+
+test "The same bonus reference cannot be granted twice to one account" scenario grantBonusPoints {
+    use bonusGranted;
+    request { bonusGrant = { accountId = "A1"; bonusRef = "WELCOME"; points = 700; grantedOn = "2026-12-06" }; pointsPool = { poolId = "POOL" } }
+    expect rejected TXN_ALREADY_AWARDED;
+    expect PointsBalance "A1".points == 700;
+    request { bonusGrant = { accountId = "A1"; bonusRef = "SORRY"; points = 50; grantedOn = "2026-12-06" }; pointsPool = { poolId = "POOL" } }
+    expect accepted;
+    expect PointsBalance "A1".points == 750;
+}
+
+test "Bonus points expire with the program's expiry months like earned points" scenario expirePoints {
+    use bonusGranted;
+    request { pointsExpiry = { asOf = "2027-12-05" }; pointsBalance = { accountId = "A1" }; pointsPool = { poolId = "POOL" }; rewardLot = { accountId = "A1" } }
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 700;
+    expect PointsBalance "A1".points == 0;
+}
+
+test "A frozen points account cannot redeem but keeps earning bonuses, and unfreezing restores redemption" scenario controlPointsAccount {
+    use bonusGranted;
+    use bagAward;
+    request { pointsAccountInstruction = { accountId = "A1"; frozen = true; changedOn = "2026-12-10" } }
+    expect accepted;
+    expect PointsAccountControl "A1".frozen == true;
+    request redeemRewardAward {
+        rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2026-12-20"; awardCode = "BAG" };
+        pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
+    }
+    expect rejected ACCOUNT_FROZEN;
+    expect PointsBalance "A1".points == 700;
+    request grantBonusPoints { bonusGrant = { accountId = "A1"; bonusRef = "SORRY"; points = 50; grantedOn = "2026-12-11" }; pointsPool = { poolId = "POOL" } }
+    expect accepted;
+    request { pointsAccountInstruction = { accountId = "A1"; frozen = false; changedOn = "2026-12-12" } }
+    expect accepted;
+    expect PointsAccountControl "A1".frozen == false;
+    expect PointsAccountControl "A1".changedOn == "2026-12-12";
+    request redeemRewardAward {
+        rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2026-12-20"; awardCode = "BAG" };
+        pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 600;
+    expect PointsBalance "A1".points == 150;
+}
+
+test "A freeze also blocks statement-credit redemption" scenario redeemPoints {
+    use bonusGranted;
+    request openRewardsExpense { rewardsExpense = { expenseId = "EXP" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    given CardBalance "A1" { accountId = "A1"; cyclePurchase = 20000 };
+    given CardLine "A1" { accountId = "A1"; available = 80000; held = 0; used = 20000 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 20000 }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 80000; held = 0; used = 20000 }
+    request controlPointsAccount { pointsAccountInstruction = { accountId = "A1"; frozen = true; changedOn = "2026-12-10" } }
+    expect accepted;
+    request {
+        rewardRedemption = { redemptionId = "R1"; accountId = "A1"; points = 600; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardsExpense = { expenseId = "EXP" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect rejected ACCOUNT_FROZEN;
+    expect PointsBalance "A1".points == 700;
+}
+
+test "Account control needs an existing points account and a change date" scenario controlPointsAccount {
+    use pointsAccount;
+    request { pointsAccountInstruction = { accountId = "A9"; frozen = true; changedOn = "2026-12-10" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { pointsAccountInstruction = { accountId = "A1"; frozen = true } }
+    expect rejected BONUS_DATE_REQUIRED;
+}

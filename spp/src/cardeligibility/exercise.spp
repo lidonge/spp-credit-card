@@ -1,0 +1,41 @@
+domain cardeligibility;
+
+Enum EligibilityUseRejection { USE_DATE_REQUIRED, GRANT_NOT_VALID_ON_DATE, GRANT_ALREADY_USED }
+
+// A grant is used once, for example to open the account it permits.
+Entity EligibilityUse {
+    business("Identifier of the assessment that authorizes this permission") String assessmentId;
+    Date usedOn;
+}
+
+Contract EligibilityUseRequest {
+    business("Identifier of the assessment that authorizes this permission") String assessmentId;
+    Date usedOn;
+}
+
+take EligibilityUseRequest as EligibilityGrant { mapsame; }
+take EligibilityUseRequest as EligibilityUse { mapsame; }
+
+atomic check checkGrantUse(EligibilityGrant, EligibilityUseRequest) {
+    require(eligibilityUseRequest.usedOn != null, EligibilityUseRejection.USE_DATE_REQUIRED);
+    require(eligibilityUseRequest.usedOn >= eligibilityGrant.grantedOn
+        && eligibilityUseRequest.usedOn <= eligibilityGrant.validThrough, EligibilityUseRejection.GRANT_NOT_VALID_ON_DATE);
+}
+
+atomic check requireUnusedGrant(EligibilityUse) {
+    require(!eligibilityUse, EligibilityUseRejection.GRANT_ALREADY_USED);
+}
+
+atomic calculate prepareGrantUse(EligibilityUse, EligibilityUseRequest) {
+    eligibilityUse = eligibilityUseRequest;
+}
+
+Scenario exerciseCardEligibility(EligibilityGrant, EligibilityUse, EligibilityUseRequest) {
+    findEligibilityGrant by eligibilityUseRequest;
+    identify(eligibilityGrant);
+    checkGrantUse;
+    findEligibilityUse by eligibilityUseRequest;
+    requireUnusedGrant;
+    prepareGrantUse;
+    transaction { insertEligibilityUse; }
+}
