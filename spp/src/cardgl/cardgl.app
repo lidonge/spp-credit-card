@@ -54,6 +54,12 @@ tables entities {
     table GL_DAY_CLOSE(GlDayClose) {
         primarykey(GlDayClose.businessDay);
     }
+    table GL_PERIOD_CLOSE(GlPeriodClose) {
+        primarykey(GlPeriodClose.period);
+    }
+    table GL_PERIOD_AUDIT(GlPeriodAudit) {
+        primarykey(GlPeriodAudit.period, GlPeriodAudit.entryNo);
+    }
     table GL_DAILY_BALANCE(GlDailyBalance) {
         primarykey(GlDailyBalance.businessDay, GlDailyBalance.glCode);
     }
@@ -66,6 +72,9 @@ scope {
         query trialLines using mybatis "mappers/cardgl.xml#trialBalance" trialBalanceLines;
         repository glJournals where (eventId == glReversal.originalEventId) using records findOriginalJournal;
         query trialLines using mybatis "mappers/cardgl.xml#currentTrialBalance" currentTrialLines;
+        repository glPeriodAudits where (period == bookingDay.period) using records findPeriodAudit;
+        query periodLines using mybatis "mappers/cardgl.xml#periodBalance" periodBalanceLines;
+        query periodDays using mybatis "mappers/cardgl.xml#periodDays" countPeriodDays;
         query trialTotal using mybatis "mappers/cardgl.xml#trialTotal" trialBalanceTotal;
     }
 }

@@ -44,7 +44,7 @@ atomic check checkSettlementGl(GlAccount, NetworkSettlement) {
     require(glAccount.balance == networkSettlement.position, RejectionCode.SETTLEMENT_GL_MISMATCH);
 }
 
-Scenario reverseCardEvent(GlJournal, GlJournal[], GlReversal, BookingDay, GlDayClose, GlAccount[]) {
+Scenario reverseCardEvent(GlJournal, GlJournal[], GlReversal, BookingDay, GlDayClose, GlPeriodClose, GlAccount[]) {
     checkEventId;
     checkReversalReference;
     findGlReversal;
@@ -53,6 +53,8 @@ Scenario reverseCardEvent(GlJournal, GlJournal[], GlReversal, BookingDay, GlDayC
     checkEventAbsent;
     computeDay;
     stampJournalDay;
+    findGlPeriodClose by bookingDay;
+    checkPeriodOpen;
     findGlDayClose;
     checkDayOpen;
     findOriginalJournal;

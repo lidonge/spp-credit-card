@@ -44,6 +44,10 @@ of all accounts always sum to zero and the runtime's conservation check covers t
 | `openGlAccount`, `maintainPostingRule` | Chart of accounts; event type to debit and credit account (accounting rules after the event-to-account idea of Fineract `fineract-accounting`, re-expressed, no code copied) |
 | `bookCardEvent` | Books one card event (idempotent by event id); refuses a closed day; a reversal is just the opposite rule (`PURCHASE_REVERSED`) |
 | `closeGlDay` | Query `summarizeDay` (SQL: debit and credit totals per GL account, legs unpivoted with UNION ALL), stores the daily balances, refuses a day whose debits and credits differ or that has no entries |
+| `closeGlPeriod` | Closes a calendar month (YYYYMM, from any date in it). Needs at least one business day with entries, every such day closed by `closeGlDay`, and the month to balance (debits = credits, closing balances sum to zero); stores the totals in `GlPeriodClose` and appends a `GlPeriodAudit` row. Refuses a period that is already closed |
+| `reopenGlPeriod` | The only way back: needs a reason and a user and a closed period; sets the status to `REOPENED` and appends an audit row. Days closed by `closeGlDay` stay closed, so only new days can be posted, and each must be closed before the next `closeGlPeriod` |
+| `viewPeriodBalances` | Query (SQL): opening, debits, credits and closing balance per account for the month of the date, live from the journal, with the period's close record when there is one |
+| `viewPeriodAudit` | The closes and reopens of a period in order |
 | `viewTrialBalance` | Query (SQL): debits minus credits per account up to a day |
 | `verifyGlBalanced` | Query (SQL) total of all balances must be zero, and every account's quantum balance must equal the journal's balance for it |
 
@@ -63,6 +67,8 @@ the claim, so 1400 returns to zero.
 Worked day (test): purchase 123.45, interest 2.50, fee 35.00, payment 200.00, redemption 10.00 give
 debits 37095 and credits 37095; trial balance 1100 = -4905, 1300 = 20000, 2100 = -12345, 4000 = -250,
 4100 = -3500, 5000 = 1000, sum 0.
+
+Period-end close rule: `bookCardEvent` and `reverseCardEvent` reject (`GL_PERIOD_CLOSED`) any entry whose business date lies in a closed month, whether or not that particular day was closed. Nothing is moved to the open period: the date is a business fact, so the source system resubmits with a date in an open period if the business wants the entry there, or the period is reopened. Earlier open months stay postable while a later month is closed (no forced sequence between periods). The period is the calendar month; fiscal calendars, year-end income-to-equity closing entries and multi-currency revaluation are not built.
 
 Not built: cash-basis booking, accrual reversal at cycle close, multi-currency, GL export formats.
 
