@@ -206,3 +206,55 @@ test "A higher penalty APR in a new revision is a price increase, an identical r
     expect accepted;
     expect reply.termsChange.increasesPrice == true;
 }
+
+test "Read a specific or latest published revision" scenario viewProductRevision {
+    use productAndTerms;
+    request { revisionSelection = { productCode = "GOLD"; revisionNo = 1 } }
+    expect accepted;
+    expect reply.productRevision.productCode == "GOLD";
+    expect reply.productRevision.revisionNo == 1;
+    expect reply.productRevision.billingTermsCode == "TERMS1";
+    expect reply.productRevision.effectiveFrom == "2026-01-01";
+    expect reply.productRevision.agreementResource == "GOLD_1";
+    request { revisionSelection = { productCode = "GOLD" } }
+    expect accepted;
+    expect reply.productRevision.revisionNo == 2;
+    expect reply.productRevision.agreementResource == "GOLD_2";
+    request { revisionSelection = { productCode = "GOLD"; revisionNo = 9 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { revisionSelection = { productCode = "GOLD"; revisionNo = 0 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { revisionSelection = { productCode = "SILVER" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Product revision history is newest first and scoped to the selected product" scenario viewProductRevisionHistory {
+    use productAndTerms;
+    request registerCardProduct {
+        cardProduct = { productCode = "SILVER"; name = "Silver"; purchaseAprBp = 1500; cashAprBp = 2500;
+            graceDays = 25; defaultCreditLimit = 50000 };
+        productRegistration = { effectiveFrom = "2026-01-01" }
+    }
+    expect accepted;
+    request publishProductRevision {
+        productRevision = { productCode = "SILVER"; revisionNo = 3; billingTermsCode = "TERMS1";
+            agreementResource = "SILVER_3" };
+        productRegistration = { effectiveFrom = "2026-01-01" }
+    }
+    expect accepted;
+    request { revisionHistorySelection = { productCode = "GOLD" } }
+    expect accepted;
+    expect reply.productRevisions.size == 2;
+    expect reply.productRevisions[0].revisionNo == 2;
+    expect reply.productRevisions[0].billingTermsCode == "TERMS2";
+    expect reply.productRevisions[0].effectiveFrom == "2026-03-01";
+    expect reply.productRevisions[1].revisionNo == 1;
+    expect reply.productRevisions[1].agreementResource == "GOLD_1";
+}
+
+test "Product revision history is empty when there are no published revisions" scenario viewProductRevisionHistory {
+    use productAndTerms;
+    request { revisionHistorySelection = { productCode = "SILVER" } }
+    expect accepted;
+    expect reply.productRevisions.size == 0;
+}

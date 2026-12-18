@@ -1,0 +1,12 @@
+domain cardautopay;
+
+Contract AutopaySelection {
+    business("Card account number whose standing payment instruction is requested") String accountId;
+}
+
+atomic query readAutopayArrangement(AutopaySelection, AutopayInstruction);
+
+readonly Scenario viewAutopayArrangement(AutopaySelection, AutopayInstruction) {
+    readAutopayArrangement;
+    identify(autopayInstruction);
+}

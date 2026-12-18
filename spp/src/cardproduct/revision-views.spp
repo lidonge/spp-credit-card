@@ -1,0 +1,22 @@
+domain cardproduct;
+
+Contract RevisionSelection {
+    String productCode;
+    business("Published revision number, omitted for the latest published revision") int? revisionNo;
+}
+
+Contract RevisionHistorySelection {
+    String productCode;
+}
+
+atomic query readProductRevision(RevisionSelection, ProductRevision);
+atomic query readProductRevisionHistory(RevisionHistorySelection, ProductRevision[]);
+
+readonly Scenario viewProductRevision(RevisionSelection, ProductRevision) {
+    readProductRevision;
+    identify(productRevision);
+}
+
+readonly Scenario viewProductRevisionHistory(RevisionHistorySelection, ProductRevision[]) {
+    readProductRevisionHistory;
+}

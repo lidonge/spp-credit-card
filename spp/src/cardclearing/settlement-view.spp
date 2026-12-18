@@ -1,0 +1,12 @@
+domain cardclearing;
+
+Contract SettlementSelection {
+    business("Identifier of the completed network settlement") String settlementId;
+}
+
+atomic query readNetworkSettlement(SettlementSelection, SettlementRecord);
+
+readonly Scenario viewNetworkSettlement(SettlementSelection, SettlementRecord) {
+    readNetworkSettlement;
+    identify(settlementRecord);
+}

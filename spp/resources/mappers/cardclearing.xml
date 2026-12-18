@@ -34,4 +34,10 @@
     where networkId = #{fileControl.networkId} and fileId = #{fileControl.fileId}
   </select>
 
+  <select id="networkSettlement" resultType="result">
+    select settlementId, networkId, fileId, direction, amount
+    from SETTLEMENT_RECORD
+    where settlementId = #{settlementSelection.settlementId}
+  </select>
+
 </mapper>
