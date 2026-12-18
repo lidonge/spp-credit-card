@@ -16,7 +16,16 @@ Act, both public domain; no other source.
 | `captureDailyBalance` | Daily batch: adds the end-of-day bucket balances into the cycle sums; one insert-only `DayCapture` per account and day makes it idempotent | 1026.7(b)(5) |
 | `closeCycle` | Interest per bucket, bucket roll, statement, minimum payment, next cycle | 1026.7(b), 1026.54 |
 | `settleDueDate` | At the due date: statement paid in full (grace restored for the next cycle), minimum met or late fee | 1026.5(b)(2)(ii), 1026.52(b) |
+| `configureNonReceivingDay` | Adds a day the issuer does not receive payments (holiday, closure) to a regime's calendar; with the weekend term it moves the last timely day of a due date, see [D6](departures.md) | 1026.10(d) |
 | `assessFee` | Returned-payment and over-limit fees | 1026.52(b), 1026.56 |
+
+## Due date
+
+`dueOn` is the disclosed due date: statement date plus `graceDays`, or with `dueDayOfMonth` the first such day of the month at
+least `graceDays` later (a short month takes its last day, 1026.7(b)(11)(i)(A)). `timelyOn` is the last day a payment is not
+late: `dueOn`, or the next day the issuer receives payments when `dueOn` is a weekend (`mailClosedOnWeekends`) or a
+`NonReceivingDay` (1026.10(d)); the statement still shows `dueOn`. `settleDueDate` runs from `timelyOn`. See D7 in
+[departures.md](departures.md).
 
 ## Interest
 

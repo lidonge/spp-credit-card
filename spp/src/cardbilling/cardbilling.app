@@ -34,6 +34,9 @@ tables entities {
     table REGULATORY_LIMITS(RegulatoryLimits) {
         primarykey(RegulatoryLimits.regimeCode);
     }
+    table NON_RECEIVING_DAY(NonReceivingDay) {
+        primarykey(NonReceivingDay.regimeCode, NonReceivingDay.day);
+    }
     table BILLING_TERMS(BillingTerms) {
         primarykey(BillingTerms.productCode);
     }
@@ -59,6 +62,7 @@ tables entities {
 scope {
     local(in requestContext, out responseContext) {
         repository billingAccount where (accountId == billingAccount.accountId) using records for update lockBillingAccount;
+        repository nonReceivingDays where (regimeCode == dueCalendar.regimeCode and day >= dueCalendar.fromOn) using records nonReceivingDaysIn;
         repository statements where (accountId == billingAccount.accountId) using records statementsOf;
     }
 }

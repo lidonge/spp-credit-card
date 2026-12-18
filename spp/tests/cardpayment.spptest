@@ -415,3 +415,29 @@ test "After cycle close a return restores the old open-cycle allocation to bille
     expect CardBalance "A1".cycleCash == 0;
     expect CardLine "A1".used == 206000;
 }
+
+// Due date on a day the issuer does not receive payments (Reg Z 1026.10(d)): cardbilling stores the last timely day in
+// lastDueOn (here Monday 2027-02-01 for a Saturday 2027-01-30 due date), so a receipt through that Monday is not after the
+// due date and one on the Tuesday is.
+test "A receipt on the Monday after a Saturday due date is timely, one on the Tuesday is after the due date" scenario applyPayment {
+    use statementOpen;
+    fake cardbilling.findBillingAccount returns {
+        accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000; lastDueOn = "2027-02-01"
+    }
+    request {
+        payment = { paymentId = "MON"; accountId = "A1"; amount = 7000; receivedOn = "2027-02-01"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 600 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "MON".creditedOn == "2027-02-01";
+    expect PaymentAccount "A1".paidAfterDue == 0;
+    request {
+        payment = { paymentId = "TUE"; accountId = "A1"; amount = 1000; receivedOn = "2027-02-02"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 600 }; paymentClearing = { clearingId = "MAIN" };
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "TUE".creditedOn == "2027-02-02";
+    expect PaymentAccount "A1".paidAfterDue == 1000;
+}
