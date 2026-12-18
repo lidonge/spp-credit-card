@@ -852,6 +852,72 @@ test "The first year ends on the anniversary of the opening date" scenario asses
     expect BillingAccount "A1".firstYearFees == 10000;
 }
 
+// ---- first-year cap configuration and dates (Reg Z 1026.52(a)(1), comment 52(a)(1)-4) ----
+
+test "The US-REGZ first-year cap of 2500 basis points is accepted" scenario configureRegulatoryLimits {
+    request { regulatoryLimits = { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500 }; bookOpening = { openedOn = "2026-01-01" } }
+    expect accepted;
+}
+
+test "The US-REGZ first-year cap above 2500 basis points is rejected" scenario configureRegulatoryLimits {
+    request { regulatoryLimits = { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2501 }; bookOpening = { openedOn = "2026-01-01" } }
+    expect rejected FIRST_YEAR_CAP_ABOVE_REGZ;
+}
+
+test "The US-REGZ first-year cap below zero is rejected" scenario configureRegulatoryLimits {
+    request { regulatoryLimits = { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = -1 }; bookOpening = { openedOn = "2026-01-01" } }
+    expect rejected FIRST_YEAR_CAP_ABOVE_REGZ;
+}
+
+test "A lower US-REGZ first-year cap, even zero, is accepted" scenario configureRegulatoryLimits {
+    request { regulatoryLimits = { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 0 }; bookOpening = { openedOn = "2026-01-01" } }
+    expect accepted;
+}
+
+test "Another regime keeps its own first-year cap profile" scenario configureRegulatoryLimits {
+    request { regulatoryLimits = { regimeCode = "OTHER"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 5000 }; bookOpening = { openedOn = "2026-01-01" } }
+    expect accepted;
+}
+
+test "A stored US-REGZ cap above 2500 basis points is still held to 25 percent when fees are charged" scenario assessFee {
+    use firstYearAccount;
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 5000; effectiveFrom = "2026-01-01" };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = ANNUAL; assessedOn = "2026-03-01" }
+    }
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 25000;
+}
+
+test "A capped fee is rejected when the account has no opening date or the fee has no date" scenario assessFee {
+    use feeBooks;
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 2; initialLimit = 40000; firstYearFees = 0; cycleFees = 0; ytdFees = 0 };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = BALANCE_TRANSFER; baseAmount = 25000; assessedOn = "2026-06-01" }
+    }
+    expect rejected FIRST_YEAR_DATE_REQUIRED;
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = ANNUAL }
+    }
+    expect rejected FIRST_YEAR_DATE_REQUIRED;
+}
+
+test "A capped fee dated before the account opened is rejected" scenario assessFee {
+    use limit400Account;
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = BALANCE_TRANSFER; baseAmount = 25000; assessedOn = "2026-02-28" }
+    }
+    expect rejected FEE_BEFORE_ACCOUNT_OPENED;
+}
+
 test "A clearing FX preview rounds minor units half up and quotes the account's foreign fee" scenario quoteCardholderBilling {
     use feeBooks;
     given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 1; cycleFees = 0; ytdFees = 0 };

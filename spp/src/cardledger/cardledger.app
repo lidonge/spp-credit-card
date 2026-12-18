@@ -21,6 +21,7 @@ bind convertBillingAmount to cardbilling.convertBillingAmount;
 bind checkConvertedAmount to cardbilling.checkConvertedAmount;
 bind checkAccountTerms to cardbilling.checkAccountTerms;
 bind pricePostingFees to cardbilling.pricePostingFees;
+bind checkFirstYearDates to cardbilling.checkFirstYearDates;
 bind capPostingFees to cardbilling.capPostingFees;
 bind checkPostingFees to cardbilling.checkPostingFees;
 bind lockBillingAccount to cardbilling.lockBillingAccount;

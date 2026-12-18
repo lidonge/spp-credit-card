@@ -293,3 +293,14 @@ test "A foreign cash advance takes the cash fee first and the foreign fee from t
     expect FeeIncome "FEES".total == -12500;
     expect BillingAccount "A1".firstYearFees == 12500;
 }
+
+test "A cash advance fee dated before the account opened is rejected" scenario postTransaction {
+    use fundedAccount;
+    given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "CASH-TERMS" };
+    given BillingTerms "CASH-TERMS" { productCode = "CASH-TERMS"; cashFeeBp = 300; cashFeeMin = 500 };
+    request {
+        cardTransaction = { txnId = "EARLY"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2026-10-31" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    expect rejected FEE_BEFORE_ACCOUNT_OPENED;
+}

@@ -111,7 +111,7 @@ and that no bounded position went negative.
 | Repayment | Crediting on day of receipt, 5 p.m. cut-off floor | RZ §1026.10 | built (cardpayment): credited date and on-time statement tally, with an in-person branch close exception | P2 |
 | Repayment | Credit balance refund on request, and automatic refund after six months (`refundCreditBalance`, domain `cardpayment`) | RZ §1026.11 | built | P2 |
 | Charge | Late fee, returned-payment fee within safe-harbour limits; no fee above the amount owed | RZ §1026.52(b) | implemented (cardbilling), early in P2: late, returned-payment and over-limit fee | P3 |
-| Charge | First-year fee cap (25% of the initial credit limit, `RegulatoryLimits.firstYearFeeCapBp`), applied to the annual, balance transfer, cash advance and foreign transaction fees in the first year after opening (waive the excess; see departures D3) | RZ §1026.52(a) | built (`cardbilling`, P3 step) | P3 |
+| Charge | First-year fee cap (25% of the initial credit limit, `RegulatoryLimits.firstYearFeeCapBp`), applied to the annual, balance transfer, cash advance and foreign transaction fees in the first year after opening (waive the excess; US-REGZ cap configurable only up to 25%, missing or pre-opening dates rejected; see departures D3) | RZ §1026.52(a) | built (`cardbilling`, P3 step) | P3 |
 | Charge | Annual (once in twelve cycles), cash-advance (share with a least fee), balance-transfer and foreign-transaction fees from the product terms (`assessFee`, fee types `ANNUAL`, `CASH_ADVANCE`, `BALANCE_TRANSFER`, `FOREIGN`) | SD; LR | built (`cardbilling`, P3 step) | P3 |
 | IssuedDevice | Card-to-account cross-reference; card list, view, update | CD COCRDLIC, COCRDSLC, COCRDUPC, CBACT02C, CBACT03C | built | P1 |
 

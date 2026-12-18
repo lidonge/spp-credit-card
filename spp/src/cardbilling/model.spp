@@ -26,7 +26,10 @@ Enum RejectionCode {
     OVER_LIMIT_NOT_OPTED_IN,
     CREDIT_LIMIT_NOTICE_REQUIRED,
     OVER_LIMIT_FEE_ALREADY_CHARGED,
-    ANNUAL_FEE_ALREADY_CHARGED
+    ANNUAL_FEE_ALREADY_CHARGED,
+    FIRST_YEAR_CAP_ABOVE_REGZ,
+    FIRST_YEAR_DATE_REQUIRED,
+    FEE_BEFORE_ACCOUNT_OPENED
 }
 
 Enum PenaltyStatus { NONE, NOTICE_SENT, ACTIVE }
@@ -36,6 +39,8 @@ Enum FeeType { LATE, RETURNED_PAYMENT, OVER_LIMIT, ANNUAL, CASH_ADVANCE, BALANCE
 const int BASIS_POINT_DIVISOR = 10000;
 const int DAILY_RATE_DIVISOR = 3650000;
 const int YEAR_CYCLES = 12;
+const String US_REGZ = "US-REGZ";
+const int REGZ_FIRST_YEAR_CAP_BP = 2500;
 
 // Positions of other domains, played in the APP from their owners (one quantum
 // store): the balance buckets of cardledger.CardBalance (money space) and the
@@ -339,6 +344,15 @@ atomic calculate stampTerms(BillingTerms, BookOpening) {
     billingTerms.effectiveFrom = bookOpening.openedOn;
 }
 
+// Regime US-REGZ: the first-year cap is at most 25 percent of the initial limit (1026.52(a)(1)); a lower cap is allowed.
+// Other regimes keep their own profile and are not checked here.
+atomic check checkFirstYearCap(RegulatoryLimits) {
+    if (regulatoryLimits.regimeCode == US_REGZ) {
+        require(regulatoryLimits.firstYearFeeCapBp >= 0 && regulatoryLimits.firstYearFeeCapBp <= REGZ_FIRST_YEAR_CAP_BP,
+            RejectionCode.FIRST_YEAR_CAP_ABOVE_REGZ);
+    }
+}
+
 atomic calculate stampLimits(RegulatoryLimits, BookOpening) {
     regulatoryLimits.effectiveFrom = bookOpening.openedOn;
 }
@@ -607,6 +621,14 @@ atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimit
     feeRequest.feeAmount = amount;
 }
 
+// A capped fee needs both dates: without them the first year cannot be told, so the fee is rejected instead of charged
+// in full. A fee dated before the account opened is rejected. openedOn is the date the account may first be used (1026.52(a)
+// comment 52(a)(1)-4); the model has no separate activation date.
+atomic check checkFirstYearDates(BillingAccount, FeeRequest) {
+    require(billingAccount.openedOn != null && feeRequest.assessedOn != null, RejectionCode.FIRST_YEAR_DATE_REQUIRED);
+    require(feeRequest.assessedOn >= billingAccount.openedOn, RejectionCode.FEE_BEFORE_ACCOUNT_OPENED);
+}
+
 // The first year after account opening: from the opening date up to, not including, its first anniversary.
 atomic calculate markFirstYear(BillingAccount, FeeRequest) {
     feeRequest.firstYear = false;
@@ -630,7 +652,11 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
         amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
     }
     markFirstYear;
-    long room = billingAccount.initialLimit * regulatoryLimits.firstYearFeeCapBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
+    long capBp = regulatoryLimits.firstYearFeeCapBp;
+    if (regulatoryLimits.regimeCode == US_REGZ && capBp > REGZ_FIRST_YEAR_CAP_BP) {
+        capBp = REGZ_FIRST_YEAR_CAP_BP;
+    }
+    long room = billingAccount.initialLimit * capBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
     if (feeRequest.firstYear && amount > room) {
         amount = max(room, 0);
     }
@@ -641,7 +667,11 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
 atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest) {
     markFirstYear;
     if (feeRequest.firstYear) {
-        decimal(38,0) room = billingAccount.initialLimit * regulatoryLimits.firstYearFeeCapBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
+        long capBp = regulatoryLimits.firstYearFeeCapBp;
+        if (regulatoryLimits.regimeCode == US_REGZ && capBp > REGZ_FIRST_YEAR_CAP_BP) {
+            capBp = REGZ_FIRST_YEAR_CAP_BP;
+        }
+        decimal(38,0) room = billingAccount.initialLimit * capBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
         room = max(room, 0);
         postingFees.cashFee = min(postingFees.cashFee, room);
         room = room - postingFees.cashFee;
@@ -743,6 +773,7 @@ quantum update billBuckets(CardBalance, CycleBuckets) {
 Scenario configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
     findRegulatoryLimits;
     checkLimitsAbsent;
+    checkFirstYearCap;
     stampLimits;
     transaction {
         insertRegulatoryLimits;
@@ -876,6 +907,9 @@ Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, Regulato
             }
             checkReductionNotice;
         }
+    }
+    if (feeRequest.feeType in {FeeType.ANNUAL, FeeType.BALANCE_TRANSFER}) {
+        checkFirstYearDates;
     }
     computeFee;
     checkFeeDue;

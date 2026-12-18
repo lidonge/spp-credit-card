@@ -776,6 +776,7 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 if (postingFees.total > 0) {
                     findRegulatoryLimits;
                     identify(regulatoryLimits);
+                    checkFirstYearDates;
                     capPostingFees;
                 }
                 checkPostingFees;
