@@ -1,0 +1,41 @@
+domain cardeligibility;
+
+Entity EligibilityGrant {
+    business("Identifier of the assessment that authorizes this permission") String assessmentId;
+    Date grantedOn;
+    business("Last day on which this permission is valid") Date validThrough;
+}
+
+Contract EligibilityGrantRequest {
+    String assessmentId;
+    Date grantedOn;
+    Date validThrough;
+}
+
+take EligibilityGrantRequest as EligibilityAssessment { mapsame; }
+take EligibilityGrantRequest as EligibilityGrant { mapsame; }
+
+atomic check checkGrant(EligibilityAssessment, EligibilityGrantRequest) {
+    require(eligibilityAssessment.outcome == EligibilityOutcome.ELIGIBLE, EligibilityRejection.NOT_ELIGIBLE);
+    require(eligibilityGrantRequest.grantedOn != null && eligibilityGrantRequest.validThrough != null
+        && eligibilityGrantRequest.validThrough >= eligibilityGrantRequest.grantedOn,
+        EligibilityRejection.GRANT_WINDOW_INVALID);
+}
+
+atomic check requireNewGrant(EligibilityGrant) {
+    require(!eligibilityGrant, EligibilityRejection.GRANT_EXISTS);
+}
+
+atomic calculate prepareGrant(EligibilityGrant, EligibilityGrantRequest) {
+    eligibilityGrant = eligibilityGrantRequest;
+}
+
+Scenario grantCardEligibility(EligibilityAssessment, EligibilityGrant, EligibilityGrantRequest) {
+    findEligibilityAssessment by eligibilityGrantRequest;
+    identify(eligibilityAssessment);
+    checkGrant;
+    findEligibilityGrant by eligibilityGrantRequest;
+    requireNewGrant;
+    prepareGrant;
+    transaction { insertEligibilityGrant; }
+}

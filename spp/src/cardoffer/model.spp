@@ -1,6 +1,6 @@
 domain cardoffer;
 
-Enum OfferDecision { ACCEPTED, DECLINED }
+Enum OfferDecision { ACCEPTED, DECLINED, TERMINATED }
 Enum OfferRejection { OFFER_ID_REQUIRED, PARTY_REQUIRED, PRODUCT_REQUIRED, TERMS_REQUIRED, INVALID_WINDOW, OFFER_EXISTS, DECISION_REQUIRED, OUTSIDE_WINDOW, ALREADY_DECIDED }
 
 Entity CardOffer {
@@ -61,7 +61,8 @@ atomic calculate prepareOffer(CardOffer, OfferProposal) {
 }
 
 atomic check checkOfferReply(CardOffer, OfferReply) {
-    require(offerReply.decision != null, OfferRejection.DECISION_REQUIRED);
+    require(offerReply.decision == OfferDecision.ACCEPTED || offerReply.decision == OfferDecision.DECLINED,
+        OfferRejection.DECISION_REQUIRED);
     require(offerReply.decidedOn != null && offerReply.decidedOn >= cardOffer.offeredOn
         && offerReply.decidedOn <= cardOffer.expiresOn, OfferRejection.OUTSIDE_WINDOW);
 }

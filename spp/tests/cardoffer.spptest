@@ -88,3 +88,42 @@ test "A duplicate proposal cannot replace the original and an unknown offer cann
     request viewCardOffer { offerSelection = { offerId = "UNKNOWN" } }
     expect rejected;
 }
+
+test "Issuer termination is visible and closes the offer to further replies" scenario terminateCardOffer {
+    use proposedOffer;
+    request { offerTermination = { offerId = "O1"; decidedOn = "2026-12-15" } }
+    expect accepted;
+    request { offerTermination = { offerId = "O1"; decidedOn = "2026-12-15" } }
+    expect rejected ALREADY_DECIDED;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-15"; decision = ACCEPTED } }
+    expect rejected ALREADY_DECIDED;
+    request viewCardOffer { offerSelection = { offerId = "O1" } }
+    expect accepted;
+    expect reply.offerResponse.decision == TERMINATED;
+    expect reply.offerResponse.decidedOn == "2026-12-15";
+}
+
+test "Termination requires an existing offer and a date within its offer window" scenario terminateCardOffer {
+    use proposedOffer;
+    request { offerTermination = { offerId = "UNKNOWN"; decidedOn = "2026-12-01" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { offerTermination = { offerId = "O1" } }
+    expect rejected OUTSIDE_WINDOW;
+    request { offerTermination = { offerId = "O1"; decidedOn = "2026-11-30" } }
+    expect rejected OUTSIDE_WINDOW;
+    request { offerTermination = { offerId = "O1"; decidedOn = "2026-12-16" } }
+    expect rejected OUTSIDE_WINDOW;
+    request { offerTermination = { offerId = "O1"; decidedOn = "2026-12-01" } }
+    expect accepted;
+}
+
+test "A reply cannot terminate an offer and issuer control cannot replace a reply" scenario terminateCardOffer {
+    use proposedOffer;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-04"; decision = TERMINATED } }
+    expect rejected DECISION_REQUIRED;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-04"; decision = DECLINED } }
+    expect accepted;
+    request { offerTermination = { offerId = "O1"; decidedOn = "2026-12-05" } }
+    expect rejected ALREADY_DECIDED;
+    expect OfferResponse "O1".decision == DECLINED;
+}

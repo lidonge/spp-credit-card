@@ -16,6 +16,9 @@ tables entities {
     table ELIGIBILITY_POLICY(EligibilityPolicy) {
         primarykey(EligibilityPolicy.policyId);
     }
+    table ELIGIBILITY_GRANT(EligibilityGrant) {
+        primarykey(EligibilityGrant.assessmentId);
+    }
 }
 
 scope {
