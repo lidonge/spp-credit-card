@@ -1,0 +1,131 @@
+domain cardrating;
+
+Enum CreditAlertKind { MISSED_PAYMENT, LIMIT_BREACH, UNKNOWN: other }
+Enum InternalReportKind { STATEMENT, ANALYSIS_REPORT, UNKNOWN: other }
+Enum CreditMonitoringRejection {
+    INVALID_ALERT_INPUT, RATING_NOT_FOUND, ALERT_EXISTS, ALERT_NOT_FOUND,
+    INVALID_INTERNAL_REPORT, INTERNAL_REPORT_EXISTS, INTERNAL_REPORT_NOT_FOUND
+}
+
+Entity CreditAlert {
+    String assessmentRef;
+    String alertRef;
+    String sourceEventRef;
+    CreditAlertKind alertKind;
+    Date occurredOn;
+}
+
+Contract CreditAlertInput {
+    String assessmentRef;
+    String alertRef;
+    String sourceEventRef;
+    CreditAlertKind alertKind;
+    Date occurredOn;
+}
+
+Contract CreditAlertSelection {
+    String assessmentRef;
+    String alertRef;
+}
+
+Entity InternalCreditReport {
+    String assessmentRef;
+    String reportRef;
+    String sourceReportRef;
+    InternalReportKind reportKind;
+    Date publishedOn;
+}
+
+Contract InternalCreditReportInput {
+    String assessmentRef;
+    String reportRef;
+    String sourceReportRef;
+    InternalReportKind reportKind;
+    Date publishedOn;
+}
+
+Contract InternalCreditReportSelection {
+    String assessmentRef;
+    String reportRef;
+}
+
+take CreditAlertInput as CreditAlert { mapsame; }
+take CreditAlertInput as CustomerCreditRating { mapsame; }
+take InternalCreditReportInput as InternalCreditReport { mapsame; }
+take InternalCreditReportInput as CustomerCreditRating { mapsame; }
+
+atomic check requireMonitoringRating(CustomerCreditRating) {
+    require(customerCreditRating, CreditMonitoringRejection.RATING_NOT_FOUND);
+}
+
+atomic check validateCreditAlert(CreditAlertInput) {
+    require(!creditAlertInput.assessmentRef.isBlank && !creditAlertInput.alertRef.isBlank &&
+        !creditAlertInput.sourceEventRef.isBlank && creditAlertInput.occurredOn != null &&
+        creditAlertInput.alertKind != null && creditAlertInput.alertKind != CreditAlertKind.UNKNOWN,
+        CreditMonitoringRejection.INVALID_ALERT_INPUT);
+}
+
+atomic check requireNewCreditAlert(CreditAlert) {
+    require(!creditAlert, CreditMonitoringRejection.ALERT_EXISTS);
+}
+
+atomic check requireCreditAlert(CreditAlert) {
+    require(creditAlert, CreditMonitoringRejection.ALERT_NOT_FOUND);
+}
+
+atomic calculate prepareCreditAlert(CreditAlertInput, CreditAlert) {
+    creditAlert = creditAlertInput;
+}
+
+atomic query readCreditAlert(CreditAlertSelection, CreditAlert);
+
+Scenario captureCreditAlert(CreditAlertInput, CustomerCreditRating, CreditAlert) {
+    validateCreditAlert;
+    findCustomerCreditRating by creditAlertInput;
+    requireMonitoringRating;
+    findCreditAlert by creditAlertInput;
+    requireNewCreditAlert;
+    prepareCreditAlert;
+    transaction { insertCreditAlert; }
+}
+
+readonly Scenario viewCreditAlert(CreditAlertSelection, CreditAlert) {
+    readCreditAlert;
+    requireCreditAlert;
+}
+
+atomic check validateInternalCreditReport(InternalCreditReportInput) {
+    require(!internalCreditReportInput.assessmentRef.isBlank && !internalCreditReportInput.reportRef.isBlank &&
+        !internalCreditReportInput.sourceReportRef.isBlank && internalCreditReportInput.publishedOn != null &&
+        internalCreditReportInput.reportKind != null && internalCreditReportInput.reportKind != InternalReportKind.UNKNOWN,
+        CreditMonitoringRejection.INVALID_INTERNAL_REPORT);
+}
+
+atomic check requireNewInternalCreditReport(InternalCreditReport) {
+    require(!internalCreditReport, CreditMonitoringRejection.INTERNAL_REPORT_EXISTS);
+}
+
+atomic check requireInternalCreditReport(InternalCreditReport) {
+    require(internalCreditReport, CreditMonitoringRejection.INTERNAL_REPORT_NOT_FOUND);
+}
+
+atomic calculate prepareInternalCreditReport(InternalCreditReportInput, InternalCreditReport) {
+    internalCreditReport = internalCreditReportInput;
+}
+
+atomic query readInternalCreditReport(InternalCreditReportSelection, InternalCreditReport);
+
+Scenario captureInternalCreditReport(InternalCreditReportInput, CustomerCreditRating, InternalCreditReport) {
+    validateInternalCreditReport;
+    findCustomerCreditRating by internalCreditReportInput;
+    requireMonitoringRating;
+    findInternalCreditReport by internalCreditReportInput;
+    requireNewInternalCreditReport;
+    prepareInternalCreditReport;
+    transaction { insertInternalCreditReport; }
+}
+
+readonly Scenario viewInternalCreditReport(InternalCreditReportSelection, InternalCreditReport) {
+    readInternalCreditReport;
+    requireInternalCreditReport;
+}

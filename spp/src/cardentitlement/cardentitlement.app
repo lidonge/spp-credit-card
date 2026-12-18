@@ -17,6 +17,8 @@ blank CardAccessRequest.grantRef { read: null, "", spaces; write: ""; }
 blank CardAccessRequest.partyId { read: null, "", spaces; write: ""; }
 blank CardAccessRequest.deviceRef { read: null, "", spaces; write: ""; }
 
+blank CardAccessExpiryChange.grantRef { read: null, "", spaces; write: ""; }
+
 scope {
     local {
     }

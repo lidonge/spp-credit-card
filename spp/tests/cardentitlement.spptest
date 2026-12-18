@@ -121,3 +121,54 @@ test "Missing and blank grant references cannot permit access or create revocati
     }
     expect rejected ACCESS_NOT_ALLOWED;
 }
+
+test "Amending expiry extends or shortens access while keeping the original grant terms" scenario amendCardAccessExpiry {
+    use webGrant;
+    request { cardAccessExpiryChange = { grantRef = "G-WEB"; validThrough = "2027-01-10" } }
+    expect accepted;
+    expect reply.cardAccessGrant.partyId == "P-ACCESS";
+    expect reply.cardAccessGrant.channel == WEB;
+    expect reply.cardAccessGrant.deviceRef == "BROWSER";
+    expect reply.cardAccessGrant.validFrom == "2026-12-01";
+    expect reply.cardAccessGrant.validThrough == "2027-01-10";
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2027-01-10" }
+    }
+    expect accepted;
+    request { cardAccessExpiryChange = { grantRef = "G-WEB"; validThrough = "2026-12-01" } }
+    expect accepted;
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-02" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+}
+
+test "Expiry amendment requires a grant and a valid expiry date" scenario amendCardAccessExpiry {
+    use webGrant;
+    request { cardAccessExpiryChange = { grantRef = "MISSING"; validThrough = "2026-12-15" } }
+    expect rejected ACCESS_GRANT_NOT_FOUND;
+    request { cardAccessExpiryChange = { grantRef = " "; validThrough = "2026-12-15" } }
+    expect rejected ACCESS_GRANT_NOT_FOUND;
+    request { cardAccessExpiryChange = { grantRef = "G-WEB"; validThrough = "2026-11-30" } }
+    expect rejected INVALID_ACCESS_GRANT;
+    request { cardAccessExpiryChange = { grantRef = "G-WEB" } }
+    expect rejected INVALID_ACCESS_GRANT;
+    expect CardAccessGrant "G-WEB".validThrough == "2026-12-31";
+}
+
+test "Expiry amendment rejects a revoked grant and cannot reinstate access" scenario amendCardAccessExpiry {
+    use webGrant;
+    request revokeCardAccess { cardAccessLookup = { grantRef = "G-WEB" } }
+    expect accepted;
+    request { cardAccessExpiryChange = { grantRef = "G-WEB"; validThrough = "2027-01-10" } }
+    expect rejected ACCESS_ALREADY_REVOKED;
+    expect CardAccessGrant "G-WEB".validThrough == "2026-12-31";
+    request checkCardAccess {
+        cardAccessRequest = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-31" }
+    }
+    expect rejected ACCESS_NOT_ALLOWED;
+}

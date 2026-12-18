@@ -83,3 +83,144 @@ test "An unknown party cannot establish a retrievable rating" scenario assessCus
     request viewCustomerCreditRating { customerCreditRating = { assessmentRef = "R-UNKNOWN" } }
     expect rejected;
 }
+
+fixture existingCreditAlert {
+    use existingCreditRating;
+    request captureCreditAlert {
+        creditAlertInput = { assessmentRef = "R-CURRENT"; alertRef = "A-1"; sourceEventRef = "E-1"; alertKind = MISSED_PAYMENT; occurredOn = "2026-12-02" }
+    }
+    expect accepted;
+}
+
+fixture existingInternalCreditReport {
+    use existingCreditRating;
+    request captureInternalCreditReport {
+        internalCreditReportInput = { assessmentRef = "R-CURRENT"; reportRef = "I-1"; sourceReportRef = "STMT-1"; reportKind = STATEMENT; publishedOn = "2026-11-30" }
+    }
+    expect accepted;
+}
+
+fixture anotherCreditRating {
+    request assessCustomerCredit {
+        creditRatingInput = { assessmentRef = "R-OTHER"; partyId = "P-RATING"; assessedOn = "2026-12-04"; daysPastDue = 40; delinquentAtDays = 30 }
+    }
+    expect accepted;
+}
+
+test "Credit alerts are retrieved by their assessment and alert references" scenario viewCreditAlert {
+    use existingCreditAlert;
+    use anotherCreditRating;
+    request { creditAlertSelection = { assessmentRef = "R-OTHER"; alertRef = "A-1" } }
+    expect rejected ALERT_NOT_FOUND;
+    request captureCreditAlert {
+        creditAlertInput = { assessmentRef = "R-OTHER"; alertRef = "A-1"; sourceEventRef = "E-2"; alertKind = LIMIT_BREACH; occurredOn = "2026-12-05" }
+    }
+    expect accepted;
+    request { creditAlertSelection = { assessmentRef = "R-CURRENT"; alertRef = "A-1" } }
+    expect accepted;
+    expect reply.creditAlert.assessmentRef == "R-CURRENT";
+    expect reply.creditAlert.alertRef == "A-1";
+    expect reply.creditAlert.sourceEventRef == "E-1";
+    expect reply.creditAlert.alertKind == MISSED_PAYMENT;
+    expect reply.creditAlert.occurredOn == "2026-12-02";
+    request { creditAlertSelection = { assessmentRef = "R-CURRENT"; alertRef = "MISSING" } }
+    expect rejected ALERT_NOT_FOUND;
+}
+
+test "An existing credit alert cannot be overwritten" scenario captureCreditAlert {
+    use existingCreditAlert;
+    request {
+        creditAlertInput = { assessmentRef = "R-CURRENT"; alertRef = "A-1"; sourceEventRef = "E-2"; alertKind = LIMIT_BREACH; occurredOn = "2026-12-03" }
+    }
+    expect rejected ALERT_EXISTS;
+    request viewCreditAlert { creditAlertSelection = { assessmentRef = "R-CURRENT"; alertRef = "A-1" } }
+    expect accepted;
+    expect reply.creditAlert.sourceEventRef == "E-1";
+    expect reply.creditAlert.alertKind == MISSED_PAYMENT;
+}
+
+test "Credit alert capture rejects incomplete facts and unsupported kinds" scenario captureCreditAlert {
+    use existingCreditRating;
+    request {
+        creditAlertInput = { assessmentRef = "R-CURRENT"; alertRef = "A-1"; sourceEventRef = " "; alertKind = MISSED_PAYMENT; occurredOn = "2026-12-02" }
+    }
+    expect rejected INVALID_ALERT_INPUT;
+    request {
+        creditAlertInput = { assessmentRef = "R-CURRENT"; alertRef = "A-1"; sourceEventRef = "E-1"; occurredOn = "2026-12-02" }
+    }
+    expect rejected INVALID_ALERT_INPUT;
+    request {
+        creditAlertInput = { assessmentRef = "R-CURRENT"; alertRef = "A-1"; sourceEventRef = "E-1"; alertKind = UNKNOWN; occurredOn = "2026-12-02" }
+    }
+    expect rejected INVALID_ALERT_INPUT;
+    request {
+        creditAlertInput = { assessmentRef = "R-CURRENT"; alertRef = "A-1"; sourceEventRef = "E-1"; alertKind = MISSED_PAYMENT }
+    }
+    expect rejected INVALID_ALERT_INPUT;
+}
+
+test "Credit alert capture requires an existing assessment" scenario captureCreditAlert {
+    request {
+        creditAlertInput = { assessmentRef = "MISSING"; alertRef = "A-1"; sourceEventRef = "E-1"; alertKind = MISSED_PAYMENT; occurredOn = "2026-12-02" }
+    }
+    expect rejected RATING_NOT_FOUND;
+    request viewCreditAlert { creditAlertSelection = { assessmentRef = "MISSING"; alertRef = "A-1" } }
+    expect rejected ALERT_NOT_FOUND;
+}
+
+test "Internal activity reports are retrieved by their assessment and report references" scenario viewInternalCreditReport {
+    use existingInternalCreditReport;
+    use anotherCreditRating;
+    request { internalCreditReportSelection = { assessmentRef = "R-OTHER"; reportRef = "I-1" } }
+    expect rejected INTERNAL_REPORT_NOT_FOUND;
+    request captureInternalCreditReport {
+        internalCreditReportInput = { assessmentRef = "R-OTHER"; reportRef = "I-1"; sourceReportRef = "ANALYSIS-1"; reportKind = ANALYSIS_REPORT; publishedOn = "2026-12-05" }
+    }
+    expect accepted;
+    request { internalCreditReportSelection = { assessmentRef = "R-CURRENT"; reportRef = "I-1" } }
+    expect accepted;
+    expect reply.internalCreditReport.assessmentRef == "R-CURRENT";
+    expect reply.internalCreditReport.reportRef == "I-1";
+    expect reply.internalCreditReport.sourceReportRef == "STMT-1";
+    expect reply.internalCreditReport.reportKind == STATEMENT;
+    expect reply.internalCreditReport.publishedOn == "2026-11-30";
+    request { internalCreditReportSelection = { assessmentRef = "R-CURRENT"; reportRef = "MISSING" } }
+    expect rejected INTERNAL_REPORT_NOT_FOUND;
+}
+
+test "An existing internal activity report cannot be overwritten" scenario captureInternalCreditReport {
+    use existingInternalCreditReport;
+    request {
+        internalCreditReportInput = { assessmentRef = "R-CURRENT"; reportRef = "I-1"; sourceReportRef = "ANALYSIS-1"; reportKind = ANALYSIS_REPORT; publishedOn = "2026-12-03" }
+    }
+    expect rejected INTERNAL_REPORT_EXISTS;
+    request viewInternalCreditReport { internalCreditReportSelection = { assessmentRef = "R-CURRENT"; reportRef = "I-1" } }
+    expect accepted;
+    expect reply.internalCreditReport.sourceReportRef == "STMT-1";
+    expect reply.internalCreditReport.reportKind == STATEMENT;
+}
+
+test "Internal report capture rejects incomplete metadata and unsupported kinds" scenario captureInternalCreditReport {
+    use existingCreditRating;
+    request {
+        internalCreditReportInput = { assessmentRef = "R-CURRENT"; reportRef = "I-1"; reportKind = STATEMENT; publishedOn = "2026-12-02" }
+    }
+    expect rejected INVALID_INTERNAL_REPORT;
+    request {
+        internalCreditReportInput = { assessmentRef = "R-CURRENT"; reportRef = "I-1"; sourceReportRef = "STMT-1"; reportKind = UNKNOWN; publishedOn = "2026-12-02" }
+    }
+    expect rejected INVALID_INTERNAL_REPORT;
+    request {
+        internalCreditReportInput = { assessmentRef = "R-CURRENT"; reportRef = "I-1"; sourceReportRef = "STMT-1"; reportKind = STATEMENT }
+    }
+    expect rejected INVALID_INTERNAL_REPORT;
+}
+
+test "Internal report capture requires an existing assessment" scenario captureInternalCreditReport {
+    request {
+        internalCreditReportInput = { assessmentRef = "MISSING"; reportRef = "I-1"; sourceReportRef = "STMT-1"; reportKind = STATEMENT; publishedOn = "2026-12-02" }
+    }
+    expect rejected RATING_NOT_FOUND;
+    request viewInternalCreditReport { internalCreditReportSelection = { assessmentRef = "MISSING"; reportRef = "I-1" } }
+    expect rejected INTERNAL_REPORT_NOT_FOUND;
+}
