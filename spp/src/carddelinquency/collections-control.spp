@@ -1,0 +1,149 @@
+domain carddelinquency;
+
+// Collections control, agency recall, plan amendment and resolution views. A hold stops outbound collection
+// activity (agency placement and collection notices) while a legal or hardship reason applies; ageing, charge-off
+// accounting and the cardholder's own payments continue, because the amounts owed are facts, not activity.
+// Public basis for the reasons: automatic stay on bankruptcy (11 U.S.C. 362(a)), Servicemembers Civil Relief Act
+// (50 U.S.C. 3901 ff.), issuer hardship programme, disputed-debt handling. The issuer decides which reason applies.
+
+Enum HoldReason { BANKRUPTCY, MILITARY_SERVICE, HARDSHIP, DISPUTED_DEBT }
+Enum HoldAction { HOLD, RELEASE }
+
+Entity CollectionsHold {
+    business("Card account whose collection activity is held") String accountId;
+    business("A hold is in force") boolean active;
+    HoldReason reason;
+    Date placedOn;
+    Date releasedOn;
+    business("Reference of the decision or the legal notice") String reference;
+}
+
+Contract HoldInstruction {
+    HoldAction action;
+    HoldReason reason;
+    business("Day the hold is placed or released") Date decidedOn;
+    business("Reference of the decision or the legal notice") String reference;
+}
+
+Contract PlanAmendment {
+    business("Day the plan is amended") Date amendedOn;
+    business("New amount of each remaining installment, minor units") long installmentAmount;
+    business("New total number of installments, counting those already paid") int installmentCount;
+    business("New due date of the next installment") Date nextDueOn;
+}
+
+Contract AgencyRecall {
+    business("Day the agency is told to stop") Date recalledOn;
+}
+
+atomic check checkHoldChange(CollectionsHold, HoldInstruction) {
+    require(holdInstruction.decidedOn != null && holdInstruction.reference != BLANK, RejectionCode.HOLD_DETAILS_REQUIRED);
+    if (holdInstruction.action == HoldAction.HOLD) {
+        require(!collectionsHold || !collectionsHold.active, RejectionCode.HOLD_ALREADY_ACTIVE);
+    } else {
+        require(collectionsHold && collectionsHold.active, RejectionCode.HOLD_NOT_ACTIVE);
+        require(holdInstruction.decidedOn >= collectionsHold.placedOn, RejectionCode.HOLD_DETAILS_REQUIRED);
+    }
+}
+
+atomic calculate applyHoldChange(DelinquencyState, CollectionsHold, HoldInstruction) {
+    collectionsHold.accountId = delinquencyState.accountId;
+    if (holdInstruction.action == HoldAction.HOLD) {
+        collectionsHold.active = true;
+        collectionsHold.reason = holdInstruction.reason;
+        collectionsHold.placedOn = holdInstruction.decidedOn;
+        collectionsHold.releasedOn = null;
+    } else {
+        collectionsHold.active = false;
+        collectionsHold.releasedOn = holdInstruction.decidedOn;
+    }
+    collectionsHold.reference = holdInstruction.reference;
+}
+
+atomic check checkNotOnHold(CollectionsHold) {
+    require(!collectionsHold || !collectionsHold.active, RejectionCode.COLLECTIONS_ON_HOLD);
+}
+
+atomic check checkPlanAmendment(CollectionPlan, PlanAmendment) {
+    require(planAmendment.amendedOn != null && planAmendment.nextDueOn != null
+        && planAmendment.installmentAmount > 0
+        && planAmendment.nextDueOn >= planAmendment.amendedOn
+        && planAmendment.nextDueOn >= collectionPlan.periodStart
+        && planAmendment.installmentCount > collectionPlan.installmentsPaid
+        && (collectionPlan.kind == PlanKind.ARRANGEMENT || planAmendment.installmentCount >= MIN_WORKOUT_INSTALLMENTS),
+        RejectionCode.INVALID_PLAN_TERMS);
+}
+
+atomic calculate applyPlanAmendment(CollectionPlan, PlanAmendment) {
+    collectionPlan.installmentAmount = planAmendment.installmentAmount;
+    collectionPlan.installmentCount = planAmendment.installmentCount;
+    collectionPlan.nextDueOn = planAmendment.nextDueOn;
+}
+
+atomic check checkAgencyRecall(AgencyPlacement, AgencyRecall) {
+    require(!agencyPlacement.recalled, RejectionCode.AGENCY_ALREADY_RECALLED);
+    require(agencyRecall.recalledOn != null && agencyRecall.recalledOn >= agencyPlacement.placedOn,
+        RejectionCode.INVALID_AGENCY_RECALL);
+}
+
+atomic calculate applyAgencyRecall(AgencyPlacement, AgencyRecall) {
+    agencyPlacement.recalled = true;
+    agencyPlacement.recalledOn = agencyRecall.recalledOn;
+}
+
+// BIAN CardCollections / DelinquentAccountHandling Control.
+Scenario controlCollections(DelinquencyState, CollectionsHold, HoldInstruction) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    findCollectionsHold by delinquencyState;
+    checkHoldChange;
+    applyHoldChange;
+    if (collectionsHold) {
+        transaction {
+            updateCollectionsHold;
+        }
+    } else {
+        transaction {
+            insertCollectionsHold;
+        }
+    }
+}
+
+// BIAN CardCollections UpdatePaymentTerms: the remaining installments of an active plan, with paid ones kept.
+Scenario amendCollectionPlan(CollectionPlan, PlanAmendment) {
+    findCollectionPlan;
+    identify(collectionPlan);
+    checkActivePlan;
+    checkPlanAmendment;
+    applyPlanAmendment;
+    transaction {
+        updateCollectionPlan;
+    }
+}
+
+// BIAN CardCollections Request: the issuer tells the agency to stop working the account.
+Scenario recallFromAgency(DelinquencyState, AgencyPlacement, AgencyRecall) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    findAgencyPlacement by delinquencyState;
+    identify(agencyPlacement);
+    checkAgencyRecall;
+    applyAgencyRecall;
+    transaction {
+        updateAgencyPlacement;
+    }
+}
+
+// BIAN CardCollections RetrievePaymentTerms.
+readonly Scenario viewCollectionPlan(CollectionPlan) {
+    findCollectionPlan;
+    identify(collectionPlan);
+}
+
+// BIAN CardCollections RetrieveResolution: what was written off and what has been recovered since.
+readonly Scenario viewChargeOffResolution(DelinquencyState, ChargeOffRecord) {
+    findDelinquencyState;
+    identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    identify(chargeOffRecord);
+}

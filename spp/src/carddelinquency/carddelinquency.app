@@ -68,6 +68,9 @@ tables entities {
     table PLAN_INSTALLMENT(PlanInstallment) {
         primarykey(PlanInstallment.paymentId);
     }
+    table COLLECTIONS_HOLD(CollectionsHold) {
+        primarykey(CollectionsHold.accountId);
+    }
     table AGENCY_PLACEMENT(AgencyPlacement) {
         primarykey(AgencyPlacement.accountId);
     }

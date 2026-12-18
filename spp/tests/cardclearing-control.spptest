@@ -1,0 +1,82 @@
+domain cardclearing;
+application cardplatform;
+
+fixture owedNetwork {
+    request openClearingNetwork { networkClearing = { networkId = "VISA" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 20 } }
+    expect accepted;
+    request openIssuerFunding { issuerFunding = { fundId = "F1" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 0 } }
+    expect accepted;
+    given NetworkSettlement "VISA" { networkId = "VISA"; position = -22000; openedOn = "2026-12-01" };
+    fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -22000 }
+}
+
+test "Cash settlement with a network can be held and released" scenario controlNetworkSettlement {
+    use owedNetwork;
+    request { networkClearing = { networkId = "VISA" }; settlementControl = { hold = true; reason = "File F9 disputed" } }
+    expect accepted;
+    expect NetworkClearing "VISA".settlementHeld == true;
+    expect NetworkClearing "VISA".holdReason == "File F9 disputed";
+    request { networkClearing = { networkId = "VISA" }; settlementControl = { hold = false } }
+    expect accepted;
+    expect NetworkClearing "VISA".settlementHeld == false;
+    expect NetworkClearing "VISA".holdReason == "";
+}
+
+test "A hold needs a reason and cannot be repeated, and only a held network can be released" scenario controlNetworkSettlement {
+    use owedNetwork;
+    request { networkClearing = { networkId = "VISA" }; settlementControl = { hold = false } }
+    expect rejected SETTLEMENT_NOT_HELD;
+    request { networkClearing = { networkId = "VISA" }; settlementControl = { hold = true; reason = "" } }
+    expect rejected HOLD_REASON_REQUIRED;
+    request { networkClearing = { networkId = "VISA" }; settlementControl = { hold = true; reason = "audit" } }
+    expect accepted;
+    request { networkClearing = { networkId = "VISA" }; settlementControl = { hold = true; reason = "again" } }
+    expect rejected SETTLEMENT_ALREADY_HELD;
+    expect NetworkClearing "VISA".holdReason == "audit";
+    request { networkClearing = { networkId = "NONE" }; settlementControl = { hold = true; reason = "x" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "A held network is not settled in cash until released, and then it moves value" scenario settleWithNetwork {
+    use owedNetwork;
+    request controlNetworkSettlement { networkClearing = { networkId = "VISA" }; settlementControl = { hold = true; reason = "audit" } }
+    expect accepted;
+    request {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = PAY_NETWORK; amount = 20000 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect rejected SETTLEMENT_HELD;
+    expect NetworkSettlement "VISA".position == -22000;
+    expect IssuerFunding "F1".position == 0;
+    request controlNetworkSettlement { networkClearing = { networkId = "VISA" }; settlementControl = { hold = false } }
+    expect accepted;
+    request {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = PAY_NETWORK; amount = 20000 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    expect transfer IssuerFunding "F1".position -> NetworkSettlement "VISA".position : 20000;
+    expect NetworkSettlement "VISA".position == -2000;
+}
+
+fixture swept {
+    request openIssuerFunding { issuerFunding = { fundId = "F1" }; networkOpening = { openedOn = "2026-12-01"; tolerancePct = 0 } }
+    expect accepted;
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; position = 30000; openedOn = "2026-12-01" };
+    fake cardpayment.findPaymentClearing returns { clearingId = "MAIN"; position = 30000 }
+    request sweepPaymentClearing { sweepRecord = { sweepId = "W1"; clearingId = "MAIN"; fundId = "F1"; amount = 12000 } }
+    expect accepted;
+}
+
+test "A sweep to the issuer funding account can be read back" scenario viewSettlementSweep {
+    use swept;
+    request { sweepRecord = { sweepId = "W1" } }
+    expect accepted;
+    expect reply.sweepRecord.fundId == "F1";
+    expect reply.sweepRecord.clearingId == "MAIN";
+    expect reply.sweepRecord.amount == 12000;
+    request { sweepRecord = { sweepId = "W2" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

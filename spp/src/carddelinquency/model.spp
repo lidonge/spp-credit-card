@@ -49,7 +49,13 @@ Enum RejectionCode {
     CONTACT_NOT_DUE,
     CONTACT_DELIVERY_REQUIRED,
     PENALTY_NOT_ACTIVE,
-    REVIEW_DETAILS_REQUIRED
+    REVIEW_DETAILS_REQUIRED,
+    HOLD_DETAILS_REQUIRED,
+    HOLD_ALREADY_ACTIVE,
+    HOLD_NOT_ACTIVE,
+    COLLECTIONS_ON_HOLD,
+    AGENCY_ALREADY_RECALLED,
+    INVALID_AGENCY_RECALL
 }
 
 // Ageing facts of the account as of the run day, derived from the statements of cardbilling and the payments of
@@ -138,6 +144,7 @@ take DelinquencyState as CardLine { mapsame; }
 take DelinquencyState as ChargeOffRecord { mapsame; }
 take DelinquencyState as CollectionPlan { mapsame; }
 take DelinquencyState as AgencyPlacement { mapsame; }
+take DelinquencyState as CollectionsHold { mapsame; }
 take Payment as PlanInstallment { mapsame; }
 take PlanTerms as CollectionPlan {
     mapsame;
@@ -222,6 +229,8 @@ Entity AgencyPlacement {
     business("Card account placed with the agency") String accountId;
     business("Collections agency identifier") String agencyId;
     Date placedOn;
+    business("The agency has been told to stop; a recalled account can be placed again") boolean recalled;
+    Date recalledOn;
 }
 
 Contract PlanTerms {
@@ -772,7 +781,7 @@ atomic calculate applyReage(DelinquencyState, CollectionPlan, ReageRun, StageEve
 }
 
 atomic check checkAgencyPlacement(DelinquencyState, AgencyPlacement, AgencyAssignment) {
-    require(!agencyPlacement, RejectionCode.AGENCY_ALREADY_ASSIGNED);
+    require(!agencyPlacement || agencyPlacement.recalled, RejectionCode.AGENCY_ALREADY_ASSIGNED);
     require(agencyAssignment.agencyId != BLANK && agencyAssignment.placedOn != null, RejectionCode.INVALID_AGENCY_PLACEMENT);
     require(delinquencyState.stage == DelinquencyStage.LATE_COLLECTIONS
         || delinquencyState.stage == DelinquencyStage.CHARGE_OFF_ELIGIBLE
@@ -783,6 +792,8 @@ atomic check checkAgencyPlacement(DelinquencyState, AgencyPlacement, AgencyAssig
 atomic calculate assignAgency(DelinquencyState, AgencyPlacement, AgencyAssignment) {
     agencyPlacement.accountId = delinquencyState.accountId;
     agencyPlacement = agencyAssignment;
+    agencyPlacement.recalled = false;
+    agencyPlacement.recalledOn = null;
 }
 
 Scenario openCollectionPlan(DelinquencyState, CollectionPlan, PlanTerms) {
@@ -851,14 +862,22 @@ Scenario reageAccount(DelinquencyState, CollectionPlan, ReageRun, StageEvent) {
     }
 }
 
-Scenario placeWithAgency(DelinquencyState, AgencyPlacement, AgencyAssignment) {
+Scenario placeWithAgency(DelinquencyState, AgencyPlacement, AgencyAssignment, CollectionsHold) {
     findDelinquencyState;
     identify(delinquencyState);
+    findCollectionsHold by delinquencyState;
+    checkNotOnHold;
     findAgencyPlacement by delinquencyState;
     checkAgencyPlacement;
     assignAgency;
-    transaction {
-        insertAgencyPlacement;
+    if (agencyPlacement) {
+        transaction {
+            updateAgencyPlacement;
+        }
+    } else {
+        transaction {
+            insertAgencyPlacement;
+        }
     }
 }
 
@@ -935,9 +954,11 @@ readonly Scenario planDelinquencyContact(DelinquencyState, BillingAccount, Payme
     }
 }
 
-Scenario recordDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact, ContactDelivery) {
+Scenario recordDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact, ContactDelivery, CollectionsHold) {
     findDelinquencyState;
     identify(delinquencyState);
+    findCollectionsHold by delinquencyState;
+    checkNotOnHold;
     keyAccounts;
     statementsOf;
     paymentsOf;

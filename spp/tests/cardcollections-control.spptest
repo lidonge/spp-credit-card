@@ -1,0 +1,227 @@
+domain carddelinquency;
+application cardplatform;
+
+// Collections control (BIAN Control), agency recall (Request), plan amendment (UpdatePaymentTerms) and the plan and
+// resolution views (RetrievePaymentTerms, RetrieveResolution).
+
+fixture lateAccount {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 105; bucket = DPD_90_119; stage = LATE_COLLECTIONS; stageChanges = 4 };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 105; bucket = DPD_90_119; stage = LATE_COLLECTIONS; stageChanges = 4 };
+}
+
+test "A bankruptcy hold is recorded with its reason, day and reference" scenario controlCollections {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = BANKRUPTCY; decidedOn = "2026-12-10"; reference = "CASE-77" } }
+    expect accepted;
+    expect CollectionsHold "A1".active == true;
+    expect CollectionsHold "A1".reason == BANKRUPTCY;
+    expect CollectionsHold "A1".placedOn == "2026-12-10";
+    expect CollectionsHold "A1".reference == "CASE-77";
+    expect DelinquencyState "A1".dpd == 105;
+}
+
+test "A hold needs a decision day and reference and cannot be placed twice" scenario controlCollections {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = HARDSHIP; decidedOn = "2026-12-10"; reference = "" } }
+    expect rejected HOLD_DETAILS_REQUIRED;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = HARDSHIP; decidedOn = "2026-12-10"; reference = "H-1" } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = BANKRUPTCY; decidedOn = "2026-12-11"; reference = "H-2" } }
+    expect rejected HOLD_ALREADY_ACTIVE;
+    expect CollectionsHold "A1".reason == HARDSHIP;
+}
+
+test "A release needs an active hold and ends it, and a new hold can follow" scenario controlCollections {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = RELEASE; decidedOn = "2026-12-10"; reference = "R-0" } }
+    expect rejected HOLD_NOT_ACTIVE;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = MILITARY_SERVICE; decidedOn = "2026-12-10"; reference = "M-1" } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = RELEASE; decidedOn = "2026-12-09"; reference = "R-1" } }
+    expect rejected HOLD_DETAILS_REQUIRED;
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = RELEASE; decidedOn = "2026-12-20"; reference = "R-1" } }
+    expect accepted;
+    expect CollectionsHold "A1".active == false;
+    expect CollectionsHold "A1".releasedOn == "2026-12-20";
+    request { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = DISPUTED_DEBT; decidedOn = "2026-12-21"; reference = "D-1" } }
+    expect accepted;
+    expect CollectionsHold "A1".active == true;
+    expect CollectionsHold "A1".reason == DISPUTED_DEBT;
+    expect CollectionsHold "A1".releasedOn == null;
+}
+
+test "A hold on an unknown account is rejected" scenario controlCollections {
+    use lateAccount;
+    request { delinquencyState = { accountId = "NONE" };
+        holdInstruction = { action = HOLD; reason = HARDSHIP; decidedOn = "2026-12-10"; reference = "H-1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "An account on hold is not placed with an agency until the hold is released" scenario placeWithAgency {
+    use lateAccount;
+    request controlCollections { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = BANKRUPTCY; decidedOn = "2026-12-10"; reference = "CASE-77" } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-11" } }
+    expect rejected COLLECTIONS_ON_HOLD;
+    request { delinquencyState = { accountId = "A2" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-11" } }
+    expect accepted;
+    request controlCollections { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = RELEASE; decidedOn = "2026-12-15"; reference = "CASE-77-END" } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-16" } }
+    expect accepted;
+    expect AgencyPlacement "A1".agencyId == "AG1";
+}
+
+test "An account on hold receives no delinquency notice" scenario recordDelinquencyContact {
+    given DelinquencyState "A1" { accountId = "A1"; stage = EARLY };
+    request controlCollections { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = HOLD; reason = MILITARY_SERVICE; decidedOn = "2027-01-05"; reference = "SCRA-1" } }
+    expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request {
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" };
+        contactDelivery = { deliveredOn = "2027-01-11"; deliveryReference = "MAIL-1" }
+    }
+    expect rejected COLLECTIONS_ON_HOLD;
+    request controlCollections { delinquencyState = { accountId = "A1" };
+        holdInstruction = { action = RELEASE; decidedOn = "2027-01-10"; reference = "SCRA-1-END" } }
+    expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
+    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    fake cardpayment.paymentsOf returns { payments = [] }
+    request {
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" };
+        contactDelivery = { deliveredOn = "2027-01-11"; deliveryReference = "MAIL-1" }
+    }
+    expect accepted;
+    expect reply.delinquencyContact.contactKind == EARLY_REMINDER;
+}
+
+test "An agency is recalled once, and the account can be placed again afterwards" scenario recallFromAgency {
+    use lateAccount;
+    request placeWithAgency { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" }; agencyRecall = { recalledOn = "2026-12-09" } }
+    expect rejected INVALID_AGENCY_RECALL;
+    request { delinquencyState = { accountId = "A1" }; agencyRecall = { recalledOn = "2026-12-12" } }
+    expect accepted;
+    expect AgencyPlacement "A1".recalled == true;
+    expect AgencyPlacement "A1".recalledOn == "2026-12-12";
+    request { delinquencyState = { accountId = "A1" }; agencyRecall = { recalledOn = "2026-12-13" } }
+    expect rejected AGENCY_ALREADY_RECALLED;
+    request placeWithAgency { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG2"; placedOn = "2026-12-14" } }
+    expect accepted;
+    expect AgencyPlacement "A1".agencyId == "AG2";
+    expect AgencyPlacement "A1".recalled == false;
+    expect AgencyPlacement "A1".recalledOn == null;
+    request placeWithAgency { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG3"; placedOn = "2026-12-15" } }
+    expect rejected AGENCY_ALREADY_ASSIGNED;
+}
+
+test "An account that was never placed has no agency to recall" scenario recallFromAgency {
+    use lateAccount;
+    request { delinquencyState = { accountId = "A1" }; agencyRecall = { recalledOn = "2026-12-12" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+fixture workout {
+    use lateAccount;
+    request openCollectionPlan { delinquencyState = { accountId = "A1" }; planTerms = {
+        kind = WORKOUT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 2500; installmentCount = 3
+    } }
+    expect accepted;
+}
+
+test "The remaining terms of an active plan can be changed" scenario amendCollectionPlan {
+    use workout;
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1800; installmentCount = 4; nextDueOn = "2026-12-22" } }
+    expect accepted;
+    expect CollectionPlan "A1".installmentAmount == 1800;
+    expect CollectionPlan "A1".installmentCount == 4;
+    expect CollectionPlan "A1".nextDueOn == "2026-12-22";
+    expect CollectionPlan "A1".status == ACTIVE;
+    expect CollectionPlan "A1".kind == WORKOUT;
+}
+
+test "An amendment needs an amount, a due date not in the past and enough installments" scenario amendCollectionPlan {
+    use workout;
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 0; installmentCount = 4; nextDueOn = "2026-12-22" } }
+    expect rejected INVALID_PLAN_TERMS;
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1800; installmentCount = 4; nextDueOn = "2026-12-11" } }
+    expect rejected INVALID_PLAN_TERMS;
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1800; installmentCount = 2; nextDueOn = "2026-12-22" } }
+    expect rejected INVALID_PLAN_TERMS;
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1800; installmentCount = 4 } }
+    expect rejected INVALID_PLAN_TERMS;
+    expect CollectionPlan "A1".installmentAmount == 2500;
+    expect CollectionPlan "A1".installmentCount == 3;
+}
+
+test "An arrangement may drop to a single installment but never below what was paid" scenario amendCollectionPlan {
+    given CollectionPlan "A1" { accountId = "A1"; kind = ARRANGEMENT; status = ACTIVE; periodStart = "2026-12-10";
+        nextDueOn = "2027-01-09"; installmentAmount = 1000; installmentCount = 3; installmentsPaid = 2 };
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1000; installmentCount = 2; nextDueOn = "2027-01-09" } }
+    expect rejected INVALID_PLAN_TERMS;
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1500; installmentCount = 3; nextDueOn = "2027-01-09" } }
+    expect accepted;
+    expect CollectionPlan "A1".installmentAmount == 1500;
+    expect CollectionPlan "A1".installmentsPaid == 2;
+}
+
+test "A finished or missing plan cannot be amended" scenario amendCollectionPlan {
+    given CollectionPlan "A1" { accountId = "A1"; kind = ARRANGEMENT; status = DEFAULTED; periodStart = "2026-12-10";
+        nextDueOn = "2027-01-09"; installmentAmount = 1000; installmentCount = 3; installmentsPaid = 0 };
+    request { collectionPlan = { accountId = "A1" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1500; installmentCount = 3; nextDueOn = "2027-01-09" } }
+    expect rejected PLAN_NOT_ACTIVE;
+    request { collectionPlan = { accountId = "A9" }; planAmendment = {
+        amendedOn = "2026-12-12"; installmentAmount = 1500; installmentCount = 3; nextDueOn = "2027-01-09" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "The payment terms of a plan can be read back" scenario viewCollectionPlan {
+    use workout;
+    request { collectionPlan = { accountId = "A1" } }
+    expect accepted;
+    expect reply.collectionPlan.kind == WORKOUT;
+    expect reply.collectionPlan.status == ACTIVE;
+    expect reply.collectionPlan.installmentAmount == 2500;
+    expect reply.collectionPlan.installmentCount == 3;
+    expect reply.collectionPlan.nextDueOn == "2026-12-15";
+    request { collectionPlan = { accountId = "A2" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "The charge-off resolution shows what was written off and what has been recovered" scenario viewChargeOffResolution {
+    given DelinquencyState "A1" { accountId = "A1"; stage = CHARGED_OFF; chargedOffTotal = 42000; recoveredTotal = 10000; recoveryCount = 1 };
+    given ChargeOffRecord "A1" { accountId = "A1"; chargedOffOn = "2026-11-01"; lossId = "LOSS"; principal = 36000; interest = 4000; fees = 2000; total = 42000 };
+    given DelinquencyState "A2" { accountId = "A2"; stage = LATE_COLLECTIONS };
+    request { delinquencyState = { accountId = "A1" } }
+    expect accepted;
+    expect reply.chargeOffRecord.total == 42000;
+    expect reply.chargeOffRecord.principal == 36000;
+    expect reply.chargeOffRecord.lossId == "LOSS";
+    expect reply.delinquencyState.recoveredTotal == 10000;
+    request { delinquencyState = { accountId = "A2" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

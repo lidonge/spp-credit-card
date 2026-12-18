@@ -28,7 +28,11 @@ Enum RejectionCode {
     FILE_CONTROL_MISMATCH,
     SWEEP_ID_REQUIRED,
     SWEEP_EXISTS,
-    AMOUNT_ABOVE_SWEEPABLE
+    AMOUNT_ABOVE_SWEEPABLE,
+    HOLD_REASON_REQUIRED,
+    SETTLEMENT_ALREADY_HELD,
+    SETTLEMENT_NOT_HELD,
+    SETTLEMENT_HELD
 }
 
 Role NetworkSettlement;
@@ -46,6 +50,8 @@ Entity NetworkClearing {
     business("Net amount cleared: presentments less credits and reversals") long cleared;
     business("Net amount settled in cash: paid to the network less received from it") long settled;
     business("Chargeback credits the network gave back: moved from the dispute receivable to the network position") long recovered;
+    business("Cash settlement with this network is on hold") boolean settlementHeld;
+    business("Why cash settlement is held") String holdReason;
 }
 
 take NetworkClearing as NetworkSettlement { mapsame; }
@@ -144,6 +150,8 @@ atomic calculate stampNetwork(NetworkClearing, NetworkOpening) {
     networkClearing.cleared = 0;
     networkClearing.settled = 0;
     networkClearing.recovered = 0;
+    networkClearing.settlementHeld = false;
+    networkClearing.holdReason = BLANK;
 }
 
 atomic calculate stampFunding(IssuerFunding, NetworkOpening) {
@@ -280,6 +288,7 @@ Scenario settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFunding, Net
     checkSettlementAbsent;
     findNetworkClearing by settlementRecord;
     identify(networkClearing);
+    checkSettlementNotHeld;
     findIssuerFunding;
     identify(issuerFunding);
     findNetworkSettlement by networkClearing;

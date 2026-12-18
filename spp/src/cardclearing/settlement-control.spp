@@ -1,0 +1,45 @@
+domain cardclearing;
+
+// Settlement control: the issuer can hold cash settlement with one network (for example while a settlement file is
+// being disputed) and release it later. Clearing, chargeback bookkeeping and sweeps continue; only the cash
+// settlement between the issuer funding account and the network position waits.
+
+Contract SettlementControl {
+    business("True holds cash settlement with the network, false releases it") boolean hold;
+    business("Why settlement is held, required when holding") String reason;
+}
+
+atomic check checkHoldChange(NetworkClearing, SettlementControl) {
+    if (settlementControl.hold) {
+        require(settlementControl.reason != BLANK, RejectionCode.HOLD_REASON_REQUIRED);
+        require(!networkClearing.settlementHeld, RejectionCode.SETTLEMENT_ALREADY_HELD);
+    } else {
+        require(networkClearing.settlementHeld, RejectionCode.SETTLEMENT_NOT_HELD);
+    }
+}
+
+atomic calculate applyHoldChange(NetworkClearing, SettlementControl) {
+    networkClearing.settlementHeld = settlementControl.hold;
+    networkClearing.holdReason = settlementControl.hold ? settlementControl.reason : BLANK;
+}
+
+atomic check checkSettlementNotHeld(NetworkClearing) {
+    require(!networkClearing.settlementHeld, RejectionCode.SETTLEMENT_HELD);
+}
+
+// BIAN CardFinancialSettlement Control.
+Scenario controlNetworkSettlement(NetworkClearing, SettlementControl) {
+    findNetworkClearing;
+    identify(networkClearing);
+    checkHoldChange;
+    applyHoldChange;
+    transaction {
+        updateNetworkClearing;
+    }
+}
+
+// BIAN CardFinancialSettlement RetrievePayment: the cash sweep to the issuer funding account.
+readonly Scenario viewSettlementSweep(SweepRecord) {
+    findSweepRecord;
+    identify(sweepRecord);
+}
