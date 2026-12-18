@@ -1,0 +1,61 @@
+domain cardproduct;
+application cardplatform;
+
+fixture goldProduct {
+    request registerCardProduct {
+        cardProduct = {
+            productCode = "GOLD"; name = "Gold revolving"; purchaseAprBp = 1999; cashAprBp = 2499; graceDays = 25;
+            transferAprBp = 1299; promoAprBp = 499; penaltyAprBp = 2999; promoGraceDays = 25; annualFee = 9500; defaultCreditLimit = 500000
+        };
+        productRegistration = { effectiveFrom = "2026-12-01" }
+    }
+    expect accepted;
+}
+
+test "A listing change updates the name and the default limit and keeps the terms" scenario reviseProductListing {
+    use goldProduct;
+    request { listingChange = { productCode = "GOLD"; name = "Gold plus"; defaultCreditLimit = 750000 } }
+    expect accepted;
+    expect CardProduct "GOLD".name == "Gold plus";
+    expect CardProduct "GOLD".defaultCreditLimit == 750000;
+    expect CardProduct "GOLD".purchaseAprBp == 1999;
+    expect CardProduct "GOLD".annualFee == 9500;
+}
+
+test "A listing change needs a known product, a name and a positive default limit" scenario reviseProductListing {
+    use goldProduct;
+    request { listingChange = { productCode = "NONE"; name = "Gold plus"; defaultCreditLimit = 750000 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { listingChange = { productCode = "GOLD"; name = ""; defaultCreditLimit = 750000 } }
+    expect rejected PRODUCT_NAME_REQUIRED;
+    request { listingChange = { productCode = "GOLD"; name = "Gold plus"; defaultCreditLimit = 0 } }
+    expect rejected LIMIT_NOT_POSITIVE;
+    expect CardProduct "GOLD".name == "Gold revolving";
+    expect CardProduct "GOLD".defaultCreditLimit == 500000;
+}
+
+test "A revision request waits for the revision and is closed by it" scenario requestListingRevision {
+    use goldProduct;
+    request { listingRevisionAsk = { productCode = "GOLD"; reasonRef = "MARKETING-7"; requestedOn = "2026-12-10" } }
+    expect accepted;
+    expect ListingRevisionRequest "GOLD".reasonRef == "MARKETING-7";
+    expect ListingRevisionRequest "GOLD".requestedOn == "2026-12-10";
+    request { listingRevisionAsk = { productCode = "GOLD"; reasonRef = "OTHER"; requestedOn = "2026-12-11" } }
+    expect rejected LISTING_REQUEST_EXISTS;
+    request reviseProductListing { listingChange = { productCode = "GOLD"; name = "Gold plus"; defaultCreditLimit = 750000 } }
+    expect accepted;
+    expect CardProduct "GOLD".name == "Gold plus";
+    request requestListingRevision { listingRevisionAsk = { productCode = "GOLD"; reasonRef = "MARKETING-8"; requestedOn = "2026-12-12" } }
+    expect accepted;
+    expect ListingRevisionRequest "GOLD".reasonRef == "MARKETING-8";
+}
+
+test "A revision request needs a known product, a reason and a date" scenario requestListingRevision {
+    use goldProduct;
+    request { listingRevisionAsk = { productCode = "NONE"; reasonRef = "MARKETING-7"; requestedOn = "2026-12-10" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { listingRevisionAsk = { productCode = "GOLD"; reasonRef = ""; requestedOn = "2026-12-10" } }
+    expect rejected INVALID_LISTING_REQUEST;
+    request { listingRevisionAsk = { productCode = "GOLD"; reasonRef = "MARKETING-7" } }
+    expect rejected INVALID_LISTING_REQUEST;
+}

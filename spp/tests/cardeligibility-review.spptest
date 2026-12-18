@@ -1,0 +1,68 @@
+domain cardeligibility;
+application cardplatform;
+
+fixture shortRelationship {
+    request registerEligibilityPolicy {
+        policyRegistration = { policyId = "GOLD-1"; productCode = "GOLD"; minimumRelationshipMonths = 6 }
+    }
+    expect accepted;
+    request assessCardEligibility {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 4 }
+    }
+    expect accepted;
+}
+
+fixture requestedReview {
+    use shortRelationship;
+    request requestEligibilityReview {
+        eligibilityReviewRequest = { assessmentId = "E1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-03" }
+    }
+    expect accepted;
+}
+
+test "A specialist review of an assessment is recorded once as requested" scenario requestEligibilityReview {
+    use shortRelationship;
+    request { eligibilityReviewRequest = { assessmentId = "E1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-03" } }
+    expect accepted;
+    expect EligibilityReview "E1".reviewState == REQUESTED;
+    expect EligibilityReview "E1".reasonRef == "SPECIALIST-1";
+    expect EligibilityReview "E1".requestedOn == "2026-12-03";
+    request { eligibilityReviewRequest = { assessmentId = "E1"; reasonRef = "OTHER"; requestedOn = "2026-12-04" } }
+    expect rejected REVIEW_EXISTS;
+    expect EligibilityReview "E1".reasonRef == "SPECIALIST-1";
+}
+
+test "A review needs a known assessment, a reason and a date" scenario requestEligibilityReview {
+    use shortRelationship;
+    request { eligibilityReviewRequest = { assessmentId = "UNKNOWN"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-03" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { eligibilityReviewRequest = { assessmentId = "E1"; reasonRef = ""; requestedOn = "2026-12-03" } }
+    expect rejected INVALID_REVIEW_REQUEST;
+    request { eligibilityReviewRequest = { assessmentId = "E1"; reasonRef = "SPECIALIST-1" } }
+    expect rejected INVALID_REVIEW_REQUEST;
+    request { eligibilityReviewRequest = { assessmentId = ""; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-03" } }
+    expect rejected INVALID_REVIEW_REQUEST;
+}
+
+test "A review is accepted or rejected once, never before it was requested" scenario decideEligibilityReview {
+    use requestedReview;
+    request { eligibilityReviewDecision = { assessmentId = "E1"; reviewState = REQUESTED; decidedOn = "2026-12-05" } }
+    expect rejected REVIEW_OUTCOME_INVALID;
+    request { eligibilityReviewDecision = { assessmentId = "E1"; reviewState = ACCEPTED; decidedOn = "2026-12-02" } }
+    expect rejected REVIEW_DECIDED_BEFORE_REQUEST;
+    request { eligibilityReviewDecision = { assessmentId = "E1"; reviewState = ACCEPTED } }
+    expect rejected REVIEW_DECIDED_BEFORE_REQUEST;
+    request { eligibilityReviewDecision = { assessmentId = "E1"; reviewState = REJECTED; decidedOn = "2026-12-05" } }
+    expect accepted;
+    expect EligibilityReview "E1".reviewState == REJECTED;
+    expect EligibilityReview "E1".decidedOn == "2026-12-05";
+    request { eligibilityReviewDecision = { assessmentId = "E1"; reviewState = ACCEPTED; decidedOn = "2026-12-06" } }
+    expect rejected REVIEW_ALREADY_DECIDED;
+    expect EligibilityReview "E1".reviewState == REJECTED;
+}
+
+test "Only a requested review can be decided" scenario decideEligibilityReview {
+    use shortRelationship;
+    request { eligibilityReviewDecision = { assessmentId = "E1"; reviewState = ACCEPTED; decidedOn = "2026-12-05" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

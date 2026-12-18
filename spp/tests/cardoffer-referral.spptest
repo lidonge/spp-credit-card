@@ -1,0 +1,51 @@
+domain cardoffer;
+application cardplatform;
+
+fixture proposedOffer {
+    request proposeCardOffer {
+        offerProposal = {
+            offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "GOLD-REV-1";
+            offeredOn = "2026-12-01"; expiresOn = "2026-12-15"
+        }
+    }
+    expect accepted;
+}
+
+fixture acceptedOffer {
+    use proposedOffer;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-05"; decision = ACCEPTED } }
+    expect accepted;
+}
+
+test "A specialist referral of an open offer is recorded once" scenario requestOfferReferral {
+    use proposedOffer;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-03" } }
+    expect accepted;
+    expect OfferReferral "O1".reasonRef == "SPECIALIST-1";
+    expect OfferReferral "O1".requestedOn == "2026-12-03";
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "OTHER"; requestedOn = "2026-12-04" } }
+    expect rejected REFERRAL_EXISTS;
+    expect OfferReferral "O1".reasonRef == "SPECIALIST-1";
+}
+
+test "A referral needs a known offer, a reason and a date inside the offer window" scenario requestOfferReferral {
+    use proposedOffer;
+    request { offerReferralRequest = { offerId = "UNKNOWN"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-03" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = ""; requestedOn = "2026-12-03" } }
+    expect rejected INVALID_REFERRAL_REQUEST;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "SPECIALIST-1" } }
+    expect rejected INVALID_REFERRAL_REQUEST;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-11-30" } }
+    expect rejected REFERRAL_OUTSIDE_WINDOW;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-16" } }
+    expect rejected REFERRAL_OUTSIDE_WINDOW;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-15" } }
+    expect accepted;
+}
+
+test "An offer that is already decided cannot be referred" scenario requestOfferReferral {
+    use acceptedOffer;
+    request { offerReferralRequest = { offerId = "O1"; reasonRef = "SPECIALIST-1"; requestedOn = "2026-12-06" } }
+    expect rejected ALREADY_DECIDED;
+}

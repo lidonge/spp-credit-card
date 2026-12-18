@@ -23,7 +23,7 @@
          response = "CustomerReference.InvolvementReference=EligibilityUse.assessmentId, Date.DateContent=EligibilityUse.usedOn")
 { exerciseCardEligibility; }
 
-@rejectionStatus(POLICY_EXISTS="409", ASSESSMENT_EXISTS="409", fallback="400") { }
+@rejectionStatus(POLICY_EXISTS="409", ASSESSMENT_EXISTS="409", REVIEW_EXISTS="409", REVIEW_ALREADY_DECIDED="409", fallback="400") { }
 
 // ---- G1 aliases and collection routes (A-571) ----
 
@@ -36,3 +36,15 @@
 @payload(request = "EligibilityRequest.assessmentId=path.customerproductandserviceeligibilityid, EligibilityRequest.policyId=body.CustomerProductandServiceProfile.ProductReference.ProductDescription, EligibilityRequest.partyId=body.CustomerReference.PartyReference, EligibilityRequest.relationshipMonths=body.CustomerProductandServiceTypeUsage.ProductUsageVolume",
          response = "CustomerReference.InvolvementReference=EligibilityAssessment.assessmentId, CustomerProductandServiceProfile.ProductReference.ProductDescription=EligibilityAssessment.policyId, CustomerReference.PartyReference=EligibilityAssessment.partyId, CustomerProductandServiceTypeUsage.ProductUsageVolume=EligibilityAssessment.relationshipMonths, CustomerProductandServiceTypeEligibility.ArrangementSubjectMatter.Subject=EligibilityAssessment.outcome")
 { assessCardEligibility; }
+
+// ---- BIAN behaviour slice I ----
+
+@parameter(path="CustomerProductAndServiceEligibility/{customerproductandserviceeligibilityid}/Request", method="PUT", tag="BIAN CustomerProductAndServiceEligibility")
+@payload(request = "EligibilityReviewRequest.assessmentId=path.customerproductandserviceeligibilityid, EligibilityReviewRequest.reasonRef=body.Spp.reasonRef, EligibilityReviewRequest.requestedOn=body.Date.DateContent",
+         response = "CustomerReference.InvolvementReference=EligibilityReview.assessmentId, Date.DateContent=EligibilityReview.requestedOn, Spp.reasonRef=EligibilityReview.reasonRef, Spp.reviewState=EligibilityReview.reviewState")
+{ requestEligibilityReview; }
+
+@parameter(path="CustomerProductAndServiceEligibility/{customerproductandserviceeligibilityid}/Exchange", method="PUT", tag="BIAN CustomerProductAndServiceEligibility")
+@payload(request = "EligibilityReviewDecision.assessmentId=path.customerproductandserviceeligibilityid, EligibilityReviewDecision.reviewState=body.Spp.reviewState, EligibilityReviewDecision.decidedOn=body.Date.DateContent",
+         response = "CustomerReference.InvolvementReference=EligibilityReview.assessmentId, Date.DateContent=EligibilityReview.decidedOn, Spp.reviewState=EligibilityReview.reviewState")
+{ decideEligibilityReview; }

@@ -1,0 +1,72 @@
+domain cardproduct;
+
+Enum ListingRejection { INVALID_LISTING_REQUEST, LISTING_REQUEST_EXISTS }
+
+// Name and default credit limit are catalogue details. Rates, grace periods and fees are terms: they change only through a
+// published product revision. A revision request waits until the listing is revised, one request per product.
+Entity ListingRevisionRequest {
+    business("Card product code") String productCode;
+    business("Issuer reference of the reason for the revision") String reasonRef;
+    Date requestedOn;
+}
+
+Contract ListingRevisionAsk {
+    business("Card product code") String productCode;
+    String reasonRef;
+    Date requestedOn;
+}
+
+Contract ListingChange {
+    business("Card product code") String productCode;
+    String name;
+    business("Credit limit offered when no other limit is requested") long defaultCreditLimit;
+}
+
+take ListingRevisionAsk as CardProduct { mapsame; }
+take ListingRevisionAsk as ListingRevisionRequest { mapsame; }
+take ListingChange as CardProduct { mapsame; }
+take ListingChange as ListingRevisionRequest { mapsame; }
+
+atomic check validateListingAsk(ListingRevisionAsk) {
+    require(!listingRevisionAsk.productCode.isBlank && !listingRevisionAsk.reasonRef.isBlank &&
+        listingRevisionAsk.requestedOn != null, ListingRejection.INVALID_LISTING_REQUEST);
+}
+
+atomic check requireNoListingRequest(ListingRevisionRequest) {
+    require(!listingRevisionRequest, ListingRejection.LISTING_REQUEST_EXISTS);
+}
+
+atomic calculate prepareListingRequest(ListingRevisionRequest, ListingRevisionAsk) {
+    listingRevisionRequest = listingRevisionAsk;
+}
+
+atomic calculate applyListingChange(CardProduct, ListingChange) {
+    cardProduct.name = listingChange.name;
+    cardProduct.defaultCreditLimit = listingChange.defaultCreditLimit;
+}
+
+Scenario requestListingRevision(ListingRevisionAsk, CardProduct, ListingRevisionRequest) {
+    validateListingAsk;
+    findCardProduct by listingRevisionAsk;
+    identify(cardProduct);
+    findListingRevisionRequest by listingRevisionAsk;
+    requireNoListingRequest;
+    prepareListingRequest;
+    transaction { insertListingRevisionRequest; }
+}
+
+Scenario reviseProductListing(ListingChange, CardProduct, ListingRevisionRequest) {
+    findCardProduct by listingChange;
+    identify(cardProduct);
+    applyListingChange;
+    checkProductTerms;
+    findListingRevisionRequest by listingChange;
+    if (listingRevisionRequest) {
+        transaction {
+            updateCardProduct;
+            deleteListingRevisionRequest;
+        }
+    } else {
+        transaction { updateCardProduct; }
+    }
+}

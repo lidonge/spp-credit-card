@@ -1,0 +1,33 @@
+domain cardoffer;
+application cardplatform;
+
+fixture fulfilledOffer {
+    request proposeCardOffer {
+        offerProposal = {
+            offerId = "O1"; partyId = "P1"; productCode = "GOLD"; termsRef = "GOLD-REV-1";
+            offeredOn = "2026-12-01"; expiresOn = "2026-12-15"
+        }
+    }
+    expect accepted;
+    request respondToCardOffer { offerReply = { offerId = "O1"; decidedOn = "2026-12-05"; decision = ACCEPTED } }
+    expect accepted;
+    fake cardaccount.findCardAccount returns { accountId = "A1"; productCode = "GOLD" }
+    request fulfilCardOffer { offerFulfilmentRequest = { offerId = "O1"; accountId = "A1"; fulfilledOn = "2026-12-06" } }
+    expect accepted;
+}
+
+test "The account an offer opened is read back" scenario viewOfferFulfilment {
+    use fulfilledOffer;
+    request { offerFulfilmentSelection = { offerId = "O1"; accountId = "A1" } }
+    expect accepted;
+    expect reply.offerFulfilment.accountId == "A1";
+    expect reply.offerFulfilment.fulfilledOn == "2026-12-06";
+}
+
+test "Another account or an offer that was not fulfilled is not found" scenario viewOfferFulfilment {
+    use fulfilledOffer;
+    request { offerFulfilmentSelection = { offerId = "O1"; accountId = "A2" } }
+    expect rejected ACCOUNT_NOT_OF_OFFER;
+    request { offerFulfilmentSelection = { offerId = "O2"; accountId = "A1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

@@ -14,3 +14,10 @@
 { viewAutopayArrangement; }
 
 @rejectionStatus(AUTOPAY_EXISTS="409", fallback="400") { }
+
+// ---- BIAN behaviour slice I ----
+
+@parameter(path="PaymentOrderInitiation/{paymentorderinitiationid}/OrderInitiation/{orderinitiationid}/Retrieve", method="GET", tag="BIAN PaymentOrderInitiation")
+@payload(request = "AutopayInstruction.accountId=path.paymentorderinitiationid, BillingAccount.accountId=path.paymentorderinitiationid, AutopayPreview.statementId=path.orderinitiationid",
+         response = "PaymentOrderProcedureInstanceReference.IdentifierValue=AutopayPreview.statementId, PaymentOrderProcedureInstanceStatus.StatusReason=AutopayInstruction.status, OrderInitiationTaskResult.Task=AutopayRun.amount, Spp.amount=AutopayRun.amount, Spp.alreadyRun=AutopayPreview.alreadyRun")
+{ previewAutopayRun; }

@@ -19,6 +19,9 @@ tables entities {
     table ELIGIBILITY_GRANT(EligibilityGrant) {
         primarykey(EligibilityGrant.assessmentId);
     }
+    table ELIGIBILITY_REVIEW(EligibilityReview) {
+        primarykey(EligibilityReview.assessmentId);
+    }
     table ELIGIBILITY_USE(EligibilityUse) {
         primarykey(EligibilityUse.assessmentId);
     }

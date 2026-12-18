@@ -1,0 +1,150 @@
+domain cardrewards;
+application cardplatform;
+
+// Worked rates as in cardrewards.spptest (product GOLD): 1 point = 1 minor unit of statement credit, smallest redemption 500 points.
+
+fixture program {
+    request maintainRewardProgram {
+        rewardProgram = { productCode = "GOLD" };
+        programChange = { minorPer100Points = 100; expiryMonths = 12; minRedeem = 500; maintainedBy = "ops" }
+    }
+    expect accepted;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "ALL" };
+        ruleChange = { multiplierPct = 100; maintainedBy = "ops" }
+    }
+    expect accepted;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5812" };
+        ruleChange = { multiplierPct = 300; maintainedBy = "ops" }
+    }
+    expect accepted;
+    request maintainRewardRule {
+        rewardRule = { productCode = "GOLD"; categoryCode = "5411" };
+        ruleChange = { multiplierPct = 200; maintainedBy = "ops" }
+    }
+    expect accepted;
+}
+
+fixture pointsAccount {
+    use program;
+    request openPointsPool { pointsPool = { poolId = "POOL" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    request openPointsAccount { pointsBalance = { accountId = "A1"; productCode = "GOLD" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+}
+
+fixture earnedBig {
+    use pointsAccount;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T1"; categoryCode = "5812"; amount = 200000 };
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    // 200000 * 300 / 10000 = 6000 points
+    expect accepted;
+}
+
+fixture cardSide {
+    request openRewardsExpense { rewardsExpense = { expenseId = "EXP" }; poolOpening = { openedOn = "2026-12-01" } }
+    expect accepted;
+    given CardBalance "A1" { accountId = "A1"; cyclePurchase = 20000 };
+    given CardLine "A1" { accountId = "A1"; available = 80000; held = 0; used = 20000 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 20000 }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 80000; held = 0; used = 20000 }
+}
+
+test "A quote checks a redemption and prices it without moving points or money" scenario quoteRedemption {
+    use earnedBig;
+    use cardSide;
+    request {
+        rewardRedemption = { redemptionId = "Q1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect accepted;
+    expect reply.rewardRedemption.points == 1000;
+    expect reply.rewardRedemption.credit == 1000;
+    expect PointsBalance "A1".points == 6000;
+    expect CardBalance "A1".cyclePurchase == 20000;
+    expect CardLine "A1".used == 20000;
+    // the same redemption identifier is still free for the real redemption
+    request redeemPoints {
+        rewardRedemption = { redemptionId = "Q1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardsExpense = { expenseId = "EXP" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect accepted;
+    expect PointsBalance "A1".points == 5000;
+    request quoteRedemption {
+        rewardRedemption = { redemptionId = "Q1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect rejected REDEMPTION_EXISTS;
+}
+
+test "A quote is rejected for the same reasons as the redemption" scenario quoteRedemption {
+    use earnedBig;
+    use cardSide;
+    request {
+        rewardRedemption = { redemptionId = "Q2"; accountId = "A1"; points = 499; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect rejected BELOW_MINIMUM_REDEMPTION;
+    request {
+        rewardRedemption = { redemptionId = "Q2"; accountId = "A1"; points = 6001; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect rejected INSUFFICIENT_POINTS;
+    request {
+        rewardRedemption = { redemptionId = "Q2"; accountId = "A1"; points = 1000 };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect rejected REDEMPTION_DATE_REQUIRED;
+    request {
+        rewardRedemption = { redemptionId = "Q2"; accountId = "A1"; points = 1000; redeemedOn = "2027-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    // the lots earned on 2026-12-05 expire on 2027-12-05
+    expect rejected INSUFFICIENT_POINTS;
+}
+
+test "A quote is rejected when the credit exceeds the cycle purchases or the points account is frozen" scenario quoteRedemption {
+    use earnedBig;
+    use cardSide;
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 800 }
+    request {
+        rewardRedemption = { redemptionId = "Q3"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect rejected BALANCE_BELOW_CREDIT;
+    fake cardledger.findCardBalance returns { accountId = "A1"; cyclePurchase = 20000 }
+    request controlPointsAccount { pointsAccountInstruction = { accountId = "A1"; frozen = true; changedOn = "2026-12-10" } }
+    expect accepted;
+    request quoteRedemption {
+        rewardRedemption = { redemptionId = "Q3"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        rewardProgram = { productCode = "GOLD" };
+        cardBalance = { accountId = "A1" }
+    }
+    expect rejected ACCOUNT_FROZEN;
+}

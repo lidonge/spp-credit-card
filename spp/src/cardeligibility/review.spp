@@ -1,0 +1,76 @@
+domain cardeligibility;
+
+Enum EligibilityReviewState { REQUESTED, ACCEPTED, REJECTED }
+Enum EligibilityReviewRejection {
+    INVALID_REVIEW_REQUEST, REVIEW_EXISTS, REVIEW_OUTCOME_INVALID, REVIEW_ALREADY_DECIDED, REVIEW_DECIDED_BEFORE_REQUEST
+}
+
+// A specialist looks at an eligibility assessment again (manual intervention). One review per assessment; the decision is final.
+Entity EligibilityReview {
+    business("Issuer eligibility assessment identifier") String assessmentId;
+    business("Issuer reference of the reason for the review") String reasonRef;
+    Date requestedOn;
+    EligibilityReviewState reviewState;
+    Date decidedOn;
+}
+
+Contract EligibilityReviewRequest {
+    business("Issuer eligibility assessment identifier") String assessmentId;
+    String reasonRef;
+    Date requestedOn;
+}
+
+Contract EligibilityReviewDecision {
+    business("Issuer eligibility assessment identifier") String assessmentId;
+    business("ACCEPTED keeps the assessment as it stands, REJECTED sets it aside") EligibilityReviewState reviewState;
+    Date decidedOn;
+}
+
+take EligibilityReviewRequest as EligibilityAssessment { mapsame; }
+take EligibilityReviewRequest as EligibilityReview { mapsame; }
+take EligibilityReviewDecision as EligibilityReview { mapsame; }
+
+atomic check validateReviewRequest(EligibilityReviewRequest) {
+    require(!eligibilityReviewRequest.assessmentId.isBlank && !eligibilityReviewRequest.reasonRef.isBlank &&
+        eligibilityReviewRequest.requestedOn != null, EligibilityReviewRejection.INVALID_REVIEW_REQUEST);
+}
+
+atomic check requireNewReview(EligibilityReview) {
+    require(!eligibilityReview, EligibilityReviewRejection.REVIEW_EXISTS);
+}
+
+atomic calculate openEligibilityReview(EligibilityReview, EligibilityReviewRequest) {
+    eligibilityReview = eligibilityReviewRequest;
+    eligibilityReview.reviewState = EligibilityReviewState.REQUESTED;
+}
+
+atomic check checkReviewDecision(EligibilityReview, EligibilityReviewDecision) {
+    require(eligibilityReview.reviewState == EligibilityReviewState.REQUESTED, EligibilityReviewRejection.REVIEW_ALREADY_DECIDED);
+    require(eligibilityReviewDecision.reviewState == EligibilityReviewState.ACCEPTED
+        || eligibilityReviewDecision.reviewState == EligibilityReviewState.REJECTED, EligibilityReviewRejection.REVIEW_OUTCOME_INVALID);
+    require(eligibilityReviewDecision.decidedOn != null && eligibilityReviewDecision.decidedOn >= eligibilityReview.requestedOn,
+        EligibilityReviewRejection.REVIEW_DECIDED_BEFORE_REQUEST);
+}
+
+atomic calculate recordReviewDecision(EligibilityReview, EligibilityReviewDecision) {
+    eligibilityReview.reviewState = eligibilityReviewDecision.reviewState;
+    eligibilityReview.decidedOn = eligibilityReviewDecision.decidedOn;
+}
+
+Scenario requestEligibilityReview(EligibilityReviewRequest, EligibilityAssessment, EligibilityReview) {
+    validateReviewRequest;
+    findEligibilityAssessment by eligibilityReviewRequest;
+    identify(eligibilityAssessment);
+    findEligibilityReview by eligibilityReviewRequest;
+    requireNewReview;
+    openEligibilityReview;
+    transaction { insertEligibilityReview; }
+}
+
+Scenario decideEligibilityReview(EligibilityReviewDecision, EligibilityReview) {
+    findEligibilityReview by eligibilityReviewDecision;
+    identify(eligibilityReview);
+    checkReviewDecision;
+    recordReviewDecision;
+    transaction { updateEligibilityReview; }
+}

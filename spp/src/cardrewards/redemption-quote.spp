@@ -1,0 +1,24 @@
+domain cardrewards;
+
+// Verify a statement credit redemption without moving anything: the same checks as redeemPoints (identifier unused,
+// account not frozen, minimum, balance, lots that have not expired, credit covered by the open-cycle purchases) and the
+// credit the points would earn. The reply carries points and credit of the redemption.
+readonly Scenario quoteRedemption(RewardRedemption, RewardLot[], PointsBalance, RewardProgram, PointsMove,
+        PointsAccountControl, CardBalance) {
+    findRewardRedemption;
+    checkRedemptionAbsent;
+    findPointsBalance by rewardRedemption;
+    identify(pointsBalance);
+    findPointsAccountControl by rewardRedemption;
+    checkNotFrozen;
+    findRewardProgram;
+    identify(rewardProgram);
+    findCardBalance by rewardRedemption;
+    identify(cardBalance);
+    checkRedemption;
+    findRedemptionLots;
+    allocateRedemptionLots;
+    checkLotsCoverRedemption;
+    priceStatementCredit;
+    checkCreditCovered;
+}

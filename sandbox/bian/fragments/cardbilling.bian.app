@@ -30,3 +30,12 @@
 @payload(request = "StatementSelection.accountId=path.creditcardid, StatementSelection.statementId=path.billingid",
          response = "BillingTransaction.InvoiceIdentification.IdentifierValue=Statement.statementId, BillingTransaction.InvoiceDueDate.DateTimeContent=Statement.dueOn, BillingTransaction.InvoiceIssueDate.DateTimeContent=Statement.statementOn, BillingTransaction.InvoiceAmount.AmountValue=Statement.previousBalance, BillingTransaction.TotalCharge.AmountValue=Statement.purchases, BillingTransaction.TotalNetAmount.AmountValue=Statement.newBalance, BillingTransaction.RemittedAmount.AmountValue=Statement.minimumDue")
 { retrieveStatement; }
+
+// ---- BIAN behaviour slice I ----
+
+@parameter(path="CreditCard/{creditcardid}/Charge/{chargeid}/Update", method="PUT", tag="BIAN CreditCard")
+@payload(request = "FeeWaiverRequest.accountId=path.creditcardid, FeeWaiverRequest.waiverId=path.chargeid, FeeWaiverRequest.amount=body.FeeAmount.AmountValue, FeeWaiverRequest.reasonRef=body.Spp.reasonRef, FeeWaiverRequest.waivedOn=body.FeeApplicationDate.DateTimeContent, FeeIncome.bookId=body.FeeCreditAccount.LogIdentification.IdentifierValue",
+         response = "FeeAmount.AmountValue=FeeWaiver.amount, FeeApplicationDate.DateTimeContent=FeeWaiver.waivedOn, FeeCreditAccount.LogIdentification.IdentifierValue=FeeIncome.bookId, Spp.waiverId=FeeWaiver.waiverId, Spp.reasonRef=FeeWaiver.reasonRef")
+{ waiveFee; }
+
+@rejectionStatus(WAIVER_EXISTS="409", fallback="400") { }

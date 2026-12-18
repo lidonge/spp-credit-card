@@ -1,0 +1,75 @@
+domain cardbilling;
+
+Enum FeeWaiverRejection { INVALID_WAIVER, WAIVER_EXISTS, WAIVER_EXCEEDS_CYCLE_FEES, WAIVER_EXCEEDS_FEE_BALANCE }
+
+// A fee charged in the open cycle is waived in whole or in part: the issuer gives the fee back, the reverse of postFee.
+// Fees already on a statement are not waived here. The first-year cap counter is not reduced, so a waived fee still
+// uses up the cap (the conservative side for the cardholder).
+Entity FeeWaiver {
+    business("Issuer waiver identifier, makes the request idempotent") String waiverId;
+    business("Card account number") String accountId;
+    business("Fee given back, minor units") long amount;
+    business("Issuer reference of the reason for the waiver") String reasonRef;
+    Date waivedOn;
+}
+
+Contract FeeWaiverRequest {
+    business("Issuer waiver identifier") String waiverId;
+    business("Card account number") String accountId;
+    business("Fee to give back, minor units") long amount;
+    String reasonRef;
+    Date waivedOn;
+}
+
+take FeeWaiverRequest as FeeWaiver { mapsame; }
+take FeeWaiverRequest as BillingAccount { mapsame; }
+
+atomic check validateFeeWaiver(FeeWaiverRequest) {
+    require(!feeWaiverRequest.waiverId.isBlank && !feeWaiverRequest.accountId.isBlank && !feeWaiverRequest.reasonRef.isBlank &&
+        feeWaiverRequest.amount > 0 && feeWaiverRequest.waivedOn != null, FeeWaiverRejection.INVALID_WAIVER);
+}
+
+atomic check requireNewFeeWaiver(FeeWaiver) {
+    require(!feeWaiver, FeeWaiverRejection.WAIVER_EXISTS);
+}
+
+atomic check checkWaiverCovered(BillingAccount, CardBalance, FeeWaiverRequest) {
+    require(feeWaiverRequest.amount <= billingAccount.cycleFees, FeeWaiverRejection.WAIVER_EXCEEDS_CYCLE_FEES);
+    require(feeWaiverRequest.amount <= cardBalance.fees, FeeWaiverRejection.WAIVER_EXCEEDS_FEE_BALANCE);
+}
+
+atomic calculate recordFeeWaiver(BillingAccount, FeeWaiver, FeeWaiverRequest) {
+    feeWaiver = feeWaiverRequest;
+    billingAccount.cycleFees = billingAccount.cycleFees - feeWaiverRequest.amount;
+    billingAccount.ytdFees = max(billingAccount.ytdFees - feeWaiverRequest.amount, 0);
+}
+
+quantum update refundFee(FeeIncome, CardBalance, CardLine, FeeWaiver) {
+    cardBalance.fees -> feeIncome.total : feeWaiver.amount;
+    cardLine.used -> cardLine.available : feeWaiver.amount;
+}
+
+Scenario waiveFee(FeeWaiverRequest, FeeWaiver, BillingAccount, CardBalance, CardLine, FeeIncome) {
+    validateFeeWaiver;
+    findBillingAccount by feeWaiverRequest;
+    identify(billingAccount);
+    findFeeWaiver by feeWaiverRequest;
+    requireNewFeeWaiver;
+    findCardBalance by billingAccount;
+    identify(cardBalance);
+    findCardLine by billingAccount;
+    identify(cardLine);
+    findFeeIncome;
+    identify(feeIncome);
+    checkWaiverCovered;
+    recordFeeWaiver;
+    transaction {
+        insertFeeWaiver;
+        refundFee bounds {
+            feeIncome.total: [null, null];
+            cardBalance.fees: [0, null];
+            cardLine.used: [0, null];
+        };
+        updateBillingAccount;
+    }
+}
