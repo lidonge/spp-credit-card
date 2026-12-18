@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cardbilling">
+
+  <select id="statementHistory" resultType="result">
+    select statementId, cycleNo, statementOn, dueOn, newBalance, minimumDue
+    from STATEMENT
+    where accountId = #{statementAccount.accountId}
+    order by cycleNo desc, statementId
+  </select>
+
+  <select id="statement" resultType="result">
+    select *
+    from STATEMENT
+    where accountId = #{statementSelection.accountId} and statementId = #{statementSelection.statementId}
+  </select>
+
+  <select id="statementLines" resultType="result">
+    select activity.kind,
+           case activity.lineNo
+             when 1 then s.purchases
+             when 2 then s.cashAdvances
+             when 3 then s.balanceTransfers
+             when 4 then s.promotionalCharges
+             when 5 then s.paymentsAndCredits
+             when 6 then s.feesCharged
+             when 7 then s.interestTotal
+           end as amount
+    from STATEMENT s
+    join (
+      select 1 as lineNo, 'PURCHASES' as kind
+      union all select 2, 'CASH_ADVANCES'
+      union all select 3, 'BALANCE_TRANSFERS'
+      union all select 4, 'PROMOTIONAL_CHARGES'
+      union all select 5, 'PAYMENTS_AND_CREDITS'
+      union all select 6, 'FEES'
+      union all select 7, 'INTEREST'
+    ) activity on true
+    where s.accountId = #{statementSelection.accountId} and s.statementId = #{statementSelection.statementId}
+    order by activity.lineNo
+  </select>
+
+  <select id="cycleInterestHistory" resultType="result">
+    select statementId, cycleNo, statementOn, interestTotal
+    from STATEMENT
+    where accountId = #{statementAccount.accountId}
+    order by cycleNo desc, statementId
+  </select>
+
+  <select id="cycleInterest" resultType="result">
+    select statementId, cycleNo, statementOn, daysInCycle, interestTotal, interestTopUp, penaltyApplied,
+           aprPurchaseBp, adbPurchase, interestPurchase, graceApplied,
+           aprCashBp, adbCash, interestCash, cashGraceApplied,
+           aprTransferBp, adbTransfer, interestTransfer, transferGraceApplied,
+           aprPromoBp, adbPromo, interestPromo, promoGraceApplied
+    from STATEMENT
+    where accountId = #{statementSelection.accountId} and statementId = #{statementSelection.statementId}
+  </select>
+
+</mapper>

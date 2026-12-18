@@ -1,0 +1,88 @@
+domain cardbilling;
+
+Contract StatementAccount {
+    business("Card account number") String accountId;
+}
+
+Contract StatementSelection {
+    business("Card account number") String accountId;
+    business("Closed statement identifier") String statementId;
+}
+
+Role StatementSummary short statementSummary, statementSummaries {
+    business("Closed statement identifier") String statementId;
+    int cycleNo;
+    Date statementOn;
+    Date dueOn;
+    long newBalance;
+    long minimumDue;
+}
+
+Enum StatementLineKind { PURCHASES, CASH_ADVANCES, BALANCE_TRANSFERS, PROMOTIONAL_CHARGES, PAYMENTS_AND_CREDITS, FEES, INTEREST }
+
+Role StatementLine {
+    StatementLineKind kind;
+    business("Cycle activity in minor units. Payments and credits are deducted from the balance") long amount;
+}
+
+Role CycleInterestSummary short cycleInterestSummary, cycleInterestSummaries {
+    business("Closed statement identifier") String statementId;
+    int cycleNo;
+    Date statementOn;
+    long interestTotal;
+}
+
+Role CycleInterestDetail {
+    business("Closed statement identifier") String statementId;
+    int cycleNo;
+    Date statementOn;
+    int daysInCycle;
+    long interestTotal;
+    long interestTopUp;
+    boolean penaltyApplied;
+
+    int aprPurchaseBp;
+    long adbPurchase;
+    long interestPurchase;
+    boolean graceApplied;
+
+    int aprCashBp;
+    long adbCash;
+    long interestCash;
+    boolean cashGraceApplied;
+
+    int aprTransferBp;
+    long adbTransfer;
+    long interestTransfer;
+    boolean transferGraceApplied;
+
+    int aprPromoBp;
+    long adbPromo;
+    long interestPromo;
+    boolean promoGraceApplied;
+}
+
+atomic query readStatementHistory(StatementAccount, StatementSummary[]);
+atomic query readStatement(StatementSelection, Statement);
+atomic query readStatementLines(StatementSelection, StatementLine[]);
+atomic query readCycleInterestHistory(StatementAccount, CycleInterestSummary[]);
+atomic query readCycleInterest(StatementSelection, CycleInterestDetail);
+
+readonly Scenario listStatements(StatementAccount, StatementSummary[]) {
+    readStatementHistory;
+}
+
+readonly Scenario retrieveStatement(StatementSelection, Statement, StatementLine[]) {
+    readStatement;
+    identify(statement);
+    readStatementLines;
+}
+
+readonly Scenario listCycleInterest(StatementAccount, CycleInterestSummary[]) {
+    readCycleInterestHistory;
+}
+
+readonly Scenario retrieveCycleInterest(StatementSelection, CycleInterestDetail) {
+    readCycleInterest;
+    identify(cycleInterestDetail);
+}
