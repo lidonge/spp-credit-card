@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 
 import yaml
 
-from operation_catalog import HERE, load_bindings, load_catalog
+from operation_catalog import HERE, load_bindings, load_catalog, route_keys
 
 JSON_TYPE = {str: "string", int: "integer", float: "number", bool: "boolean"}
 # The model can vary synthetic contact text. Seed keys, dates, amounts and
@@ -97,6 +97,7 @@ def build(dist, examples):
     catalog = {(op.method, op.path): (name, op) for name, rows in load_catalog().items()
                for op in rows.values() if op.implemented}
     bindings = load_bindings()
+    keys = route_keys()
     specs, paths, hints = {}, {}, {}
     seen = set()
     for seed in examples:
@@ -106,21 +107,22 @@ def build(dist, examples):
             raise ValueError(f"Seed example is outside the implemented catalog: {method} {path}")
         name, entry = catalog[key]
         scenario, mappings = bindings.get(key, (None, {}))
+        route = keys.get(key)
         if (key in seen or seed["operationId"] != entry.operation_id
-                or scenario != entry.scenario or scenario in hints):
+                or scenario != entry.scenario or route in hints):
             raise ValueError(f"Conflicting seed example for {method} {path}")
         seen.add(key)
         if name not in specs:
             specs[name] = yaml.safe_load((dist / "specs" / (name + ".yaml")).read_text(encoding="utf-8"))
         spec = specs[name]
         official = spec["paths"][path][method.lower()]
-        schema, body, lock = body_schema(spec, official, scenario, mappings, seed.get("body"))
+        schema, body, lock = body_schema(spec, official, route, mappings, seed.get("body"))
         args, values = parameters(path, seed, mappings)
-        op = {"operationId": scenario, "summary": official["summary"], "parameters": args}
+        op = {"operationId": route, "summary": official["summary"], "parameters": args}
         if schema is not None:
             op["requestBody"] = {"content": {"application/json": {"schema": schema}}}
         paths.setdefault(path, {})[method.lower()] = op
-        hints[scenario] = {"template": body, "path": values, "lock": lock, "new": []}
+        hints[route] = {"template": body, "path": values, "lock": lock, "new": []}
     if missing := catalog.keys() - seen:
         routes = ", ".join(f"{method} {path}" for method, path in sorted(missing))
         raise ValueError(f"Missing seed examples for implemented BIAN operations: {routes}")

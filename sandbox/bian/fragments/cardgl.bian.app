@@ -9,3 +9,15 @@
 { maintainPostingRule; }
 
 @rejectionStatus(GL_ACCOUNT_EXISTS="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="FinancialAccounting/{financialaccountingid}/LedgerPosting/{ledgerpostingid}/Capture", method="PUT", tag="BIAN FinancialAccounting")
+@payload(request = "glJournal.eventType=path.financialaccountingid, glJournal.eventId=path.ledgerpostingid, glJournal.amount=body.Spp.amount, glJournal.sourceRef=body.Spp.sourceReference, BookingDay.businessDate=body.Spp.businessDate",
+         response = "Spp.eventId=glJournal.eventId, Spp.eventType=glJournal.eventType, Spp.businessDay=glJournal.businessDay, Spp.debitCode=glJournal.debitCode, Spp.creditCode=glJournal.creditCode, Spp.amount=glJournal.amount, Spp.originalEventId=glJournal.originalEventId")
+{ bookCardEvent; }
+
+@parameter(path="FinancialAccounting/{financialaccountingid}/LedgerPosting/{ledgerpostingid}/Update", method="PUT", tag="BIAN FinancialAccounting")
+@payload(request = "glJournal.eventType=path.financialaccountingid, glJournal.eventId=path.ledgerpostingid, GlReversal.originalEventId=body.Spp.originalEventId, BookingDay.businessDate=body.Spp.businessDate",
+         response = "Spp.eventId=glJournal.eventId, Spp.eventType=glJournal.eventType, Spp.businessDay=glJournal.businessDay, Spp.debitCode=glJournal.debitCode, Spp.creditCode=glJournal.creditCode, Spp.amount=glJournal.amount, Spp.originalEventId=glJournal.originalEventId")
+{ reverseCardEvent; }

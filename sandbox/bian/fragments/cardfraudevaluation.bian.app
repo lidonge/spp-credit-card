@@ -19,3 +19,10 @@
 { recordFraudConfirmation; }
 
 @rejectionStatus(AUTHORIZATION_NOT_FOUND="404", EVALUATION_EXISTS="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="FraudEvaluation/{fraudevaluationid}/RuleSetsandDecisionTrees/{rulesetsanddecisiontreesid}/Retrieve", method="GET", tag="BIAN FraudEvaluation")
+@payload(request = "FraudAssessment.evaluationRef=path.fraudevaluationid, FraudAssessment.evaluationRef=path.rulesetsanddecisiontreesid",
+         response = "x-spp-evaluation-reference=FraudAssessment.evaluationRef, x-spp-authorization-reference=FraudAssessment.authId, x-spp-evaluated-on=FraudAssessment.evaluatedOn, x-spp-cash-threshold-minor-units=FraudAssessment.cashThreshold, x-spp-observed-amount-minor-units=FraudAssessment.observedAmount, x-spp-fraud-signal=FraudAssessment.signal")
+{ viewFraudAssessment; }

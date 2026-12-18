@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
-from operation_catalog import HERE, load_catalog
+from operation_catalog import HERE, load_catalog, route_keys
 
 # Fixed business dates keep the lifecycle examples reproducible after each reset.
 DAY = "2026-12-18"
@@ -44,8 +44,9 @@ class Sandbox:
         self.http = build_opener(ProxyHandler({}))
         self.ids = {}
         self.requests = json.loads((HERE / "seed-requests.json").read_text(encoding="utf-8"))
+        keys = route_keys()
         self.operations = {
-            op.scenario: op for entries in load_catalog().values() for op in entries.values()
+            keys[op.method, op.path]: op for entries in load_catalog().values() for op in entries.values()
             if op.implemented
         }
         if self.requests.keys() != self.operations.keys():
@@ -162,11 +163,23 @@ def payment(api, account, reference, amount, received_on, next_business_on, clea
 
 
 def authorize(api, account, card, auth, amount):
-    api.native(f"/pending-authorizations/{auth}/authorize",
-               pendingAuthorization={"accountId": account, "cardNumber": card, "merchantCategory": "5411",
-                                     "amount": amount, "cash": False, "authorizedOn": DAY},
-               card={"cardNumber": card}, cardAccount={"accountId": account},
-               cardBalance={"accountId": account}, cardLine={}, overLimitConsent={"accountId": account})
+    # The BIAN Execute route replaces the native resource route of authorize.
+    api.call("PUT", f"/cardauth/CardAuthorization/{auth}/Execute", {
+        "CardTransactionRecord": {
+            "FinancialTransactionFromAccount": {"AccountIdentification": {"AccountIdentification": {"IdentifierValue": account}}},
+            "CardTransactionCategory": {"Cardtransactioncategorytypevalues": "5411"},
+            "Amount": {"AmountValue": str(amount)},
+            "CardTransactionDateTime": {"DateTimeContent": DAY}},
+        "CardTransactionIssuedDeviceReference": {"DeviceIdentification": {"DeviceIdentification": {"IdentifierValue": card}}}})
+
+
+def close_cycle(api, account, purchases=30000):
+    # The BIAN Billing Execute route replaces the native close-cycle route.
+    api.call("PUT", f"/cardbilling/CreditCard/{account}/Billing/{account}-STMT/Execute", {
+        "BillingParameters": {"PaymentDescription": "GOLD",
+                              "PaymentCardArrangementIdentifier": {"IdentifierValue": "INT"},
+                              "PaymentDate": {"PaymentDate": {"DateTimeContent": DAY}}},
+        "BillingTransaction": {"TotalCharge": {"AmountValue": str(purchases)}}})
 
 
 def purchase(api, account, card, txn, amount):
@@ -196,6 +209,13 @@ def seed_party(api):
         api.bian("cardentitlement.grantCardAccess", **{"ACCESS-NEW": grant})
 
 
+def reward_award(api, account, txn, earned_on, amount):
+    # The BIAN Award/Initiate route replaces the native reward-lots route of awardPoints.
+    api.call("POST", f"/cardrewards/RewardPointsAwardsAndRedemption/{account}/Award/Initiate", {
+        "Spp": {"transactionReference": txn, "categoryCode": "5411", "amount": str(amount), "earnedOn": earned_on,
+                "poolReference": "REWARD-POOL", "productCode": "DEMO-PRODUCT"}})
+
+
 def seed_products(api):
     api.bian("cardproduct.registerCardProduct", **{"NEW-PRODUCT": "DEMO-PRODUCT"})
     api.bian("cardeligibility.registerEligibilityPolicy", **{"POLICY-NEW": "POLICY-DEMO"})
@@ -203,16 +223,16 @@ def seed_products(api):
     for assessment in ("ELIGIBILITY-GRANT", "ELIGIBILITY-USE"):
         api.bian("cardeligibility.assessCardEligibility", **{"ELIGIBILITY-NEW": assessment, "6": "24"})
     api.bian("cardeligibility.grantCardEligibility", **{"ELIGIBILITY-GRANT": "ELIGIBILITY-USE"})
-    for offer in ("OFFER-DEMO", "OFFER-TERMINATE", "OFFER-FULFIL"):
+    for offer in ("OFFER-DEMO", "OFFER-TERMINATE", "OFFER-FULFIL", "OFFER-ALIAS"):
         api.bian("cardoffer.proposeCardOffer", **{"OFFER-NEW": offer})
     api.bian("cardoffer.respondToCardOffer", **{"OFFER-DEMO": "OFFER-FULFIL"})
     api.bian("cardoffer.acknowledgeOfferDisclosure", **{"DISCLOSURE-NEW": "DISCLOSURE-DEMO"})
     for revision in ("1", "2"):
         api.bian("cardproduct.publishProductRevision", **{"3": revision})
-    for account in ("TERMS-GRANT", "TERMS-SCHEDULE", "TERMS-APPLY", "TERMS-REJECT", "TERMS-NOTICE"):
+    for account in ("TERMS-GRANT", "TERMS-GRANT2", "TERMS-SCHEDULE", "TERMS-ALIAS", "TERMS-APPLY", "TERMS-REJECT", "TERMS-NOTICE"):
         api.bian("cardproduct.offerOpeningDisclosure", **{"TERMS-DISCLOSE": account})
         open_account(api, account, "DEMO-PRODUCT", BOOK_DAY)
-        if account != "TERMS-GRANT":
+        if account not in ("TERMS-GRANT", "TERMS-GRANT2"):
             api.bian("cardproduct.recordCardAgreement", **{"TERMS-GRANT": account})
         if account in ("TERMS-APPLY", "TERMS-REJECT"):
             api.bian("cardproduct.scheduleTermsChange", **{"TERMS-SCHEDULE": account})
@@ -221,12 +241,12 @@ def seed_products(api):
     api.native("/points-pools", pointsPool={"poolId": "REWARD-POOL"}, poolOpening={"openedOn": BOOK_DAY})
     api.native("/reward-rules/DEMO-PRODUCT/ALL/maintain",
                ruleChange={"multiplierPct": 100, "maintainedBy": "TEST-OPS"})
-    api.native("/reward-lots",
-               rewardLot={"accountId": "REWARDS-DEMO", "txnId": "REWARDS-AWARD",
-                          "categoryCode": "5411", "amount": 20000},
-               earnEvent={"earnedOn": DAY}, pointsBalance={"accountId": "REWARDS-DEMO"},
-               pointsPool={"poolId": "REWARD-POOL"}, rewardProgram={"productCode": "DEMO-PRODUCT"},
-               rewardRule={"productCode": "DEMO-PRODUCT"})
+    reward_award(api, "REWARDS-DEMO", "REWARDS-AWARD", DAY, 20000)
+    # A second points account: dated lots for the expiry examples, lots for the reversal examples and lots for the redemptions.
+    api.bian("cardrewards.openPointsAccount", **{"REWARDS-NEW": "REWARDS-ALIAS"})
+    for txn, earned_on in (("OLD-1", "2025-01-05"), ("OLD-2", "2025-02-05"), ("OLD-3", "2025-03-05"),
+                           ("REV-1", DAY), ("REV-2", DAY), ("RED-1", DAY), ("RED-2", DAY)):
+        reward_award(api, "REWARDS-ALIAS", txn, earned_on, 20000)
     for account in ("AUTO-CANCEL", "AUTO-READ"):
         api.bian("cardautopay.setupAutopay", **{"AUTO-NEW": account})
     api.bian("cardgl.openGlAccount", **{"1900": "1100"})
@@ -253,6 +273,10 @@ def seed_authorizations(api):
     api.ids["replaceable_card"] = issue_card(api, account, 903)
     api.ids["delivery_card"] = issue_card(api, account, 904, activate=False)
     api.ids["return_card"] = issue_card(api, account, 905, activate=False)
+    # Fresh cards for the alias routes of the same lifecycle steps (each step runs once per card).
+    api.ids["alias_activate_card"] = issue_card(api, account, 906, activate=False)
+    api.ids["alias_activate_card2"] = issue_card(api, account, 907, activate=False)
+    api.ids["alias_replace_card"] = issue_card(api, account, 908)
     api.bian("carddevice.updateCardTracking", variables={"delivery_card": api.ids["return_card"]})
     for auth in ("AUTH-FLAG", "AUTH-EXPIRY", "AUTH-FRAUD", "AUTH-REVIEW"):
         authorize(api, account, card, auth, 1200)
@@ -310,6 +334,14 @@ def seed_disputes(api):
     api.bian("carddispute.openIssuerClaim", **{"CLAIM-NEW-TXN": "CLAIM-READY-TXN"})
 
 
+def age_account(api, account, as_of):
+    # The BIAN Initiate route replaces the native age-account route.
+    api.call("POST", "/carddelinquency/DelinquentAccountHandling/Initiate", {
+        "ProductInstanceReference": {"ProductAgreementIdentification": {"IdentifierValue": account}},
+        "Date": {"DateTimeContent": as_of},
+        "SppProfile": {"ChargeOffDays": "180", "PenaltyDays": "60", "NoticeDays": "45", "CureCount": "6"}})
+
+
 def seed_collections(api):
     api.native("/charge-off-losses", chargeOffLoss={"lossId": "LOSS-DEMO"}, lossOpening={"openedOn": DAY})
     for serial, account in enumerate(("PASTDUE-DEMO", "PLAN-PAY", "PLAN-REAGE", "CHARGEOFF-DEMO",
@@ -321,25 +353,28 @@ def seed_collections(api):
                    cardBalance={"accountId": account},
                    dayCapture={"accountId": account, "captureId": account + "-CAP", "asOf": DAY},
                    dailyCapture={"asOf": DAY})
-        api.native(f"/billing-accounts/{account}/close-cycle",
-                   cardBalance={"accountId": account}, cardLine={"accountId": account},
-                   interestIncome={"bookId": "INT"}, billingTerms={"productCode": "GOLD"},
-                   cycleClose={"statementOn": DAY, "purchases": 30000},
-                   statement={"accountId": account, "statementId": account + "-STMT"})
+        close_cycle(api, account)
         days = (220,) if account in ("CHARGEOFF-DEMO", "RECOVERY-DEMO", "AGENCY-READY", "AGENCY-RECALL") else (30,)
         if account.startswith("PENALTY-"):
             days = (30, 120, 170)
         for age in days:
-            api.native(f"/delinquency-states/{account}/age-account", ageingRun={"asOf": day_after(age)},
-                       ageingPolicy={"chargeOffDays": 180, "penaltyDays": 60, "noticeDays": 45, "cureCount": 6})
+            age_account(api, account, day_after(age))
+
+    # An open cycle for the Billing Execute example (the cycle is closed by the replayed operation).
+    account = "CYCLE-DEMO"
+    card = trading_account(api, account, 930)
+    purchase(api, account, card, account + "-TXN", 30000)
+    api.native(f"/billing-accounts/{account}/capture-daily-balance",
+               cardBalance={"accountId": account},
+               dayCapture={"accountId": account, "captureId": account + "-CAP", "asOf": DAY},
+               dailyCapture={"asOf": DAY})
 
     contact_on = day_after(40)
-    contact = api.native("/delinquency-contacts",
-                         delinquencyState={"accountId": "PASTDUE-DEMO"},
-                         ageingRun={"asOf": contact_on},
-                         contactDelivery={"deliveredOn": contact_on, "deliveryReference": "DEMO-NOTICE"})
-    notice = contact["delinquencyContact"]
-    api.ids["contact_ref"] = f"{notice['oldestUnpaidDueOn']}:{notice['milestoneDays']}"
+    contact = api.call("POST", "/carddelinquency/DelinquentAccountHandling/PASTDUE-DEMO/Contact/Initiate", {
+        "ContactDate": {"DateTimeContent": contact_on},
+        "CorrespondenceInstanceReference": {"IdentifierValue": "DEMO-NOTICE"}})
+    notice = contact["SppProfile"]
+    api.ids["contact_ref"] = f"{notice['OldestUnpaidDueOn']}:{notice['MilestoneDays']}"
 
     for account in ("CHARGEOFF-DEMO", "RECOVERY-DEMO"):
         account_status(api, account, "FROZEN")
@@ -367,11 +402,15 @@ def seed_clearing(api):
         api.native("/network-clearings", networkClearing={"networkId": network},
                    networkOpening={"openedOn": DAY, "tolerancePct": 20})
     api.native("/issuer-fundings", issuerFunding={"fundId": "FUND-DEMO"}, networkOpening={"openedOn": DAY})
-    api.native("/clearing-records",
-               clearingRecord={"networkId": "NET-DEMO", "recordRef": "DEMO-PRESENTMENT", "fileId": "CLEAR-FILE",
-                               "recordType": "PRESENTMENT", "postedOn": DAY, "cardNumber": api.ids["primary_card"],
-                               "categoryCode": "5411", "merchantName": "TEST STORE", "amount": 5000},
-               reversalOf={"networkId": "NET-DEMO"}, feeIncome={"bookId": "FEE"})
+    # The recorded presentment that the clearing capture and matching views read (the Initiate example
+    # replays a second one so each example runs once).
+    api.call("POST", "/cardledger/CardClearing/Initiate", {
+        "CardTransactionNetworkReference": {"CardNetwork": "NET-DEMO"},
+        "SppProfile": {"RecordReference": "DEMO-PRESENTMENT", "FileReference": "CLEAR-FILE", "RecordType": "PRESENTMENT",
+                       "PostedOn": DAY, "CardNumber": api.ids["primary_card"], "MerchantCategoryCode": "5411",
+                       "FeeBookReference": "FEE"},
+        "CardTransactionLocationReference": {"LocationName": {"Name": "TEST STORE"}},
+        "CardTransactionAmount": {"AmountValue": "5000"}})
     api.bian("cardclearing.settleWithNetwork",
              **{"SETTLE-NEW": "SETTLE-DEMO", "SETTLE-NEW-FILE": "SETTLE-FILE"})
     payment(api, "PAYMENT-DEMO", "SWEEP-RETRIEVE-PAYMENT", 1000, DAY, day_after(1), "SWEEP-RETRIEVE")

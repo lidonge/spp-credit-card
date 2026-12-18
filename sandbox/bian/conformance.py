@@ -24,10 +24,12 @@ from official_specs import BIAN_REVISION, DEFAULT_CACHE, atomic_write, cached_sp
 from operation_catalog import HERE, load_catalog
 
 GAP_NOTES = {
-    "G1": "Alias operations without a sandbox binding return 501.",
+    "G1": "Several BIAN operations can share one scenario through separate APP blocks. "
+          "When both path IDs bind to the same scenario field, both values must be equal.",
     "G4": "APP projection has no value transforms. The sandbox uses case-insensitive enum input, "
           "profile fields, and string amounts in minor units where documented.",
-    "G5": "Some collection responses lack a BIAN projection. See the operation catalog.",
+    "G5": "APP cannot project individual array elements. Operations whose reply is a list remain 501, "
+          "and statement retrieval returns the header without lines.",
     "G6": "An unidentified participant can return HTTP 400 instead of 404. "
           "Business errors use application/problem+json.",
     "G8": "APP must bind each path ID. Some nested operations lack separate parent and child "

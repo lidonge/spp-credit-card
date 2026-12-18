@@ -39,3 +39,10 @@
 { closeRatingReview; }
 
 @rejectionStatus(UNKNOWN_PARTY="404", RATING_EXISTS="409", INVALID_RATING_INPUT="400", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CustomerCreditRating/{customercreditratingid}/Execute", method="PUT", tag="BIAN CustomerCreditRating")
+@payload(request = "CreditRatingInput.assessmentRef=path.customercreditratingid, CreditRatingInput.partyId=body.CustomerReference.PartyReference, CreditRatingInput.assessedOn=body.CustomerCreditRatingAssessmentRecord.AssessmentDateTime.DateTimeContent, CreditRatingInput.daysPastDue=body.CustomerCreditRatingRecord.CustomerRatingValue, CreditRatingInput.delinquentAtDays=body.CustomerCreditRatingRecord.CustomerRatingDescription",
+         response = "CustomerCreditRatingAssessmentRecord.AssessmentDescription=CustomerCreditRating.assessmentRef, CustomerReference.PartyReference=CustomerCreditRating.partyId, CustomerCreditRatingAssessmentRecord.AssessmentDateTime.DateTimeContent=CustomerCreditRating.assessedOn, CustomerCreditRatingRecord.CustomerRatingValue=CustomerCreditRating.band")
+{ assessCustomerCredit; }

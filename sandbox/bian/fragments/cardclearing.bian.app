@@ -37,3 +37,15 @@
 @payload(request = "SweepRecord.fundId=path.cardfinancialsettlementid, SweepRecord.sweepId=path.paymentid",
          response = "ParticipantPaymentTransaction=SweepRecord.sweepId, SppProfile.FundingReference=SweepRecord.fundId, SppProfile.PaymentClearingReference=SweepRecord.clearingId, SppProfile.LossBookReference=SweepRecord.lossId, SppProfile.AmountMinorUnits=SweepRecord.amount")
 { viewSettlementSweep; }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CardFinancialSettlement/{cardfinancialsettlementid}/Instruction/{instructionid}/Retrieve", method="GET", tag="BIAN CardFinancialSettlement")
+@payload(request = "SettlementSelection.settlementId=path.cardfinancialsettlementid, SettlementSelection.settlementId=path.instructionid",
+         response = "NetworkReference.CardNetwork=SettlementRecord.networkId, SppProfile.SettlementReference=SettlementRecord.settlementId, SppProfile.FileReference=SettlementRecord.fileId, SppProfile.Direction=SettlementRecord.direction, SppProfile.AmountMinorUnits=SettlementRecord.amount")
+{ viewNetworkSettlement; }
+
+@parameter(path="CardFinancialSettlement/{cardfinancialsettlementid}/Consolidation/{consolidationid}/Retrieve", method="GET", tag="BIAN CardFinancialSettlement")
+@payload(request = "NetworkClearing.networkId=path.cardfinancialsettlementid, NetworkClearing.networkId=path.consolidationid",
+         response = "NetworkReference.CardNetwork=NetworkClearing.networkId, SppProfile.ClearedMinorUnits=NetworkClearing.cleared, SppProfile.SettledMinorUnits=NetworkClearing.settled, SppProfile.RecoveredMinorUnits=NetworkClearing.recovered")
+{ reconcileNetwork; }

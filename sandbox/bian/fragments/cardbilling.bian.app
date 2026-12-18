@@ -18,3 +18,15 @@
 @payload(request = "StatementSelection.accountId=path.creditcardid, StatementSelection.statementId=path.interestid",
          response = "InterestTransaction.TransactionIdentification.IdentifierValue=CycleInterestDetail.statementId, InterestCalculationDate.DateTimeContent=CycleInterestDetail.statementOn, InterestAmount.AmountValue=CycleInterestDetail.interestTotal, SppProfile.CycleNumber=CycleInterestDetail.cycleNo, SppProfile.DaysInCycle=CycleInterestDetail.daysInCycle, SppProfile.MinimumInterestTopUpMinorUnits=CycleInterestDetail.interestTopUp, SppProfile.PenaltyApplied=CycleInterestDetail.penaltyApplied, SppProfile.PurchaseInterestMinorUnits=CycleInterestDetail.interestPurchase, SppProfile.CashInterestMinorUnits=CycleInterestDetail.interestCash, SppProfile.TransferInterestMinorUnits=CycleInterestDetail.interestTransfer, SppProfile.PromotionalInterestMinorUnits=CycleInterestDetail.interestPromo")
 { retrieveCycleInterest; }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CreditCard/{creditcardid}/Billing/{billingid}/Execute", method="PUT", tag="BIAN CreditCard")
+@payload(request = "BillingAccount.accountId=path.creditcardid, Statement.statementId=path.billingid, Statement.accountId=path.creditcardid, InterestIncome.bookId=body.BillingParameters.PaymentCardArrangementIdentifier.IdentifierValue, BillingTerms.productCode=body.BillingParameters.PaymentDescription, CycleClose.statementOn=body.BillingParameters.PaymentDate.PaymentDate.DateTimeContent, CycleClose.purchases=body.BillingTransaction.TotalCharge.AmountValue",
+         response = "BillingTransaction.InvoiceIdentification.IdentifierValue=Statement.statementId, BillingTransaction.InvoiceDueDate.DateTimeContent=Statement.dueOn, BillingTransaction.InvoiceIssueDate.DateTimeContent=Statement.statementOn, BillingTransaction.InvoiceAmount.AmountValue=Statement.previousBalance, BillingTransaction.TotalCharge.AmountValue=Statement.purchases, BillingTransaction.TotalNetAmount.AmountValue=Statement.newBalance, BillingTransaction.RemittedAmount.AmountValue=Statement.minimumDue")
+{ closeCycle; }
+
+@parameter(path="CreditCard/{creditcardid}/Billing/{billingid}/Retrieve", method="GET", tag="BIAN CreditCard")
+@payload(request = "StatementSelection.accountId=path.creditcardid, StatementSelection.statementId=path.billingid",
+         response = "BillingTransaction.InvoiceIdentification.IdentifierValue=Statement.statementId, BillingTransaction.InvoiceDueDate.DateTimeContent=Statement.dueOn, BillingTransaction.InvoiceIssueDate.DateTimeContent=Statement.statementOn, BillingTransaction.InvoiceAmount.AmountValue=Statement.previousBalance, BillingTransaction.TotalCharge.AmountValue=Statement.purchases, BillingTransaction.TotalNetAmount.AmountValue=Statement.newBalance, BillingTransaction.RemittedAmount.AmountValue=Statement.minimumDue")
+{ retrieveStatement; }

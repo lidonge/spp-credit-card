@@ -19,3 +19,10 @@
 { viewFraudCaseDetermination; }
 
 @rejectionStatus(DIAGNOSIS_NOT_FOUND="404", FRAUD_CASE_EXISTS="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="FraudResolution/{fraudresolutionid}/CaseResolution/{caseresolutionid}/Retrieve", method="GET", tag="BIAN FraudResolution")
+@payload(request = "IssuerFraudCase.evaluationRef=path.fraudresolutionid, IssuerFraudCase.evaluationRef=path.caseresolutionid",
+         response = "x-spp-fraud-case-reference=IssuerFraudCase.evaluationRef, Date.DateTimeContent=IssuerFraudCase.openedOn, x-spp-closed-on=FraudCaseClosure.closedOn, x-spp-containment-action=FraudCaseClosure.action, x-spp-action-reference=FraudCaseClosure.actionRef")
+{ viewFraudCase; }

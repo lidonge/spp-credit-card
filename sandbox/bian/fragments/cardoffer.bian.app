@@ -34,3 +34,10 @@
 { viewOfferDisclosure; }
 
 @rejectionStatus(OFFER_EXISTS="409", ALREADY_DECIDED="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CustomerOffer/{customerofferid}/Update", method="PUT", tag="BIAN CustomerOffer")
+@payload(request = "OfferReply.offerId=path.customerofferid, OfferReply.decision=body.CustomerOfferProcessingTaskResult, OfferReply.decidedOn=body.Spp.decidedOn",
+         response = "CustomerOfferReference.CustomerOffer=OfferResponse.offerId, CustomerOfferProcessingTaskResult=OfferResponse.decision, Spp.decidedOn=OfferResponse.decidedOn")
+{ respondToCardOffer; }

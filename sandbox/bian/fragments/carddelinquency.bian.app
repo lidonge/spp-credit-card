@@ -77,3 +77,60 @@
 @payload(request = "DelinquencyState.accountId=path.resolutionid, DelinquencyState.accountId=path.cardcollectionsid",
          response = "CardCollectionsResolutionDecision=DelinquencyState.stage, SppProfile.AccountReference=ChargeOffRecord.accountId, SppProfile.ChargedOffOn=ChargeOffRecord.chargedOffOn, SppProfile.ChargedOffMinorUnits=ChargeOffRecord.total, SppProfile.LossBookReference=ChargeOffRecord.lossId, SppProfile.RecoveredMinorUnits=DelinquencyState.recoveredTotal")
 { viewChargeOffResolution; }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CardCollections/{cardcollectionsid}/Resolution/{resolutionid}/Update", method="PUT", tag="BIAN CardCollections")
+@payload(request = "DelinquencyState.accountId=path.cardcollectionsid, RecoveryRequest.amount=body.PaymentTransaction.PaymentTransactionAmount.AmountValue, RecoveryRequest.receivedOn=body.PaymentTransaction.PaymentTransactionDatetime.PaymentDate.DateTimeContent, ChargeOffLoss.lossId=body.SppProfile.LossBookReference, DelinquencyState.accountId=path.resolutionid",
+         response = "PaymentTransaction.PaymentTransactionAmount.AmountValue=RecoveryEntry.amount, PaymentTransaction.PaymentTransactionDatetime.PaymentDate.DateTimeContent=RecoveryEntry.receivedOn, SppProfile.AccountReference=RecoveryEntry.accountId, SppProfile.RecoverySequence=RecoveryEntry.seqNo")
+{ recoverAfterChargeOff; }
+
+@parameter(path="CreditCard/{creditcardid}/CreditPlan/{creditplanid}/Request", method="PUT", tag="BIAN CreditCard")
+@payload(request = "DelinquencyState.accountId=path.creditcardid, PenaltyReviewRun.reviewedOn=body.Date.DateTimeContent, PenaltyReviewRun.evaluationReference=body.InterestTransactionReference.TransactionIdentification.IdentifierValue, PenaltyReviewRun.justified=body.SppProfile.PenaltyJustified, DelinquencyState.accountId=path.creditplanid",
+         response = "ProductAccountNumber=DelinquencyState.accountId, Date.DateTimeContent=PenaltyReview.reviewedOn, InterestTransactionReference.TransactionIdentification.IdentifierValue=PenaltyReview.evaluationReference, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.ReviewNumber=PenaltyReview.reviewNo")
+{ reviewPenaltyApr; }
+
+@parameter(path="DelinquentAccountHandling/{delinquentaccounthandlingid}/Control", method="PUT", tag="BIAN DelinquentAccountHandling")
+@payload(request = "DelinquencyState.accountId=path.delinquentaccounthandlingid, HoldInstruction.action=body.SppProfile.HoldAction, HoldInstruction.reason=body.SppProfile.HoldReason, HoldInstruction.decidedOn=body.SppProfile.DecidedOn, HoldInstruction.reference=body.SppProfile.DecisionReference",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=CollectionsHold.accountId, SppProfile.HoldActive=CollectionsHold.active, SppProfile.HoldReason=CollectionsHold.reason, SppProfile.PlacedOn=CollectionsHold.placedOn, SppProfile.ReleasedOn=CollectionsHold.releasedOn, SppProfile.DecisionReference=CollectionsHold.reference")
+{ controlCollections; }
+
+@parameter(path="DelinquentAccountHandling/{delinquentaccounthandlingid}/Resolution/{resolutionid}/Retrieve", method="GET", tag="BIAN DelinquentAccountHandling")
+@payload(request = "CollectionPlan.accountId=path.delinquentaccounthandlingid, CollectionPlan.accountId=path.resolutionid",
+         response = "SppProfile.AccountReference=CollectionPlan.accountId, SppProfile.PlanKind=CollectionPlan.kind, SppProfile.PlanStatus=CollectionPlan.status, SppProfile.InstallmentMinorUnits=CollectionPlan.installmentAmount, SppProfile.InstallmentCount=CollectionPlan.installmentCount, SppProfile.InstallmentsPaid=CollectionPlan.installmentsPaid, SppProfile.NextDueOn=CollectionPlan.nextDueOn")
+{ viewCollectionPlan; }
+
+@parameter(path="CardCollections/{cardcollectionsid}/Retrieve", method="GET", tag="BIAN CardCollections")
+@payload(request = "DelinquencyState.accountId=path.cardcollectionsid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn, SppProfile.ChargedOffMinorUnits=DelinquencyState.chargedOffTotal")
+{ viewDelinquency; }
+
+@parameter(path="CardCollections/{cardcollectionsid}/Assignment/{assignmentid}/Retrieve", method="GET", tag="BIAN CardCollections")
+@payload(request = "DelinquencyState.accountId=path.cardcollectionsid, DelinquencyState.accountId=path.assignmentid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn, SppProfile.ChargedOffMinorUnits=DelinquencyState.chargedOffTotal")
+{ viewDelinquency; }
+
+@parameter(path="DelinquentAccountHandling/{delinquentaccounthandlingid}/Retrieve", method="GET", tag="BIAN DelinquentAccountHandling")
+@payload(request = "DelinquencyState.accountId=path.delinquentaccounthandlingid",
+         response = "ProductAccountNumber=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn")
+{ viewDelinquency; }
+
+@parameter(path="DelinquentAccountHandling/Initiate", method="POST", tag="BIAN DelinquentAccountHandling")
+@payload(request = "DelinquencyState.accountId=body.ProductInstanceReference.ProductAgreementIdentification.IdentifierValue, AgeingRun.asOf=body.Date.DateTimeContent, AgeingPolicy.chargeOffDays=body.SppProfile.ChargeOffDays, AgeingPolicy.penaltyDays=body.SppProfile.PenaltyDays, AgeingPolicy.noticeDays=body.SppProfile.NoticeDays, AgeingPolicy.cureCount=body.SppProfile.CureCount",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn")
+{ ageAccount; }
+
+@parameter(path="DelinquentAccountHandling/{delinquentaccounthandlingid}/Contact/Initiate", method="POST", tag="BIAN DelinquentAccountHandling")
+@payload(request = "DelinquencyState.accountId=path.delinquentaccounthandlingid, AgeingRun.asOf=body.ContactDate.DateTimeContent, ContactDelivery.deliveredOn=body.ContactDate.DateTimeContent, ContactDelivery.deliveryReference=body.CorrespondenceInstanceReference.IdentifierValue",
+         response = "ContactDate.DateTimeContent=DelinquencyContact.deliveredOn, CorrespondenceInstanceReference.IdentifierValue=DelinquencyContact.deliveryReference, SppProfile.AccountReference=DelinquencyContact.accountId, SppProfile.OldestUnpaidDueOn=DelinquencyContact.oldestUnpaidDueOn, SppProfile.MilestoneDays=DelinquencyContact.milestoneDays, SppProfile.ContactKind=DelinquencyContact.contactKind")
+{ recordDelinquencyContact; }
+
+@parameter(path="Correspondence/{correspondenceid}/Outbound/Initiate", method="POST", tag="BIAN Correspondence")
+@payload(request = "DelinquencyState.accountId=path.correspondenceid, AgeingRun.asOf=body.ContactDate.DateTimeContent, ContactDelivery.deliveredOn=body.ContactDate.DateTimeContent, ContactDelivery.deliveryReference=body.CorrespondenceInstanceReference.IdentifierValue",
+         response = "ContactDate.DateTimeContent=DelinquencyContact.deliveredOn, CorrespondenceInstanceReference.IdentifierValue=DelinquencyContact.deliveryReference, SppProfile.AccountReference=DelinquencyContact.accountId, SppProfile.OldestUnpaidDueOn=DelinquencyContact.oldestUnpaidDueOn, SppProfile.MilestoneDays=DelinquencyContact.milestoneDays, SppProfile.ContactKind=DelinquencyContact.contactKind")
+{ recordDelinquencyContact; }
+
+@parameter(path="Correspondence/{correspondenceid}/Outbound/{outboundid}/Retrieve", method="GET", tag="BIAN Correspondence")
+@payload(request = "DelinquencyState.accountId=path.correspondenceid, DelinquencyState.accountId=path.outboundid, AgeingRun.asOf=query.asOf",
+         response = "SppProfile.AccountReference=DelinquencyContact.accountId, SppProfile.OldestUnpaidDueOn=DelinquencyContact.oldestUnpaidDueOn, SppProfile.MilestoneDays=DelinquencyContact.milestoneDays, SppProfile.ContactKind=DelinquencyContact.contactKind")
+{ planDelinquencyContact; }

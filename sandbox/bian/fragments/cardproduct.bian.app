@@ -49,3 +49,40 @@
 { viewProductRevision; }
 
 @rejectionStatus(PRODUCT_EXISTS="409", REVISION_EXISTS="409", DISCLOSURE_ALREADY_RECORDED="409", AGREEMENT_EXISTS="409", TERMS_CHANGE_EXISTS="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CustomerOffer/{customerofferid}/Disclosures/{disclosuresid}/Update", method="PUT", tag="BIAN CustomerOffer")
+@payload(request = "OpeningDisclosure.accountId=path.customerofferid, OpeningDisclosure.productCode=body.BankingProductReference.ProductIdentification.ProductIdentification.IdentifierValue, OpeningDisclosure.revisionNo=body.ProductInstanceReference.AgreementVersion, DisclosureDelivery.deliveredOn=body.DocumentDirectoryEntryInstanceReference.DirectoryEntryDate.DateContent, DisclosureDelivery.deliveryReference=body.DocumentDirectoryEntryInstanceReference.DocumentDirectoryEntryIdentification, OpeningDisclosure.accountId=path.disclosuresid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=OpeningDisclosure.accountId, BankingProductReference.ProductIdentification.ProductIdentification.IdentifierValue=OpeningDisclosure.productCode, ProductInstanceReference.AgreementVersion=OpeningDisclosure.revisionNo, DocumentDirectoryEntryInstanceReference.DirectoryEntryDate.DateContent=OpeningDisclosure.deliveredOn, DocumentDirectoryEntryInstanceReference.DocumentDirectoryEntryIdentification=OpeningDisclosure.deliveryReference")
+{ offerOpeningDisclosure; }
+
+@parameter(path="CustomerOffer/{customerofferid}/Agreement/{agreementid}/Update", method="PUT", tag="BIAN CustomerOffer")
+@payload(request = "CardAgreement.accountId=path.agreementid, AgreementAcceptance.acceptedOn=body.CustomerAgreementReference.AgreementSignedDate.DateContent, AgreementAcceptance.acceptanceReference=body.Spp.acceptanceReference, CardAgreement.accountId=path.customerofferid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=CardAgreement.accountId, CustomerAgreementReference.AgreementSignedDate.DateContent=CardAgreement.acceptedOn, ProductInstanceReference.AgreementVersion=CardAgreement.revisionNo, BankingProductReference.ProductIdentification.ProductIdentification.IdentifierValue=CardAgreement.productCode, Spp.acceptanceReference=CardAgreement.acceptanceReference")
+{ recordCardAgreement; }
+
+@parameter(path="CustomerOffer/{customerofferid}/Agreement/{agreementid}/Retrieve", method="GET", tag="BIAN CustomerOffer")
+@payload(request = "CardAgreement.accountId=path.agreementid, CardAgreement.accountId=path.customerofferid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=CardAgreement.accountId, CustomerAgreementReference.AgreementSignedDate.DateContent=CardAgreement.acceptedOn, ProductInstanceReference.AgreementVersion=CardAgreement.revisionNo, BankingProductReference.ProductIdentification.ProductIdentification.IdentifierValue=CardAgreement.productCode, Spp.billingTermsCode=CardAgreement.billingTermsCode, Spp.agreementResource=ProductRevision.agreementResource")
+{ viewCardAgreement; }
+
+@parameter(path="ProductDirectory/{productdirectoryid}/Servicing/Register", method="POST", tag="BIAN ProductDirectory")
+@payload(request = "CardProduct.productCode=path.productdirectoryid, CardProduct.name=body.Spp.name, CardProduct.purchaseAprBp=body.Spp.purchaseAprBp, CardProduct.cashAprBp=body.Spp.cashAprBp, CardProduct.transferAprBp=body.Spp.transferAprBp, CardProduct.promoAprBp=body.Spp.promoAprBp, CardProduct.penaltyAprBp=body.Spp.penaltyAprBp, CardProduct.graceDays=body.Spp.graceDays, CardProduct.cashGraceDays=body.Spp.cashGraceDays, CardProduct.transferGraceDays=body.Spp.transferGraceDays, CardProduct.promoGraceDays=body.Spp.promoGraceDays, CardProduct.annualFee=body.Spp.annualFee, CardProduct.defaultCreditLimit=body.Spp.defaultCreditLimit, ProductRegistration.effectiveFrom=body.DirectoryEntryDate.DateContent",
+         response = "Spp.productCode=CardProduct.productCode, ProductVersion=CardProduct.latestRevisionNo, DirectoryEntryDate.DateContent=CardProduct.effectiveFrom")
+{ registerCardProduct; }
+
+@parameter(path="ProductDirectory/{productdirectoryid}/Servicing/{servicingid}/Retrieve", method="GET", tag="BIAN ProductDirectory")
+@payload(request = "CardProduct.productCode=path.productdirectoryid, PricingRequest.segment=query.segment, CardProduct.productCode=path.servicingid",
+         response = "Spp.productCode=CardProduct.productCode, ProductVersion=CardProduct.latestRevisionNo, DirectoryEntryDate.DateContent=CardProduct.effectiveFrom, Spp.aprBp=PricingTerms.aprBp, Spp.graceDays=PricingTerms.graceDays, Spp.penaltyAprBp=PricingTerms.penaltyAprBp")
+{ priceCardProduct; }
+
+@parameter(path="SalesProductAgreement/{salesproductagreementid}/Update", method="PUT", tag="BIAN SalesProductAgreement")
+@payload(request = "TermsChange.accountId=path.salesproductagreementid, TermsChange.revisionNo=body.ProductandServiceSpecificationVersion, TermsChange.effectiveOn=body.Spp.effectiveOn, DisclosureDelivery.deliveredOn=body.Spp.deliveredOn, DisclosureDelivery.deliveryReference=body.Spp.deliveryReference",
+         response = "ProductandServiceSpecificationVersion=TermsChange.revisionNo, Spp.accountId=TermsChange.accountId, Spp.effectiveOn=TermsChange.effectiveOn, Spp.changeStatus=TermsChange.changeStatus")
+{ scheduleTermsChange; }
+
+@parameter(path="SalesProductAgreement/{salesproductagreementid}/RegulatoryTerm/{regulatorytermid}/Retrieve", method="GET", tag="BIAN SalesProductAgreement")
+@payload(request = "CardAgreement.accountId=path.salesproductagreementid, CardAgreement.accountId=path.regulatorytermid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=CardAgreement.accountId, CustomerAgreementReference.AgreementSignedDate.DateContent=CardAgreement.acceptedOn, ProductInstanceReference.AgreementVersion=CardAgreement.revisionNo, BankingProductReference.ProductIdentification.ProductIdentification.IdentifierValue=CardAgreement.productCode, Spp.billingTermsCode=CardAgreement.billingTermsCode, Spp.agreementResource=ProductRevision.agreementResource")
+{ viewCardAgreement; }

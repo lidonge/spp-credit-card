@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 from official_specs import BIAN_RAW, DEFAULT_CACHE, cached_spec, fetch
-from operation_catalog import HERE, load_bindings, load_catalog
+from operation_catalog import HERE, load_bindings, load_catalog, route_keys
 
 SWAGGER_VERSION = "5.31.0"
 SWAGGER_SHA512 = "zSUTIck02fSga6rc0RZP3b7J7wgHXwLea8ZjgLA3Vgnb8QeOl3Wou2/j5QkzSGeoz6HusP/coYuJl33aQxQZpg=="
@@ -28,7 +28,7 @@ MAPPING_NOTE = (
 )
 
 
-def build_spec(name, expected, bindings, cache):
+def build_spec(name, expected, bindings, routes, cache):
     spec, operations = cached_spec(name, expected, cache)
     spec["servers"] = [{"url": "/bian"}]
     info = spec["info"]
@@ -36,7 +36,7 @@ def build_spec(name, expected, bindings, cache):
     for key, operation in operations.items():
         entry = expected[key]
         operation["x-spp-class"] = entry.classification
-        operation["x-spp-scenario"] = entry.scenario
+        operation["x-spp-scenario"] = routes.get((entry.method, entry.path), entry.scenario)
         operation["x-spp-status"] = entry.status
         summary = operation.get("summary", entry.operation_id)
         if entry.implemented:
@@ -102,8 +102,9 @@ def main():
     site_key = os.environ.get("SANDBOX_TURNSTILE_SITE_KEY", "")
     catalog = load_catalog()
     bindings = load_bindings()
+    routes = route_keys()
     with ThreadPoolExecutor(max_workers=8) as pool:
-        specs = {name: pool.submit(build_spec, name, rows, bindings, args.cache) for name, rows in catalog.items()}
+        specs = {name: pool.submit(build_spec, name, rows, bindings, routes, args.cache) for name, rows in catalog.items()}
         license_file = pool.submit(fetch, f"{BIAN_RAW}/LICENSE")
         swagger = pool.submit(swagger_assets)
         ajv = pool.submit(ajv_assets)

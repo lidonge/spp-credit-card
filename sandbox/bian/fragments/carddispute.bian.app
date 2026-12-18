@@ -35,3 +35,15 @@
 { raiseChargeback; }
 
 @rejectionStatus(TRANSACTION_NOT_FOUND="404", DISPUTE_EXISTS="409", DISPUTE_NOT_OPEN="409", CHARGEBACK_ALREADY_RAISED="409", CLAIM_EXISTS="409", CLAIM_NOT_PENDING="409", NETWORK_STAGE_INVALID="409", RESOLUTION_REQUIRED="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CardCase/{cardcaseid}/Chargeback/{chargebackid}/Retrieve", method="GET", tag="BIAN CardCase")
+@payload(request = "DisputeCase.disputeId=path.cardcaseid, DisputeState.disputeId=path.cardcaseid, DisputeCase.disputeId=path.chargebackid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DisputeCase.accountId, CardTransactionReference.TransactionIdentification.IdentifierValue=DisputeCase.txnId, Date.TimeIndication=DisputeCase.noticeReceivedOn, x-spp-case-reference=DisputeCase.disputeId, x-spp-dispute-status=DisputeState.status, x-spp-disputed-amount-minor-units=DisputeCase.disputedAmount, x-spp-provisional-credit-minor-units=DisputeCase.provisionalAmount, x-spp-acknowledge-by=DisputeCase.acknowledgeBy, x-spp-resolve-by=DisputeCase.resolveBy, x-spp-chargeback-reference=DisputeState.chargebackCaseId")
+{ viewDispute; }
+
+@parameter(path="CardCase/{cardcaseid}/Resolution/{resolutionid}/Retrieve", method="GET", tag="BIAN CardCase")
+@payload(request = "DisputeCase.disputeId=path.cardcaseid, DisputeState.disputeId=path.cardcaseid, DisputeCase.disputeId=path.resolutionid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DisputeCase.accountId, CardTransactionReference.TransactionIdentification.IdentifierValue=DisputeCase.txnId, Date.TimeIndication=DisputeCase.noticeReceivedOn, x-spp-case-reference=DisputeCase.disputeId, x-spp-dispute-status=DisputeState.status, x-spp-disputed-amount-minor-units=DisputeCase.disputedAmount, x-spp-provisional-credit-minor-units=DisputeCase.provisionalAmount, x-spp-acknowledge-by=DisputeCase.acknowledgeBy, x-spp-resolve-by=DisputeCase.resolveBy, x-spp-chargeback-reference=DisputeState.chargebackCaseId")
+{ viewDispute; }

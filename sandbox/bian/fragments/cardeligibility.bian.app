@@ -24,3 +24,15 @@
 { exerciseCardEligibility; }
 
 @rejectionStatus(POLICY_EXISTS="409", ASSESSMENT_EXISTS="409", fallback="400") { }
+
+// ---- G1 aliases and collection routes (A-571) ----
+
+@parameter(path="CustomerProductAndServiceEligibility/{customerproductandserviceeligibilityid}/EligibilityCheck/{eligibilitycheckid}/Retrieve", method="GET", tag="BIAN CustomerProductAndServiceEligibility")
+@payload(request = "AssessmentSelection.assessmentId=path.eligibilitycheckid, AssessmentSelection.assessmentId=path.customerproductandserviceeligibilityid",
+         response = "CustomerReference.InvolvementReference=EligibilityAssessment.assessmentId, CustomerProductandServiceProfile.ProductReference.ProductDescription=EligibilityAssessment.policyId, CustomerReference.PartyReference=EligibilityAssessment.partyId, CustomerProductandServiceTypeUsage.ProductUsageVolume=EligibilityAssessment.relationshipMonths, CustomerProductandServiceTypeEligibility.ArrangementSubjectMatter.Subject=EligibilityAssessment.outcome")
+{ viewEligibilityAssessment; }
+
+@parameter(path="CustomerProductAndServiceEligibility/{customerproductandserviceeligibilityid}/EligibilityCheck/Evaluate", method="POST", tag="BIAN CustomerProductAndServiceEligibility")
+@payload(request = "EligibilityRequest.assessmentId=path.customerproductandserviceeligibilityid, EligibilityRequest.policyId=body.CustomerProductandServiceProfile.ProductReference.ProductDescription, EligibilityRequest.partyId=body.CustomerReference.PartyReference, EligibilityRequest.relationshipMonths=body.CustomerProductandServiceTypeUsage.ProductUsageVolume",
+         response = "CustomerReference.InvolvementReference=EligibilityAssessment.assessmentId, CustomerProductandServiceProfile.ProductReference.ProductDescription=EligibilityAssessment.policyId, CustomerReference.PartyReference=EligibilityAssessment.partyId, CustomerProductandServiceTypeUsage.ProductUsageVolume=EligibilityAssessment.relationshipMonths, CustomerProductandServiceTypeEligibility.ArrangementSubjectMatter.Subject=EligibilityAssessment.outcome")
+{ assessCardEligibility; }

@@ -75,6 +75,15 @@ def load_catalog():
     return dict(sorted(domains.items()))
 
 
+def route_keys():
+    """Unique key per APP binding: the scenario for its first block, <scenario>_2, _3 ... for further blocks (G1)."""
+    counts, keys = defaultdict(int), {}
+    for key, (scenario, _) in load_bindings().items():
+        counts[scenario] += 1
+        keys[key] = scenario if counts[scenario] == 1 else f"{scenario}_{counts[scenario]}"
+    return keys
+
+
 def load_bindings():
     bindings = {}
     for file in sorted((HERE / "fragments").glob("*.bian.app")):

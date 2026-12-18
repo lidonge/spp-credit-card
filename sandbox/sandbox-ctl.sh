@@ -116,7 +116,14 @@ if [[ "$variant" == native ]]; then
   "$python" "$here/patch-openapi.py" "$base" "$runtime/openapi.json"
   echo "Native Swagger UI at http://127.0.0.1:$SANDBOX_WEB_PORT/swagger-ui/"
 else
+  web_base="http://127.0.0.1:$SANDBOX_WEB_PORT"
+  probe_status="$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    -X PUT "$web_base/bian/CreditCard/DEMO1/Charge/CHARGE-DEMO/Update")"
+  if [[ "$probe_status" != 501 ]]; then
+    echo "BIAN UpdateCharge probe returned HTTP $probe_status (expected 501)." >&2
+    exit 1
+  fi
   "$python" "$here/bian/seed-bian.py" --port "$SANDBOX_APP_PORT" \
     --output "$runtime/seed-examples.json" --fill-dist "$runtime/dist"
-  echo "BIAN Swagger UI at http://127.0.0.1:$SANDBOX_WEB_PORT/bian/"
+  echo "BIAN Swagger UI at $web_base/bian/"
 fi
