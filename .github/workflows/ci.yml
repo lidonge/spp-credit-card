@@ -1,5 +1,5 @@
-# CI: identifier scan (when the private denylist secret is set) and the S++ build + native tests
-# against the pinned public Basic SDK.
+# CI: identifier scan (when the private denylist secret is set) and the S++ build + tests on all three
+# targets (native, Spring Boot + MyBatis, TypeScript on PostgreSQL 16) against the pinned public Basic SDK.
 name: ci
 
 on:
@@ -33,7 +33,16 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: cc
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -67,3 +76,15 @@ jobs:
             echo 'Unexpected participant mapping diagnostic in the testing deployment.' >&2
             exit 1
           fi
+      - name: Build and test the Spring Boot + MyBatis target
+        env:
+          BASIC_CLI_JAR: ${{ github.workspace }}/spp-basic/sdk-tools/basic-cli/target/spp-basic-cli-1.0-SNAPSHOT.jar
+        run: scripts/build-test-spring.sh "$RUNNER_TEMP/cc-spring"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and test the TypeScript target (PostgreSQL 16)
+        env:
+          BASIC_CLI_JAR: ${{ github.workspace }}/spp-basic/sdk-tools/basic-cli/target/spp-basic-cli-1.0-SNAPSHOT.jar
+          DATABASE_URL: postgres://postgres:pw@localhost:5432/cc
+        run: scripts/build-test-ts.sh "$RUNNER_TEMP/cc-ts"
