@@ -1,0 +1,47 @@
+domain cardaccount;
+application cardplatform;
+
+fixture activeFacility {
+    given CardAccount "A1" {
+        accountId = "A1"; customerId = "C1"; productCode = "GOLD"; status = ACTIVE;
+        openedOn = "2026-01-01"; expiresOn = "2030-01-01"; creditLimit = 5000; cashLimit = 1000
+    };
+    given CardLine "A1" { accountId = "A1"; available = 4500; held = 500 };
+}
+
+test "Correcting account expiry preserves the account terms and positions" scenario correctAccountExpiry {
+    use activeFacility;
+    request { cardAccount = { accountId = "A1" }; accountExpiryCorrection = { expiresOn = "2028-06-30" } }
+    expect accepted;
+    expect reply.cardAccount.expiresOn == "2028-06-30";
+    expect CardAccount "A1".openedOn == "2026-01-01";
+    expect CardAccount "A1".status == ACTIVE;
+    expect CardAccount "A1".customerId == "C1";
+    expect CardAccount "A1".creditLimit == 5000;
+    expect CardAccount "A1".cashLimit == 1000;
+    expect CardLine "A1".available == 4500;
+    expect CardLine "A1".held == 500;
+    request viewCardAccount { cardAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.cardAccount.expiresOn == "2028-06-30";
+}
+
+test "Expiry correction requires a date after opening" scenario correctAccountExpiry {
+    use activeFacility;
+    request { cardAccount = { accountId = "A1" }; accountExpiryCorrection = { expiresOn = "2026-01-01" } }
+    expect rejected EXPIRY_NOT_AFTER_OPENING;
+    request { cardAccount = { accountId = "A1" }; accountExpiryCorrection = {} }
+    expect rejected EXPIRY_NOT_AFTER_OPENING;
+    expect CardAccount "A1".expiresOn == "2030-01-01";
+}
+
+test "Expiry correction rejects missing and closed facilities" scenario correctAccountExpiry {
+    given CardAccount "CLOSED" {
+        accountId = "CLOSED"; status = CLOSED; openedOn = "2026-01-01"; expiresOn = "2030-01-01"
+    };
+    request { cardAccount = { accountId = "UNKNOWN" }; accountExpiryCorrection = { expiresOn = "2028-06-30" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { cardAccount = { accountId = "CLOSED" }; accountExpiryCorrection = { expiresOn = "2028-06-30" } }
+    expect rejected ACCOUNT_CLOSED;
+    expect CardAccount "CLOSED".expiresOn == "2030-01-01";
+}

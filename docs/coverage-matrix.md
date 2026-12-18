@@ -69,6 +69,7 @@ and that no bounded position went negative.
 | Authorization | Approve or decline a purchase or cash request against open-to-buy; approval places a hold | CD COPAUA0C | built | P1 |
 | CreditCheck | Open-to-buy = available credit line (limit minus posted balance minus holds); cash sub-limit | CD COPAUA0C; SD (cash sub-limit) | built | P1 |
 | DeviceCheck | Card status, expiry date, card-to-account link | CD CBTRN02C (expiry, card reference), COCRDUPC (status) | built | P1 |
+| DeviceCheck | Request manual review of a stored authorization's card status, expiry or account link, record the evidence reference and decision, and retrieve the review by its authorization and review identifiers | [BIAN 14.0 Card Authorization](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CardAuthorization.yaml) | built (`requestDeviceReview`, `recordDeviceReview`, `retrieveDeviceReview`). Review results are retained separately from the authorization decision. | P1 |
 | FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | built | P1 |
 | FraudCheck | Fraud scoring | external scoring engine | out (typed interface `cardadapters.scoreFraud`) | P5 |
 | Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built | P1 |
@@ -94,7 +95,7 @@ and that no bounded position went negative.
 
 | BQ | Capability | Source | Status | Phase |
 | --- | --- | --- | --- | --- |
-| (CR) | Card account inquiry and update: limits, status, open/expiry/reissue dates, customer data | CD COACTVWC, COACTUPC, COACCT01 | built | P1 |
+| (CR) | Card account inquiry, credit and cash limit changes, status changes and expiry-date correction | CD COACTVWC, COACTUPC, COACCT01; [BIAN 14.0 Credit Card](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CreditCard.yaml) | built. `correctAccountExpiry` changes the expiry that caps newly issued cards. | P1 |
 | (CR) | Account lifecycle: open, activate, freeze, close (`changeAccountStatus`, `cardaccount`); reopen not built | LR; SD | built | P1 / P3 |
 | (CR) | Credit limit increase and decrease, drawn from or returned to the issuer pool (`changeCreditLimit`). `recordCreditLimitNotice` records delivery and the 45-day wait for a fee caused solely by a reduction | CD COACTUPC (limit field); RZ §1026.9(c)(2)(vi), §1026.51 | built | P3 |
 | CreditPlan | Balance segments (purchase, cash advance, balance transfer, promotional) each with its own APR and grace rule | CD CBACT04C (category balances, disclosure groups); RZ §1026.6(b), §1026.14 | built (cardproduct, cardledger, cardbilling and cardpayment) | P2 |

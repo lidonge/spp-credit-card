@@ -1,0 +1,23 @@
+domain cardaccount;
+
+Contract AccountExpiryCorrection {
+    Date expiresOn;
+}
+
+atomic check checkAccountExpiryCorrection(CardAccount, AccountExpiryCorrection) {
+    require(cardAccount.status != AccountStatus.CLOSED, RejectionCode.ACCOUNT_CLOSED);
+    require(accountExpiryCorrection.expiresOn != null && cardAccount.openedOn != null
+        && accountExpiryCorrection.expiresOn > cardAccount.openedOn, RejectionCode.EXPIRY_NOT_AFTER_OPENING);
+}
+
+atomic calculate applyAccountExpiryCorrection(CardAccount, AccountExpiryCorrection) {
+    cardAccount.expiresOn = accountExpiryCorrection.expiresOn;
+}
+
+Scenario correctAccountExpiry(CardAccount, AccountExpiryCorrection) {
+    findCardAccount;
+    identify(cardAccount);
+    checkAccountExpiryCorrection;
+    applyAccountExpiryCorrection;
+    transaction { updateCardAccount; }
+}

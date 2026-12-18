@@ -1,0 +1,141 @@
+domain cardauth;
+application cardplatform;
+
+fixture authorizationsForReview {
+    given PendingAuthorization "AU1" {
+        authId = "AU1"; accountId = "A1"; authorizedOn = "2026-07-01";
+        outcome = APPROVED; reason = NONE; holdStatus = OPEN; heldAmount = 2000
+    };
+    given PendingAuthorization "AU2" {
+        authId = "AU2"; accountId = "A2"; authorizedOn = "2026-07-01";
+        outcome = DECLINED; reason = CARD_EXPIRED; holdStatus = DECLINED
+    };
+}
+
+fixture requestedReview {
+    use authorizationsForReview;
+    request requestDeviceReview {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { reviewReason = ACCOUNT_LINK; requestedOn = "2026-07-02" }
+    }
+    expect accepted;
+}
+
+test "An issuer review request creates a check with both business identifiers" scenario requestDeviceReview {
+    use authorizationsForReview;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { reviewReason = CARD_STATUS; requestedOn = "2026-07-01" };
+        deviceReview = { result = PASSED; reviewedOn = "2026-07-03"; reviewReference = "UNVERIFIED" }
+    }
+    expect accepted;
+    expect reply.deviceReview.reviewedOn == null;
+    expect reply.deviceReview.reviewReference == null;
+    expect reply.deviceReview.authId == "AU1";
+    expect reply.deviceReview.deviceCheckId == "DC1";
+    expect reply.deviceReview.result == REQUESTED;
+    expect reply.deviceReview.reviewReason == CARD_STATUS;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { reviewReason = CARD_EXPIRY; requestedOn = "2026-07-02" }
+    }
+    expect rejected CHECK_EXISTS;
+}
+
+test "A review request requires an authorization, check reference, reason and date" scenario requestDeviceReview {
+    use authorizationsForReview;
+    request {
+        deviceCheckSelection = { authId = "UNKNOWN"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { reviewReason = CARD_EXPIRY; requestedOn = "2026-07-02" }
+    }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "" };
+        deviceReviewRequest = { reviewReason = CARD_EXPIRY; requestedOn = "2026-07-02" }
+    }
+    expect rejected CHECK_ID_REQUIRED;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { requestedOn = "2026-07-02" }
+    }
+    expect rejected REVIEW_REASON_REQUIRED;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { reviewReason = CARD_EXPIRY; requestedOn = "2026-06-30" }
+    }
+    expect rejected REQUEST_DATE_INVALID;
+}
+
+test "Completing a review stores the result and evidence alongside the original request" scenario recordDeviceReview {
+    use requestedReview;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = FAILED; reviewReference = "EVID1"; reviewedOn = "2026-07-03" }
+    }
+    expect accepted;
+    request retrieveDeviceReview { deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" } }
+    expect accepted;
+    expect reply.deviceReview.reviewReason == ACCOUNT_LINK;
+    expect reply.deviceReview.requestedOn == "2026-07-02";
+    expect reply.deviceReview.result == FAILED;
+    expect reply.deviceReview.reviewReference == "EVID1";
+    expect reply.deviceReview.reviewedOn == "2026-07-03";
+    expect PendingAuthorization "AU1".outcome == APPROVED;
+    expect PendingAuthorization "AU1".holdStatus == OPEN;
+    expect PendingAuthorization "AU1".heldAmount == 2000;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = PASSED; reviewReference = "EVID2"; reviewedOn = "2026-07-03" }
+    }
+    expect rejected REVIEW_ALREADY_COMPLETED;
+}
+
+test "An invalid review decision leaves the original request available to complete" scenario recordDeviceReview {
+    use requestedReview;
+    request {
+        deviceCheckSelection = { authId = "AU2"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = PASSED; reviewReference = "EVID1"; reviewedOn = "2026-07-02" }
+    }
+    expect rejected CHECK_NOT_FOUND;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = REQUESTED; reviewReference = "EVID1"; reviewedOn = "2026-07-02" }
+    }
+    expect rejected REVIEW_RESULT_REQUIRED;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = PASSED; reviewedOn = "2026-07-02" }
+    }
+    expect rejected REVIEW_REFERENCE_REQUIRED;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = PASSED; reviewReference = "EVID1"; reviewedOn = "2026-07-01" }
+    }
+    expect rejected REVIEW_DATE_INVALID;
+    request {
+        deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };
+        deviceReviewDecision = { result = PASSED; reviewReference = "EVID1"; reviewedOn = "2026-07-02" }
+    }
+    expect accepted;
+    expect reply.deviceReview.result == PASSED;
+}
+
+test "Device review retrieval scopes the child reference to the authorization" scenario retrieveDeviceReview {
+    use requestedReview;
+    request { deviceCheckSelection = { authId = "AU2"; deviceCheckId = "DC1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { deviceCheckSelection = { authId = "AU1"; deviceCheckId = "MISSING" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request requestDeviceReview {
+        deviceCheckSelection = { authId = "AU2"; deviceCheckId = "DC1" };
+        deviceReviewRequest = { reviewReason = CARD_EXPIRY; requestedOn = "2026-07-02" }
+    }
+    expect accepted;
+    request { deviceCheckSelection = { authId = "AU2"; deviceCheckId = "DC1" } }
+    expect accepted;
+    expect reply.deviceReview.reviewReason == CARD_EXPIRY;
+    request { deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" } }
+    expect accepted;
+    expect reply.deviceReview.reviewReason == ACCOUNT_LINK;
+    expect reply.deviceReview.result == REQUESTED;
+}
