@@ -1,0 +1,44 @@
+domain cardledger;
+
+Contract ClearingItemSelection {
+    business("Card network") String networkId;
+    business("Clearing file the record came in") String fileId;
+    business("Reference of the record within the network") String recordRef;
+}
+
+Role ClearingCapture {
+    String networkId;
+    String fileId;
+    String recordRef;
+    RecordType recordType;
+    String authId;
+    String categoryCode;
+    String merchantName;
+    long amount;
+    String originalRef;
+}
+
+Role ClearingMatching {
+    String networkId;
+    String fileId;
+    String recordRef;
+    business("Authorization reference submitted with the clearing record") String authId;
+    String accountId;
+    Outcome outcome;
+    ClearingRejectReason reason;
+    String postedTxnId;
+    Date postedOn;
+}
+
+atomic query readClearingCapture(ClearingItemSelection, ClearingCapture);
+atomic query readClearingMatching(ClearingItemSelection, ClearingMatching);
+
+readonly Scenario viewClearingCapture(ClearingItemSelection, ClearingCapture) {
+    readClearingCapture;
+    identify(clearingCapture);
+}
+
+readonly Scenario viewClearingMatching(ClearingItemSelection, ClearingMatching) {
+    readClearingMatching;
+    identify(clearingMatching);
+}

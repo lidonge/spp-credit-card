@@ -78,5 +78,8 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query delinquencyContact using mybatis "mappers/carddelinquency.xml#contact" readDelinquencyContact;
+        query planInstallment using mybatis "mappers/carddelinquency.xml#installment" readDelinquencyPayment;
+        query recoveryEntry using mybatis "mappers/carddelinquency.xml#recovery" readCollectionsPayment;
     }
 }

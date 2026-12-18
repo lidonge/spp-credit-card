@@ -1,0 +1,35 @@
+domain carddelinquency;
+
+Contract ContactSelection {
+    business("Card account number") String accountId;
+    business("Contact reference within the account, formed from the oldest unpaid due date and milestone") String contactRef;
+}
+
+Contract InstallmentSelection {
+    business("Card account number") String accountId;
+    business("Posted payment counted toward the delinquency plan") String paymentId;
+}
+
+Contract RecoverySelection {
+    business("Card account number") String accountId;
+    business("Sequence number of the recovery payment within the account") long seqNo;
+}
+
+atomic query readDelinquencyContact(ContactSelection, DelinquencyContact);
+atomic query readDelinquencyPayment(InstallmentSelection, PlanInstallment);
+atomic query readCollectionsPayment(RecoverySelection, RecoveryEntry);
+
+readonly Scenario viewDelinquencyContact(ContactSelection, DelinquencyContact) {
+    readDelinquencyContact;
+    identify(delinquencyContact);
+}
+
+readonly Scenario viewDelinquencyPayment(InstallmentSelection, PlanInstallment) {
+    readDelinquencyPayment;
+    identify(planInstallment);
+}
+
+readonly Scenario viewCollectionsPayment(RecoverySelection, RecoveryEntry) {
+    readCollectionsPayment;
+    identify(recoveryEntry);
+}
