@@ -85,6 +85,10 @@ Entity DisputeCase {
     business("Amount moved to the dispute suspense as provisional credit") long provisionalAmount;
     business("Balance segment of the disputed transaction; the provisional credit and a re-debit use it") BalanceSegment segment;
     business("Part of the provisional credit taken from the billed balance of the segment") long fromBilled;
+    business("Part of fromBilled taken from the billed purchases") long fromBilledPurchase;
+    business("Part of fromBilled taken from the billed cash advances") long fromBilledCash;
+    business("Part of fromBilled taken from the billed balance transfers") long fromBilledTransfer;
+    business("Part of fromBilled taken from the billed promotional balance") long fromBilledPromo;
     business("Part of the provisional credit given as a credit balance: the disputed charge was already repaid") long toCreditBalance;
     Date acknowledgeBy;
     Date resolveBy;
@@ -228,6 +232,19 @@ atomic calculate planProvisional(DisputeCase, CardTransaction, CardBalance) {
     }
     disputeCase.fromBilled = min(disputeCase.provisionalAmount, max(billed, 0));
     disputeCase.toCreditBalance = disputeCase.provisionalAmount - disputeCase.fromBilled;
+    disputeCase.fromBilledPurchase = 0;
+    disputeCase.fromBilledCash = 0;
+    disputeCase.fromBilledTransfer = 0;
+    disputeCase.fromBilledPromo = 0;
+    if (disputeCase.segment == BalanceSegment.CASH) {
+        disputeCase.fromBilledCash = disputeCase.fromBilled;
+    } else if (disputeCase.segment == BalanceSegment.BALANCE_TRANSFER) {
+        disputeCase.fromBilledTransfer = disputeCase.fromBilled;
+    } else if (disputeCase.segment == BalanceSegment.PROMOTIONAL) {
+        disputeCase.fromBilledPromo = disputeCase.fromBilled;
+    } else {
+        disputeCase.fromBilledPurchase = disputeCase.fromBilled;
+    }
 }
 
 atomic check checkAcknowledgeable(DisputeCase, DisputeState, Acknowledgement) {
@@ -328,10 +345,10 @@ atomic calculate stampSuspense(DisputeSuspense, Opening) {
 // due, not in the minimum payment and earns no interest while the case is open (1026.13(d)(1)); the credit line is
 // given back for it. A part already repaid is credited to the cardholder's credit balance (no line to give back).
 quantum update holdProvisional(DisputeCase, DisputeSuspense, CardBalance, CardLine) {
-    cardBalance.billedPurchase -> disputeSuspense.position : disputeCase.segment == BalanceSegment.PURCHASE ? disputeCase.fromBilled : 0;
-    cardBalance.billedCash -> disputeSuspense.position : disputeCase.segment == BalanceSegment.CASH ? disputeCase.fromBilled : 0;
-    cardBalance.billedTransfer -> disputeSuspense.position : disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? disputeCase.fromBilled : 0;
-    cardBalance.billedPromo -> disputeSuspense.position : disputeCase.segment == BalanceSegment.PROMOTIONAL ? disputeCase.fromBilled : 0;
+    cardBalance.billedPurchase -> disputeSuspense.position : disputeCase.fromBilledPurchase;
+    cardBalance.billedCash -> disputeSuspense.position : disputeCase.fromBilledCash;
+    cardBalance.billedTransfer -> disputeSuspense.position : disputeCase.fromBilledTransfer;
+    cardBalance.billedPromo -> disputeSuspense.position : disputeCase.fromBilledPromo;
     cardBalance.creditBalance -> disputeSuspense.position : disputeCase.toCreditBalance;
     cardLine.used -> cardLine.available : disputeCase.fromBilled;
 }
