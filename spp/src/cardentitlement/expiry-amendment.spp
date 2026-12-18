@@ -1,0 +1,38 @@
+domain cardentitlement;
+
+Contract CardAccessExpiryChange {
+    String grantRef;
+    Date validThrough;
+}
+
+Role GrantExpiry { Date validThrough; }
+
+take CardAccessGrant as GrantExpiry { mapsame; }
+take CardAccessExpiryChange as CardAccessGrant { mapsame; }
+take CardAccessExpiryChange as CardAccessRevocation { mapsame; }
+
+atomic check validateGrantExpiry(CardAccessExpiryChange) {
+    require(!cardAccessExpiryChange.grantRef.isBlank, AccessRejection.ACCESS_GRANT_NOT_FOUND);
+}
+
+atomic check checkGrantExpiry(CardAccessExpiryChange, CardAccessGrant) {
+    require(cardAccessExpiryChange.validThrough != null && cardAccessExpiryChange.validThrough >= cardAccessGrant.validFrom,
+        AccessRejection.INVALID_ACCESS_GRANT);
+}
+
+atomic calculate applyGrantExpiry(CardAccessExpiryChange, GrantExpiry) {
+    grantExpiry.validThrough = cardAccessExpiryChange.validThrough;
+}
+
+Scenario amendCardAccessExpiry(CardAccessExpiryChange, CardAccessGrant, CardAccessRevocation) {
+    validateGrantExpiry;
+    transaction {
+        findCardAccessGrant by cardAccessExpiryChange;
+        requireAccessGrant;
+        findCardAccessRevocation by cardAccessExpiryChange;
+        requireUnrevokedAccess;
+        checkGrantExpiry;
+        applyGrantExpiry(cardAccessExpiryChange, cardAccessGrant);
+        updateCardAccessGrant;
+    }
+}
