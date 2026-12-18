@@ -1,0 +1,66 @@
+domain cardfraudresolution;
+
+// Liability determination for a confirmed fraud case. Cardholder liability for unauthorized use is
+// capped (US Regulation Z, 12 CFR 1026.12(b)); the cap is set by the issuer on each determination and
+// the issuer carries the rest of the observed amount.
+
+Reference FraudAssessment from cardfraudevaluation.FraudAssessment {
+    String evaluationRef;
+    long observedAmount;
+}
+
+Entity FraudCaseDetermination {
+    String evaluationRef;
+    Date determinedOn;
+    long observedAmount;
+    business("Part of the observed amount the cardholder bears, minor units") long customerLiability;
+    business("Part of the observed amount the issuer bears, minor units") long issuerLiability;
+}
+
+Contract FraudDeterminationRequest {
+    String evaluationRef;
+    Date determinedOn;
+    business("Most the cardholder can bear for unauthorized use, minor units") long liabilityCap;
+}
+
+take FraudDeterminationRequest as IssuerFraudCase { mapsame; }
+take FraudDeterminationRequest as FraudAssessment { mapsame; }
+take FraudDeterminationRequest as FraudCaseDetermination { mapsame; }
+
+atomic check checkDeterminableCase(IssuerFraudCase, FraudAssessment, FraudDeterminationRequest) {
+    require(issuerFraudCase, ResolutionRejection.FRAUD_CASE_NOT_FOUND);
+    require(fraudAssessment, ResolutionRejection.ASSESSMENT_NOT_FOUND);
+    require(fraudDeterminationRequest.liabilityCap >= 0, ResolutionRejection.INVALID_LIABILITY_CAP);
+    require(fraudDeterminationRequest.determinedOn != null
+        && fraudDeterminationRequest.determinedOn >= issuerFraudCase.openedOn, ResolutionRejection.INVALID_DETERMINATION_DATE);
+}
+
+atomic check checkDeterminationAbsent(FraudCaseDetermination) {
+    require(!fraudCaseDetermination, ResolutionRejection.DETERMINATION_EXISTS);
+}
+
+atomic check checkDeterminationFound(FraudCaseDetermination) {
+    require(fraudCaseDetermination, ResolutionRejection.DETERMINATION_NOT_FOUND);
+}
+
+atomic calculate prepareDetermination(FraudAssessment, FraudDeterminationRequest, FraudCaseDetermination) {
+    fraudCaseDetermination = fraudDeterminationRequest;
+    fraudCaseDetermination.observedAmount = fraudAssessment.observedAmount;
+    fraudCaseDetermination.customerLiability = min(fraudAssessment.observedAmount, fraudDeterminationRequest.liabilityCap);
+    fraudCaseDetermination.issuerLiability = fraudAssessment.observedAmount - fraudCaseDetermination.customerLiability;
+}
+
+Scenario determineFraudCase(FraudDeterminationRequest, IssuerFraudCase, FraudAssessment, FraudCaseDetermination) {
+    findIssuerFraudCase by fraudDeterminationRequest;
+    findFraudAssessment by fraudDeterminationRequest;
+    checkDeterminableCase;
+    findFraudCaseDetermination by fraudDeterminationRequest;
+    checkDeterminationAbsent;
+    prepareDetermination;
+    transaction { insertFraudCaseDetermination; }
+}
+
+readonly Scenario viewFraudCaseDetermination(FraudCaseDetermination) {
+    findFraudCaseDetermination;
+    checkDeterminationFound;
+}

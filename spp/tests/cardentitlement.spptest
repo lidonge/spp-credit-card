@@ -172,3 +172,19 @@ test "Expiry amendment rejects a revoked grant and cannot reinstate access" scen
     }
     expect rejected ACCESS_NOT_ALLOWED;
 }
+
+test "A restricted party cannot be granted new card access until the restriction is lifted" scenario grantCardAccess {
+    use registeredAccessParty;
+    request party.restrictParty { partyRestrictionOrder = { partyId = "P-ACCESS"; reason = DECEASED; restrictedOn = "2026-12-01" } }
+    expect accepted;
+    request grantCardAccess {
+        cardAccessTerms = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect rejected PARTY_RESTRICTED;
+    request party.liftPartyRestriction { partyRestrictionLift = { partyId = "P-ACCESS"; liftedOn = "2026-12-02" } }
+    expect accepted;
+    request grantCardAccess {
+        cardAccessTerms = { grantRef = "G-WEB"; partyId = "P-ACCESS"; channel = WEB; deviceRef = "BROWSER"; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect accepted;
+}

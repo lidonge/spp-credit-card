@@ -1,7 +1,7 @@
 domain cardentitlement;
 
 Enum ServicingChannel { WEB, MOBILE }
-Enum AccessRejection { INVALID_ACCESS_GRANT, UNKNOWN_PARTY, ACCESS_GRANT_EXISTS, ACCESS_GRANT_NOT_FOUND, ACCESS_ALREADY_REVOKED, ACCESS_NOT_ALLOWED }
+Enum AccessRejection { INVALID_ACCESS_GRANT, UNKNOWN_PARTY, ACCESS_GRANT_EXISTS, ACCESS_GRANT_NOT_FOUND, ACCESS_ALREADY_REVOKED, ACCESS_NOT_ALLOWED, PARTY_RESTRICTED }
 
 Entity CardAccessGrant {
     String grantRef;
@@ -36,7 +36,12 @@ Reference PartyReference from party.PartyReference {
     business("Issuer party reference") String partyId;
 }
 
+Reference PartyRestriction from party.PartyRestriction {
+    business("Issuer party reference") String partyId;
+}
+
 take CardAccessTerms as PartyReference { mapsame; }
+take CardAccessTerms as PartyRestriction { mapsame; }
 take CardAccessTerms as CardAccessGrant { mapsame; }
 take CardAccessLookup as CardAccessGrant { mapsame; }
 take CardAccessLookup as CardAccessRevocation { mapsame; }
@@ -52,6 +57,10 @@ atomic check validateAccessTerms(CardAccessTerms) {
 
 atomic check requireAccessParty(PartyReference) {
     require(partyReference, AccessRejection.UNKNOWN_PARTY);
+}
+
+atomic check requireUnrestrictedAccessParty(PartyRestriction) {
+    require(!partyRestriction, AccessRejection.PARTY_RESTRICTED);
 }
 
 atomic check requireNewAccessGrant(CardAccessGrant) {
@@ -93,10 +102,12 @@ atomic check authorizeCardAccess(CardAccessRequest, CardAccessGrant, CardAccessR
         cardAccessRequest.requestedOn <= cardAccessGrant.validThrough, AccessRejection.ACCESS_NOT_ALLOWED);
 }
 
-Scenario grantCardAccess(CardAccessTerms, PartyReference, CardAccessGrant) {
+Scenario grantCardAccess(CardAccessTerms, PartyReference, PartyRestriction, CardAccessGrant) {
     validateAccessTerms;
     findPartyReference by cardAccessTerms;
     requireAccessParty;
+    findPartyRestriction by cardAccessTerms;
+    requireUnrestrictedAccessParty;
     findCardAccessGrant by cardAccessTerms;
     requireNewAccessGrant;
     prepareAccessGrant;

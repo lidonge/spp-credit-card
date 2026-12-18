@@ -72,3 +72,55 @@ test "An assessment requires a registered party, evidence reference, channel and
     request viewPartyAuthentication { partyAuthenticationAssessment = { assessmentRef = "AUTH-INVALID" } }
     expect rejected;
 }
+
+fixture deniedPartyAssessment {
+    use registeredAuthenticationParty;
+    request evaluatePartyAuthentication {
+        authenticationInput = { assessmentRef = "AUTH-DENIED"; partyId = "P-AUTH"; channel = DIGITAL; assessedOn = "2026-12-01"; evidenceRef = "DIGITAL-REVIEW"; evidenceMatched = false }
+    }
+    expect accepted;
+}
+
+test "A verified assessment is cleared for the requested number of days" scenario grantAuthenticationClearance {
+    use verifiedPartyAssessment;
+    request { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; grantedOn = "2026-12-30"; validDays = 3 } }
+    expect accepted;
+    expect AuthenticationClearance "AUTH-VERIFIED".partyId == "P-AUTH";
+    expect AuthenticationClearance "AUTH-VERIFIED".grantedOn == "2026-12-30";
+    expect AuthenticationClearance "AUTH-VERIFIED".validThrough == "2027-01-02";
+}
+
+test "A denied or unknown assessment is never cleared" scenario grantAuthenticationClearance {
+    use deniedPartyAssessment;
+    request { clearanceRequest = { assessmentRef = "AUTH-DENIED"; grantedOn = "2026-12-01"; validDays = 1 } }
+    expect rejected AUTHENTICATION_NOT_VERIFIED;
+    request { clearanceRequest = { assessmentRef = "MISSING"; grantedOn = "2026-12-01"; validDays = 1 } }
+    expect rejected ASSESSMENT_NOT_FOUND;
+}
+
+test "A clearance needs a positive term and a day not before the assessment" scenario grantAuthenticationClearance {
+    use verifiedPartyAssessment;
+    request { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; grantedOn = "2026-12-01"; validDays = 0 } }
+    expect rejected INVALID_CLEARANCE;
+    request { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; grantedOn = "2026-11-30"; validDays = 1 } }
+    expect rejected INVALID_CLEARANCE;
+    request { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; validDays = 1 } }
+    expect rejected INVALID_CLEARANCE;
+}
+
+test "A second clearance keeps the first" scenario grantAuthenticationClearance {
+    use verifiedPartyAssessment;
+    request { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; grantedOn = "2026-12-01"; validDays = 1 } }
+    expect accepted;
+    request { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; grantedOn = "2026-12-02"; validDays = 9 } }
+    expect rejected CLEARANCE_EXISTS;
+    expect AuthenticationClearance "AUTH-VERIFIED".validThrough == "2026-12-02";
+}
+
+test "A restricted party is not cleared" scenario grantAuthenticationClearance {
+    use verifiedPartyAssessment;
+    request party.restrictParty { partyRestrictionOrder = { partyId = "P-AUTH"; reason = LEGAL_HOLD; restrictedOn = "2026-12-02" } }
+    expect accepted;
+    request grantAuthenticationClearance { clearanceRequest = { assessmentRef = "AUTH-VERIFIED"; grantedOn = "2026-12-02"; validDays = 1 } }
+    expect rejected PARTY_RESTRICTED;
+}

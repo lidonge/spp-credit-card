@@ -1,0 +1,71 @@
+domain party;
+
+// Control of a party record: an issuer restricts a party (for example after a death notice or a
+// legal hold) and later lifts the restriction. Domains that open new access check the restriction.
+
+Enum RestrictionReason { DECEASED, FRAUD_SUSPECTED, LEGAL_HOLD }
+Enum RestrictionRejection { RESTRICTION_INPUT_REQUIRED, PARTY_NOT_FOUND, PARTY_ALREADY_RESTRICTED, PARTY_NOT_RESTRICTED, INVALID_LIFT_DATE }
+
+Entity PartyRestriction {
+    business("Issuer party reference") String partyId;
+    RestrictionReason reason;
+    Date restrictedOn;
+}
+
+Contract PartyRestrictionOrder {
+    business("Issuer party reference") String partyId;
+    RestrictionReason reason;
+    Date restrictedOn;
+}
+
+Contract PartyRestrictionLift {
+    business("Issuer party reference") String partyId;
+    Date liftedOn;
+}
+
+take PartyRestrictionOrder as PartyReference { mapsame; }
+take PartyRestrictionOrder as PartyRestriction { mapsame; }
+take PartyRestrictionLift as PartyRestriction { mapsame; }
+
+atomic check validateRestrictionOrder(PartyRestrictionOrder) {
+    require(!partyRestrictionOrder.partyId.isBlank && partyRestrictionOrder.reason != null
+        && partyRestrictionOrder.restrictedOn != null, RestrictionRejection.RESTRICTION_INPUT_REQUIRED);
+}
+
+atomic check requireRestrictableParty(PartyReference) {
+    require(partyReference, RestrictionRejection.PARTY_NOT_FOUND);
+}
+
+atomic check requireUnrestricted(PartyRestriction) {
+    require(!partyRestriction, RestrictionRejection.PARTY_ALREADY_RESTRICTED);
+}
+
+atomic calculate prepareRestriction(PartyRestrictionOrder, PartyRestriction) {
+    partyRestriction = partyRestrictionOrder;
+}
+
+atomic check requireRestricted(PartyRestriction) {
+    require(partyRestriction, RestrictionRejection.PARTY_NOT_RESTRICTED);
+}
+
+atomic check checkLiftDate(PartyRestriction, PartyRestrictionLift) {
+    require(partyRestrictionLift.liftedOn != null && partyRestrictionLift.liftedOn >= partyRestriction.restrictedOn,
+        RestrictionRejection.INVALID_LIFT_DATE);
+}
+
+Scenario restrictParty(PartyRestrictionOrder, PartyReference, PartyRestriction) {
+    validateRestrictionOrder;
+    findPartyReference by partyRestrictionOrder;
+    requireRestrictableParty;
+    findPartyRestriction by partyRestrictionOrder;
+    requireUnrestricted;
+    prepareRestriction;
+    transaction { insertPartyRestriction; }
+}
+
+Scenario liftPartyRestriction(PartyRestrictionLift, PartyRestriction) {
+    findPartyRestriction by partyRestrictionLift;
+    requireRestricted;
+    checkLiftDate;
+    transaction { deletePartyRestriction; }
+}
