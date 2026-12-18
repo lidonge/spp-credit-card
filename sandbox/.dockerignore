@@ -1,0 +1,6 @@
+*
+!app.jar
+!sandbox.properties
+!bian/
+!bian/app-bian.jar
+!bian/sandbox.properties

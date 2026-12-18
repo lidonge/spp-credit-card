@@ -43,7 +43,6 @@ deployment across domains (`spp/tests/cardjourney.spptest`). See the
 CI builds the [S++ Basic SDK](https://github.com/lidonge/spp-basic) and runs the
 native suite, the native suite in the testing deployment, the Spring Boot with
 MyBatis (H2) suite and the TypeScript suite (against a `postgres:16` service).
-A separate identifier-scan job runs only when a maintainer supplies the denylist secret.
 In the regression with Basic CLI `1.0-SNAPSHOT`, each Community target passes
 all 567 cases from 50 `.spptest` files, with 0 failures and 0 skips.
 
@@ -68,6 +67,7 @@ or when starting a container: `docker run ... postgres:16 -c max_locks_per_trans
 | [Departures](docs/departures.md) | Where the platform deliberately differs from the public CardDemo behaviour |
 | [SDK notes](docs/sdk-notes.md) | Basic SDK defects found and their repro |
 | [BIAN map](docs/bian-map.md) | S++ domains and services against BIAN service domains and behaviour qualifiers, plus the quantum spaces and the transfer list |
+| [Local sandboxes](sandbox/README.md) | Build and run the native REST sandbox and the BIAN facade with Docker |
 | [BIAN mapping table](docs/bian-mapping.md) | Self-assessed coverage of 35 BIAN 14.0 service domains (8 full, 19 partial, 8 not covered) |
 
 ## Scope
@@ -106,8 +106,7 @@ scripts/scan-identifiers.sh --commits origin/main..HEAD
 The scan fails on any identifier from a denylist that is kept outside this
 repository (legacy table names, error codes, program and brand names that must
 not appear in public material). Maintainers point the script to it with
-`--denylist` or `SPP_DENYLIST`. CI runs the same scan when the denylist is
-supplied as a repository secret.
+`--denylist` or `SPP_DENYLIST`.
 
 ## Repository layout
 

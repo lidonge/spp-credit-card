@@ -1,0 +1,1863 @@
+{
+  "openCardAccountRest": {
+    "template": {
+      "cardAccount": {
+        "accountId": "@fresh:ACC",
+        "customerId": "C1",
+        "productCode": "GOLD",
+        "groupId": "G1",
+        "openedOn": "@today",
+        "expiresOn": "@today+1461",
+        "creditLimit": 500000,
+        "cashLimit": 100000
+      },
+      "issuerPool": {
+        "poolId": "POOL"
+      }
+    }
+  },
+  "changeAccountStatusRest": {
+    "path": {
+      "accountId": "@pendingAccount"
+    },
+    "template": {
+      "issuerPool": {
+        "poolId": "POOL"
+      },
+      "statusChange": {
+        "target": "ACTIVE"
+      }
+    },
+    "lock": [
+      "statusChange"
+    ]
+  },
+  "openLedgerPositionRest": {
+    "template": {
+      "cardBalance": {
+        "accountId": "@pendingAccount"
+      },
+      "positionOpening": {
+        "openedOn": "@today"
+      }
+    }
+  },
+  "openBillingAccountRest": {
+    "template": {
+      "billingAccount": {
+        "accountId": "@pendingAccount",
+        "productCode": "GOLD",
+        "regimeCode": "US-REGZ",
+        "initialLimit": 500000
+      },
+      "billingTerms": {
+        "productCode": "GOLD"
+      },
+      "bookOpening": {
+        "openedOn": "@today"
+      }
+    }
+  },
+  "openPaymentAccountRest": {
+    "template": {
+      "paymentAccount": {
+        "accountId": "@pendingAccount"
+      },
+      "opening": {
+        "openedOn": "@today"
+      }
+    }
+  },
+  "issueCardRest": {
+    "template": {
+      "card": {
+        "accountId": "@accountId",
+        "holderName": "TEST HOLDER"
+      },
+      "cardIssue": {
+        "bin": 411111,
+        "cardSerial": "@freshint",
+        "issuedOn": "@today"
+      },
+      "cardAccount": {
+        "accountId": "@accountId",
+        "expiresOn": "@today+1461"
+      }
+    },
+    "lock": [
+      "cardIssue",
+      "cardAccount.expiresOn"
+    ]
+  },
+  "activateCardRest": {
+    "path": {
+      "cardNumber": "@issuedCard"
+    },
+    "template": {
+      "activation": {
+        "activatedOn": "@today"
+      }
+    },
+    "lock": [
+      "activation"
+    ]
+  },
+  "reportCardStatusRest": {
+    "path": {
+      "cardNumber": "@spareCard"
+    },
+    "template": {
+      "cardStatusReport": {
+        "target": "LOST"
+      }
+    },
+    "lock": [
+      "cardStatusReport"
+    ]
+  },
+  "assessFeeRest": {
+    "template": {
+      "billingTerms": {
+        "productCode": "GOLD"
+      },
+      "regulatoryLimits": {
+        "regimeCode": "US-REGZ"
+      },
+      "feeIncome": {
+        "bookId": "FEE"
+      },
+      "feeRequest": {
+        "feeType": "ANNUAL",
+        "assessedOn": "@today"
+      }
+    },
+    "lock": [
+      "feeRequest"
+    ]
+  },
+  "authorizeRest": {
+    "path": {
+      "authId": "@fresh:AU"
+    },
+    "template": {
+      "pendingAuthorization": {
+        "accountId": "@accountId",
+        "cardNumber": "@cardNumber",
+        "merchantCategory": "5411",
+        "amount": 40000,
+        "cash": false,
+        "authorizedOn": "@today"
+      },
+      "card": {
+        "cardNumber": "@cardNumber"
+      },
+      "cardAccount": {
+        "accountId": "@accountId"
+      },
+      "cardBalance": {
+        "accountId": "@accountId"
+      },
+      "cardLine": {},
+      "overLimitConsent": {
+        "accountId": "@accountId"
+      }
+    }
+  },
+  "postTransactionRest": {
+    "template": {
+      "cardTransaction": {
+        "txnId": "@fresh:T",
+        "accountId": "@accountId",
+        "cardNumber": "@cardNumber",
+        "typeCode": "01",
+        "categoryCode": "5411",
+        "amount": 15000,
+        "postedOn": "@today",
+        "authId": "@postAuth"
+      },
+      "card": {
+        "cardNumber": "@cardNumber"
+      },
+      "cardAccount": {
+        "accountId": "@accountId"
+      },
+      "cardBalance": {
+        "accountId": "@accountId"
+      },
+      "cardLine": {
+        "accountId": "@accountId"
+      },
+      "billingAccount": {
+        "accountId": "@accountId"
+      },
+      "billingTerms": {
+        "productCode": "GOLD"
+      },
+      "cardAgreement": {
+        "accountId": "@accountId"
+      },
+      "pendingAuthorization": {
+        "authId": "@postAuth"
+      },
+      "networkSettlement": {
+        "networkId": "NET1"
+      },
+      "feeIncome": {
+        "bookId": "FEE"
+      },
+      "regulatoryLimits": {
+        "regimeCode": "US-REGZ"
+      }
+    },
+    "lock": [
+      "cardTransaction.amount",
+      "cardTransaction.postedOn",
+      "regulatoryLimits"
+    ]
+  },
+  "reverseTransactionRest": {
+    "path": {
+      "txnId": "@reverseTxn"
+    }
+  },
+  "captureDailyBalanceRest": {
+    "template": {
+      "cardBalance": {
+        "accountId": "@accountId"
+      },
+      "dailyCapture": {
+        "asOf": "@today"
+      },
+      "dayCapture": {
+        "accountId": "@accountId",
+        "captureId": "@fresh:CAP",
+        "asOf": "@today"
+      }
+    },
+    "lock": [
+      "dailyCapture",
+      "dayCapture"
+    ]
+  },
+  "closeCycleRest": {
+    "template": {
+      "cardBalance": {
+        "accountId": "@closeCycleAccount"
+      },
+      "cardLine": {
+        "accountId": "@closeCycleAccount"
+      },
+      "billingTerms": {
+        "productCode": "GOLD"
+      },
+      "interestIncome": {
+        "bookId": "INT"
+      },
+      "cycleClose": {
+        "statementOn": "@today",
+        "purchases": 30000
+      },
+      "statement": {
+        "accountId": "@closeCycleAccount",
+        "statementId": "@fresh:ST"
+      }
+    },
+    "path": {
+      "accountId": "@closeCycleAccount"
+    },
+    "lock": [
+      "cardBalance",
+      "cardLine",
+      "billingTerms",
+      "interestIncome",
+      "cycleClose",
+      "statement"
+    ]
+  },
+  "openDisputeRest": {
+    "template": {
+      "cardBalance": {
+        "accountId": "@accountId"
+      },
+      "cardLine": {
+        "accountId": "@accountId"
+      },
+      "cardTransaction": {
+        "txnId": "@disputeTxn"
+      },
+      "disputeCase": {
+        "accountId": "@accountId",
+        "disputeId": "@fresh:D#1",
+        "txnId": "@disputeTxn",
+        "disputedAmount": 9000,
+        "kind": "BILLING_ERROR",
+        "segment": "PURCHASE",
+        "noticeReceivedOn": "@today",
+        "statementOn": "@today",
+        "nextStatementOn": "@today+30"
+      },
+      "disputeState": {
+        "disputeId": "@fresh:D#1"
+      },
+      "disputeSuspense": {
+        "suspenseId": "SUSP"
+      },
+      "liabilityTerms": {}
+    },
+    "lock": [
+      "disputeCase"
+    ]
+  },
+  "registerPartyRest": {
+    "template": {
+      "partyRegistration": {
+        "partyId": "@fresh:PTY",
+        "kind": "PERSON",
+        "contactRef": "TEST-CONTACT"
+      }
+    },
+    "lock": [
+      "partyRegistration.kind"
+    ]
+  },
+  "viewPartyRest": {
+    "template": {
+      "partySelection": {
+        "partyId": "@demoParty"
+      }
+    },
+    "path": {
+      "partyId": "@demoParty"
+    },
+    "lock": [
+      "partySelection"
+    ]
+  },
+  "changePartyContactRest": {
+    "template": {
+      "partyContactChange": {
+        "partyId": "@demoParty",
+        "contactRef": "TEST-CONTACT-2"
+      }
+    },
+    "path": {
+      "partyId": "@demoParty"
+    }
+  },
+  "proposeCardOfferRest": {
+    "template": {
+      "offerProposal": {
+        "offerId": "@fresh:OFR",
+        "partyId": "@demoParty",
+        "productCode": "GOLD",
+        "termsRef": "GOLD-DEMO",
+        "offeredOn": "@today",
+        "expiresOn": "@today+30"
+      }
+    },
+    "lock": [
+      "offerProposal"
+    ]
+  },
+  "viewCardOfferRest": {
+    "template": {
+      "offerSelection": {
+        "offerId": "@demoOffer"
+      }
+    },
+    "path": {
+      "offerId": "@demoOffer"
+    },
+    "lock": [
+      "offerSelection"
+    ]
+  },
+  "respondToCardOfferRest": {
+    "template": {
+      "offerReply": {
+        "offerId": "@demoOffer",
+        "decidedOn": "@today",
+        "decision": "ACCEPTED"
+      }
+    },
+    "lock": [
+      "offerReply"
+    ]
+  },
+  "registerEligibilityPolicyRest": {
+    "template": {
+      "policyRegistration": {
+        "policyId": "@fresh:POL",
+        "productCode": "GOLD",
+        "minimumRelationshipMonths": 6
+      }
+    },
+    "lock": [
+      "policyRegistration"
+    ]
+  },
+  "assessCardEligibilityRest": {
+    "template": {
+      "eligibilityRequest": {
+        "assessmentId": "@fresh:ELG",
+        "policyId": "@demoPolicy",
+        "partyId": "@demoParty",
+        "relationshipMonths": 12
+      }
+    },
+    "lock": [
+      "eligibilityRequest"
+    ]
+  },
+  "viewEligibilityAssessmentRest": {
+    "template": {
+      "assessmentSelection": {
+        "assessmentId": "@demoEligibility"
+      }
+    },
+    "path": {
+      "assessmentId": "@demoEligibility"
+    },
+    "lock": [
+      "assessmentSelection"
+    ]
+  },
+  "grantCardAccessRest": {
+    "template": {
+      "cardAccessTerms": {
+        "grantRef": "@fresh:GRANT",
+        "partyId": "@demoParty",
+        "channel": "WEB",
+        "deviceRef": "TEST-BROWSER",
+        "validFrom": "@today",
+        "validThrough": "@today+30"
+      }
+    },
+    "lock": [
+      "cardAccessTerms"
+    ]
+  },
+  "checkCardAccessRest": {
+    "template": {
+      "cardAccessRequest": {
+        "grantRef": "@demoGrant",
+        "partyId": "@demoParty",
+        "channel": "WEB",
+        "deviceRef": "TEST-BROWSER",
+        "requestedOn": "@today"
+      }
+    },
+    "path": {
+      "grantRef": "@demoGrant"
+    },
+    "lock": [
+      "cardAccessRequest"
+    ]
+  },
+  "revokeCardAccessRest": {
+    "template": {
+      "cardAccessLookup": {
+        "grantRef": "@demoRevokeGrant"
+      }
+    },
+    "lock": [
+      "cardAccessLookup"
+    ]
+  },
+  "assessCustomerCreditRest": {
+    "template": {
+      "creditRatingInput": {
+        "assessmentRef": "@fresh:RAT",
+        "partyId": "@demoParty",
+        "assessedOn": "@today",
+        "daysPastDue": 0,
+        "delinquentAtDays": 30
+      }
+    },
+    "lock": [
+      "creditRatingInput.assessedOn",
+      "creditRatingInput.daysPastDue",
+      "creditRatingInput.delinquentAtDays"
+    ]
+  },
+  "evaluatePartyAuthenticationRest": {
+    "template": {
+      "authenticationInput": {
+        "assessmentRef": "@fresh:PA",
+        "partyId": "@demoParty",
+        "channel": "BRANCH",
+        "assessedOn": "@today",
+        "evidenceRef": "TEST-REVIEW",
+        "evidenceMatched": true
+      }
+    },
+    "lock": [
+      "authenticationInput.assessedOn"
+    ]
+  },
+  "registerCardProductRest": {
+    "template": {
+      "cardProduct": {
+        "productCode": "@fresh:PRD",
+        "name": "Demo Gold",
+        "purchaseAprBp": 2000,
+        "cashAprBp": 3000,
+        "graceDays": 25,
+        "defaultCreditLimit": 500000
+      },
+      "productRegistration": {
+        "effectiveFrom": "@today"
+      }
+    },
+    "lock": [
+      "cardProduct.defaultCreditLimit",
+      "cardProduct.purchaseAprBp",
+      "cardProduct.cashAprBp",
+      "cardProduct.graceDays",
+      "productRegistration.effectiveFrom"
+    ]
+  },
+  "priceCardProductRest": {
+    "template": {
+      "pricingRequest": {
+        "segment": "PURCHASE"
+      }
+    },
+    "path": {
+      "productCode": "@revisionProduct"
+    },
+    "lock": [
+      "pricingRequest"
+    ]
+  },
+  "publishProductRevisionRest": {
+    "template": {
+      "productRevision": {
+        "productCode": "@revisionProduct",
+        "revisionNo": "@freshint",
+        "billingTermsCode": "GOLD",
+        "agreementResource": "DEMO-TERMS"
+      },
+      "productRegistration": {
+        "effectiveFrom": "@today"
+      }
+    },
+    "path": {
+      "productCode": "@revisionProduct"
+    },
+    "lock": [
+      "productRevision",
+      "productRegistration"
+    ]
+  },
+  "offerOpeningDisclosureRest": {
+    "template": {
+      "openingDisclosure": {
+        "accountId": "@fresh:DISC",
+        "productCode": "@revisionProduct",
+        "revisionNo": 1
+      },
+      "disclosureDelivery": {
+        "deliveredOn": "@today",
+        "deliveryReference": "TEST-DISCLOSURE"
+      }
+    },
+    "lock": [
+      "openingDisclosure",
+      "disclosureDelivery"
+    ]
+  },
+  "recordCardAgreementRest": {
+    "template": {
+      "cardAgreement": {
+        "accountId": "@agreementToRecord"
+      },
+      "agreementAcceptance": {
+        "acceptedOn": "@today",
+        "acceptanceReference": "TEST-ACCEPTANCE"
+      }
+    },
+    "lock": [
+      "cardAgreement",
+      "agreementAcceptance"
+    ]
+  },
+  "viewCardAgreementRest": {
+    "template": {},
+    "path": {
+      "accountId": "@agreedAccount"
+    }
+  },
+  "scheduleTermsChangeRest": {
+    "template": {
+      "termsChange": {
+        "accountId": "@agreedAccount",
+        "revisionNo": 2,
+        "effectiveOn": "@today+60"
+      },
+      "disclosureDelivery": {
+        "deliveredOn": "@today",
+        "deliveryReference": "TEST-NOTICE"
+      }
+    },
+    "lock": [
+      "termsChange",
+      "disclosureDelivery"
+    ]
+  },
+  "applyTermsChangeRest": {
+    "template": {
+      "termsChange": {
+        "accountId": "@applyTermsAccount",
+        "revisionNo": 2
+      },
+      "agreementDate": {
+        "asOf": "@today+60"
+      }
+    },
+    "path": {
+      "accountId": "@applyTermsAccount"
+    },
+    "lock": [
+      "termsChange",
+      "agreementDate"
+    ]
+  },
+  "rejectTermsChangeRest": {
+    "template": {
+      "termsChange": {
+        "accountId": "@rejectTermsAccount",
+        "revisionNo": 2
+      },
+      "agreementDate": {
+        "asOf": "@today"
+      }
+    },
+    "path": {
+      "accountId": "@rejectTermsAccount"
+    },
+    "lock": [
+      "termsChange",
+      "agreementDate"
+    ]
+  },
+  "evaluateCardFraudRest": {
+    "template": {
+      "fraudScreening": {
+        "evaluationRef": "@fresh:FRD",
+        "authId": "@fraudAuth",
+        "cashThreshold": 50000,
+        "evaluatedOn": "@today"
+      }
+    },
+    "lock": [
+      "fraudScreening"
+    ]
+  },
+  "recordFraudDiagnosisRest": {
+    "template": {
+      "fraudReview": {
+        "evaluationRef": "@fraudToReview",
+        "analystRef": "TEST-ANALYST",
+        "evidenceRef": "TEST-EVIDENCE",
+        "reviewedOn": "@today",
+        "verdict": "CONFIRMED"
+      }
+    },
+    "lock": [
+      "fraudReview"
+    ]
+  },
+  "openFraudCaseRest": {
+    "template": {
+      "fraudCaseOpening": {
+        "evaluationRef": "@fraudToOpen",
+        "openedOn": "@today"
+      }
+    },
+    "lock": [
+      "fraudCaseOpening"
+    ]
+  },
+  "closeFraudCaseRest": {
+    "template": {
+      "fraudCaseClosing": {
+        "evaluationRef": "@fraudToClose",
+        "closedOn": "@today",
+        "action": "CARD_SECURED",
+        "actionRef": "TEST-ACTION"
+      }
+    },
+    "lock": [
+      "fraudCaseClosing"
+    ]
+  },
+  "viewFraudCaseRest": {
+    "template": {},
+    "path": {
+      "evaluationRef": "@fraudToView"
+    }
+  },
+  "expireHoldRest": {
+    "template": {
+      "expiryRun": {
+        "today": "@today+30"
+      },
+      "cardAccount": {
+        "accountId": "@accountId"
+      }
+    },
+    "path": {
+      "authId": "@expireAuth"
+    },
+    "lock": [
+      "expiryRun",
+      "cardAccount"
+    ]
+  },
+  "replaceCardRest": {
+    "template": {
+      "cardReplacement": {
+        "oldCardNumber": "@lostCard"
+      },
+      "card": {
+        "holderName": "TEST HOLDER",
+        "accountId": "@accountId"
+      },
+      "cardAccount": {
+        "accountId": "@accountId"
+      },
+      "cardIssue": {
+        "bin": 411111,
+        "cardSerial": "@freshint",
+        "issuedOn": "@today"
+      }
+    },
+    "path": {
+      "cardNumber": "@lostCard"
+    },
+    "lock": [
+      "cardIssue.bin",
+      "cardIssue.cardSerial",
+      "cardIssue.issuedOn"
+    ]
+  },
+  "setupAutopayRest": {
+    "template": {
+      "autopayInstruction": {
+        "accountId": "@pendingAccount",
+        "fundingAccount": "TEST-CHECKING",
+        "mode": "MINIMUM"
+      },
+      "autopayChange": {
+        "effectiveOn": "@today"
+      }
+    },
+    "lock": [
+      "autopayInstruction",
+      "autopayChange"
+    ]
+  },
+  "cancelAutopayRest": {
+    "template": {
+      "autopayChange": {
+        "effectiveOn": "@today"
+      }
+    },
+    "path": {
+      "accountId": "@autopayToCancel"
+    },
+    "lock": [
+      "autopayChange"
+    ]
+  },
+  "recordAutopayOutcomeRest": {
+    "template": {
+      "autopayOutcome": {
+        "paid": true
+      }
+    },
+    "path": {
+      "accountId": "@autopayOutcomeAccount"
+    },
+    "lock": [
+      "autopayOutcome"
+    ]
+  },
+  "openStandInAllowanceRest": {
+    "template": {
+      "allowanceOpening": {
+        "accountId": "@pendingAccount",
+        "businessDate": "@today",
+        "dailyCap": 50000,
+        "transactionCap": 20000
+      }
+    },
+    "lock": [
+      "allowanceOpening"
+    ]
+  },
+  "authorizeStandInRest": {
+    "template": {
+      "standInRequest": {
+        "authId": "STANDIN-DEMO",
+        "accountId": "@accountId",
+        "cardToken": "@cardNumber",
+        "businessDate": "@seedDate",
+        "amount": 1250,
+        "cash": false,
+        "eligibleCard": true,
+        "issuerAvailability": "UNAVAILABLE"
+      }
+    },
+    "path": {
+      "authId": "STANDIN-DEMO"
+    },
+    "lock": [
+      "standInRequest"
+    ]
+  },
+  "recoverStandInHoldRest": {
+    "template": {
+      "standInRecovery": {
+        "authId": "@recoverStandInAuth",
+        "cardNumber": "@cardNumber",
+        "cardToken": "@cardNumber",
+        "merchantCategory": "5411",
+        "recoveredOn": "@today"
+      }
+    },
+    "path": {
+      "authId": "@recoverStandInAuth"
+    },
+    "lock": [
+      "standInRecovery"
+    ]
+  },
+  "configureBillingTermsRest": {
+    "template": {
+      "billingTerms": {
+        "productCode": "@fresh:TERM",
+        "purchaseAprBp": 2000,
+        "cashAprBp": 3000,
+        "graceDays": 25
+      },
+      "bookOpening": {
+        "openedOn": "@today"
+      },
+      "regulatoryLimits": {
+        "regimeCode": "US-REGZ"
+      }
+    },
+    "lock": [
+      "billingTerms",
+      "bookOpening",
+      "regulatoryLimits"
+    ]
+  },
+  "configureRegulatoryLimitsRest": {
+    "template": {
+      "regulatoryLimits": {
+        "regimeCode": "@fresh:REG",
+        "firstFeeCap": 0,
+        "repeatFeeCap": 0,
+        "minGraceDays": 21,
+        "firstYearFeeCapBp": 2500
+      },
+      "bookOpening": {
+        "openedOn": "@today"
+      }
+    },
+    "lock": [
+      "regulatoryLimits",
+      "bookOpening"
+    ]
+  },
+  "changeCreditLimitRest": {
+    "template": {
+      "limitChange": {
+        "effectiveOn": "@today",
+        "newCreditLimit": 600000,
+        "newCashLimit": 100000
+      },
+      "issuerPool": {
+        "poolId": "POOL"
+      }
+    },
+    "lock": [
+      "limitChange",
+      "issuerPool"
+    ]
+  },
+  "quoteCardholderBillingRest": {
+    "template": {
+      "fxQuote": {
+        "accountId": "@accountId",
+        "transactionCurrency": "EUR",
+        "billingCurrency": "USD",
+        "sourceAmount": 2500,
+        "minorRatePpm": 1100000
+      }
+    },
+    "lock": [
+      "fxQuote.transactionCurrency",
+      "fxQuote.billingCurrency",
+      "fxQuote.minorRatePpm"
+    ]
+  },
+  "recordCreditLimitNoticeRest": {
+    "template": {
+      "creditLimitNotice": {
+        "accountId": "@accountId",
+        "reducedCreditLimit": 450000,
+        "reductionOn": "@today",
+        "deliveryReference": "TEST-LIMIT-NOTICE"
+      },
+      "limitNoticeDelivery": {
+        "deliveredOn": "@today"
+      }
+    },
+    "lock": [
+      "creditLimitNotice",
+      "limitNoticeDelivery"
+    ]
+  },
+  "maintainTransactionTypeRest": {
+    "template": {
+      "typeChange": {
+        "description": "Demo purchase",
+        "changedOn": "@today"
+      }
+    },
+    "path": {
+      "typeCode": "@fresh:TYPE"
+    },
+    "lock": [
+      "typeChange.changedOn"
+    ]
+  },
+  "settleDueDateRest": {
+    "template": {
+      "billingTerms": {
+        "productCode": "GOLD"
+      },
+      "dueDateRun": {
+        "processedOn": "@today+30"
+      },
+      "feeIncome": {
+        "bookId": "FEE"
+      },
+      "regulatoryLimits": {
+        "regimeCode": "US-REGZ"
+      },
+      "statement": {
+        "statementId": "@dueStatement"
+      }
+    },
+    "path": {
+      "accountId": "@settleDueAccount"
+    },
+    "lock": [
+      "billingTerms",
+      "dueDateRun",
+      "feeIncome",
+      "regulatoryLimits",
+      "statement"
+    ]
+  },
+  "planAutopayRest": {
+    "template": {
+      "billingAccount": {
+        "accountId": "@autopayPlanAccount"
+      }
+    },
+    "path": {
+      "accountId": "@autopayPlanAccount"
+    },
+    "lock": [
+      "billingAccount"
+    ]
+  },
+  "openCollectionPlanRest": {
+    "template": {
+      "planTerms": {
+        "agreedOn": "@today+170",
+        "firstDueOn": "@today+200",
+        "installmentAmount": 1000,
+        "installmentCount": 1,
+        "kind": "ARRANGEMENT"
+      }
+    },
+    "path": {
+      "accountId": "@newPlanAccount"
+    },
+    "lock": [
+      "planTerms"
+    ]
+  },
+  "defaultCollectionPlanRest": {
+    "template": {
+      "planReview": {
+        "asOf": "@today+61"
+      }
+    },
+    "path": {
+      "accountId": "@delinquentAccount"
+    },
+    "lock": [
+      "planReview"
+    ]
+  },
+  "planDelinquencyContactRest": {
+    "template": {
+      "ageingRun": {
+        "asOf": "@today+32"
+      }
+    },
+    "path": {
+      "accountId": "@delinquentAccount"
+    },
+    "lock": [
+      "ageingRun"
+    ]
+  },
+  "recordDelinquencyContactRest": {
+    "template": {
+      "delinquencyState": {
+        "accountId": "@delinquentAccount"
+      },
+      "ageingRun": {
+        "asOf": "@today+40"
+      },
+      "contactDelivery": {
+        "deliveredOn": "@today+40",
+        "deliveryReference": "TEST-REMINDER"
+      }
+    },
+    "lock": [
+      "delinquencyState",
+      "ageingRun",
+      "contactDelivery"
+    ]
+  },
+  "openIssuerClaimRest": {
+    "template": {
+      "issuerClaim": {
+        "txnId": "@claimOpenTxn",
+        "accountId": "@claimAccount",
+        "receivedOn": "@today",
+        "billedPrincipal": 5000
+      },
+      "claimEligibility": {
+        "merchantResolutionAttempted": true,
+        "sameState": true
+      },
+      "disputeSuspense": {
+        "suspenseId": "SUSP"
+      }
+    },
+    "lock": [
+      "issuerClaim",
+      "claimEligibility",
+      "disputeSuspense"
+    ]
+  },
+  "openPointsAccountRest": {
+    "template": {
+      "pointsBalance": {
+        "accountId": "@pendingAccount",
+        "productCode": "GOLD"
+      },
+      "poolOpening": {
+        "openedOn": "@today"
+      }
+    },
+    "lock": [
+      "pointsBalance",
+      "poolOpening"
+    ]
+  },
+  "openPointsPoolRest": {
+    "template": {
+      "pointsPool": {
+        "poolId": "@fresh:PP"
+      },
+      "poolOpening": {
+        "openedOn": "@today"
+      }
+    },
+    "lock": [
+      "poolOpening"
+    ]
+  },
+  "openRewardsExpenseRest": {
+    "template": {
+      "rewardsExpense": {
+        "expenseId": "@fresh:EXP"
+      },
+      "poolOpening": {
+        "openedOn": "@today"
+      }
+    },
+    "lock": [
+      "poolOpening"
+    ]
+  },
+  "maintainRewardProgramRest": {
+    "template": {
+      "programChange": {
+        "minorPer100Points": 100,
+        "expiryMonths": 12,
+        "minRedeem": 500,
+        "maintainedBy": "TEST-OPS"
+      }
+    },
+    "path": {
+      "productCode": "GOLD"
+    },
+    "lock": [
+      "programChange"
+    ]
+  },
+  "maintainRewardRuleRest": {
+    "template": {
+      "ruleChange": {
+        "multiplierPct": 200,
+        "maintainedBy": "TEST-OPS"
+      }
+    },
+    "path": {
+      "productCode": "GOLD",
+      "categoryCode": "5411"
+    },
+    "lock": [
+      "ruleChange"
+    ]
+  },
+  "maintainRewardAwardRest": {
+    "template": {
+      "awardTerms": {
+        "pointCost": 600,
+        "enabled": true
+      }
+    },
+    "path": {
+      "productCode": "GOLD",
+      "awardCode": "TEST-BAG"
+    },
+    "lock": [
+      "awardTerms"
+    ]
+  },
+  "awardPointsRest": {
+    "template": {
+      "rewardLot": {
+        "accountId": "@accountId",
+        "txnId": "@fresh:RW",
+        "categoryCode": "5411",
+        "amount": 100000
+      },
+      "earnEvent": {
+        "earnedOn": "@today"
+      },
+      "pointsBalance": {
+        "accountId": "@accountId"
+      },
+      "pointsPool": {
+        "poolId": "POOL"
+      },
+      "rewardProgram": {
+        "productCode": "GOLD"
+      },
+      "rewardRule": {
+        "productCode": "GOLD"
+      }
+    },
+    "lock": [
+      "rewardLot",
+      "earnEvent",
+      "pointsBalance",
+      "pointsPool",
+      "rewardProgram",
+      "rewardRule"
+    ]
+  },
+  "expirePointsRest": {
+    "template": {
+      "pointsExpiry": {
+        "asOf": "@today"
+      },
+      "pointsPool": {
+        "poolId": "POOL"
+      },
+      "rewardLot": {
+        "accountId": "@expirePointsAccount"
+      }
+    },
+    "path": {
+      "accountId": "@expirePointsAccount"
+    },
+    "lock": [
+      "pointsExpiry",
+      "pointsPool",
+      "rewardLot"
+    ]
+  },
+  "reversePointsRest": {
+    "template": {
+      "pointsReversal": {
+        "txnId": "@txnId",
+        "refundAmount": 10000,
+        "reason": "REFUND"
+      },
+      "pointsPool": {
+        "poolId": "POOL"
+      },
+      "rewardLot": {
+        "accountId": "@accountId"
+      }
+    },
+    "lock": [
+      "pointsReversal",
+      "pointsPool",
+      "rewardLot"
+    ]
+  },
+  "redeemPointsRest": {
+    "template": {
+      "rewardRedemption": {
+        "redemptionId": "@fresh:RD",
+        "accountId": "@accountId",
+        "points": 500,
+        "redeemedOn": "@today"
+      },
+      "pointsBalance": {
+        "accountId": "@accountId"
+      },
+      "pointsPool": {
+        "poolId": "POOL"
+      },
+      "rewardProgram": {
+        "productCode": "GOLD"
+      },
+      "rewardsExpense": {
+        "expenseId": "@rewardExpense"
+      },
+      "rewardLot": {
+        "accountId": "@accountId"
+      }
+    },
+    "lock": [
+      "rewardRedemption",
+      "pointsBalance",
+      "pointsPool",
+      "rewardProgram",
+      "rewardsExpense",
+      "rewardLot"
+    ]
+  },
+  "redeemRewardAwardRest": {
+    "template": {
+      "rewardRedemption": {
+        "redemptionId": "@fresh:RA",
+        "accountId": "@cataloguePointsAccount",
+        "awardCode": "TEST-BAG",
+        "redeemedOn": "@today"
+      },
+      "pointsPool": {
+        "poolId": "POOL"
+      },
+      "rewardProgram": {
+        "productCode": "GOLD"
+      }
+    },
+    "lock": [
+      "rewardRedemption",
+      "pointsPool",
+      "rewardProgram"
+    ]
+  },
+  "maintainPostingRuleRest": {
+    "template": {
+      "ruleChange": {
+        "debitCode": "1100",
+        "creditCode": "2100",
+        "description": "Demo card purchase",
+        "maintainedBy": "TEST-OPS"
+      }
+    },
+    "path": {
+      "eventType": "PURCHASE_POSTED"
+    },
+    "lock": [
+      "ruleChange"
+    ]
+  },
+  "bookCardEventRest": {
+    "template": {
+      "glJournal": {
+        "eventId": "@fresh:GL",
+        "eventType": "PURCHASE_POSTED",
+        "amount": 1250,
+        "sourceRef": "TDEMO1"
+      },
+      "bookingDay": {
+        "businessDate": "@glOpenDay"
+      }
+    },
+    "lock": [
+      "bookingDay"
+    ]
+  },
+  "closeGlDayRest": {
+    "template": {
+      "bookingDay": {
+        "businessDate": "@seedDate"
+      }
+    },
+    "lock": [
+      "bookingDay"
+    ]
+  },
+  "reverseCardEventRest": {
+    "template": {
+      "glReversal": {
+        "originalEventId": "@reverseGlEvent"
+      },
+      "glJournal": {
+        "eventId": "@fresh:GLR"
+      },
+      "bookingDay": {
+        "businessDate": "@glOpenDay"
+      }
+    },
+    "lock": [
+      "glReversal",
+      "glJournal",
+      "bookingDay"
+    ]
+  },
+  "ingestPresentmentRest": {
+    "template": {
+      "clearingRecord": {
+        "networkId": "@clearingNetwork",
+        "recordRef": "@fresh:REC",
+        "fileId": "@fresh:CF",
+        "recordType": "PRESENTMENT",
+        "postedOn": "@today",
+        "cardNumber": "@cardNumber",
+        "categoryCode": "5411",
+        "merchantName": "TEST STORE",
+        "amount": 2000
+      },
+      "reversalOf": {
+        "networkId": "@clearingNetwork"
+      },
+      "feeIncome": {
+        "bookId": "FEE"
+      },
+      "regulatoryLimits": {
+        "regimeCode": "US-REGZ"
+      }
+    },
+    "lock": [
+      "clearingRecord",
+      "reversalOf",
+      "feeIncome",
+      "regulatoryLimits"
+    ]
+  },
+  "verifyClearingFileRest": {
+    "template": {
+      "fileControl": {
+        "networkId": "@clearingNetwork",
+        "fileId": "CLEAR-FILE",
+        "expectedCount": 1,
+        "expectedGross": 5000
+      }
+    },
+    "lock": [
+      "fileControl"
+    ]
+  },
+  "viewClearingFileSummaryRest": {
+    "template": {
+      "fileQuery": {
+        "fileId": "CLEAR-FILE"
+      }
+    },
+    "lock": [
+      "fileQuery"
+    ]
+  },
+  "verifySettlementFileRest": {
+    "template": {
+      "fileControl": {
+        "networkId": "@clearingNetwork",
+        "fileId": "SETTLE-FILE",
+        "expectedCount": 1,
+        "expectedPaid": 1000,
+        "expectedReceived": 0
+      }
+    },
+    "lock": [
+      "fileControl"
+    ]
+  },
+  "reconcileSettlementGlRest": {
+    "template": {
+      "settlementGlCheck": {
+        "glCode": "2199",
+        "networkId": "@glNetwork"
+      }
+    },
+    "path": {
+      "glCode": "2199"
+    },
+    "lock": [
+      "settlementGlCheck"
+    ]
+  },
+  "reconcileNetworkRest": {
+    "template": {
+      "networkSettlement": {
+        "networkId": "@clearingNetwork"
+      }
+    },
+    "path": {
+      "networkId": "@clearingNetwork"
+    },
+    "lock": [
+      "networkSettlement"
+    ]
+  },
+  "settleWithNetworkRest": {
+    "template": {
+      "settlementRecord": {
+        "settlementId": "@fresh:SET",
+        "fileId": "@fresh:SF",
+        "networkId": "@clearingNetwork",
+        "direction": "PAY_NETWORK",
+        "amount": 1000
+      },
+      "networkSettlement": {
+        "networkId": "@clearingNetwork"
+      },
+      "issuerFunding": {
+        "fundId": "@issuerFund"
+      }
+    },
+    "path": {
+      "networkId": "@clearingNetwork"
+    },
+    "lock": [
+      "settlementRecord",
+      "networkSettlement",
+      "issuerFunding"
+    ]
+  },
+  "sweepPaymentClearingRest": {
+    "template": {
+      "sweepRecord": {
+        "sweepId": "@fresh:SWEEP",
+        "amount": 500,
+        "clearingId": "@sweepClearingId",
+        "fundId": "@issuerFund"
+      },
+      "paymentClearing": {
+        "clearingId": "@sweepClearingId"
+      },
+      "issuerFunding": {
+        "fundId": "@issuerFund"
+      }
+    },
+    "lock": [
+      "sweepRecord",
+      "paymentClearing",
+      "issuerFunding"
+    ]
+  },
+  "placeWithAgencyRest": {
+    "template": {
+      "delinquencyState": {
+        "accountId": "@newPlanAccount"
+      },
+      "agencyAssignment": {
+        "agencyId": "TEST-AGENCY",
+        "placedOn": "@today+170"
+      }
+    },
+    "lock": [
+      "delinquencyState",
+      "agencyAssignment"
+    ]
+  },
+  "reviewPenaltyAprRest": {
+    "template": {
+      "penaltyReviewRun": {
+        "reviewedOn": "@today+370",
+        "justified": true,
+        "evaluationReference": "TEST-APR-REVIEW"
+      }
+    },
+    "path": {
+      "accountId": "@newPlanAccount"
+    },
+    "lock": [
+      "penaltyReviewRun"
+    ]
+  },
+  "planPenaltyReviewRest": {
+    "template": {
+      "penaltyReviewRun": {
+        "reviewedOn": "@today+370"
+      }
+    },
+    "path": {
+      "accountId": "@newPlanAccount"
+    },
+    "lock": [
+      "penaltyReviewRun"
+    ]
+  },
+  "openChargeOffLossRest": {
+    "template": {
+      "chargeOffLoss": {
+        "lossId": "@fresh:LOSS"
+      },
+      "lossOpening": {
+        "openedOn": "@today"
+      }
+    },
+    "lock": [
+      "chargeOffLoss",
+      "lossOpening"
+    ]
+  },
+  "chargeOffRest": {
+    "template": {
+      "chargeOffLoss": {
+        "lossId": "LOSS-DEMO"
+      },
+      "chargeOffRun": {
+        "chargedOffOn": "@today+220"
+      },
+      "issuerPool": {
+        "poolId": "POOL"
+      }
+    },
+    "path": {
+      "accountId": "@chargeOffAccount"
+    },
+    "lock": [
+      "chargeOffLoss",
+      "chargeOffRun",
+      "issuerPool"
+    ]
+  },
+  "recoverAfterChargeOffRest": {
+    "template": {
+      "chargeOffLoss": {
+        "lossId": "LOSS-DEMO"
+      },
+      "recoveryRequest": {
+        "amount": 1500,
+        "receivedOn": "@today+221"
+      }
+    },
+    "path": {
+      "accountId": "@recoveryAccount"
+    },
+    "lock": [
+      "chargeOffLoss",
+      "recoveryRequest"
+    ]
+  },
+  "sweepRecoveredCashRest": {
+    "template": {
+      "sweepRecord": {
+        "sweepId": "@fresh:SW",
+        "amount": 500,
+        "fundId": "@issuerFund",
+        "lossId": "LOSS-DEMO"
+      }
+    },
+    "lock": [
+      "sweepRecord"
+    ]
+  },
+  "recordPlanInstallmentRest": {
+    "template": {
+      "delinquencyState": {
+        "accountId": "@installmentAccount"
+      },
+      "collectionPlan": {
+        "accountId": "@installmentAccount"
+      },
+      "payment": {
+        "paymentId": "@installmentPayment"
+      },
+      "planReview": {
+        "asOf": "@today+60"
+      }
+    },
+    "lock": [
+      "delinquencyState",
+      "collectionPlan",
+      "payment",
+      "planReview"
+    ]
+  },
+  "reageAccountRest": {
+    "template": {
+      "reageRun": {
+        "asOf": "@today+120",
+        "settledInstallments": 3
+      }
+    },
+    "path": {
+      "accountId": "@reageAccount"
+    },
+    "lock": [
+      "reageRun"
+    ]
+  },
+  "resolveDisputeRest": {
+    "template": {
+      "disputeCase": {
+        "disputeId": "@resolveDisputeId"
+      },
+      "disputeState": {
+        "disputeId": "@resolveDisputeId"
+      },
+      "disputeSuspense": {
+        "suspenseId": "SUSP"
+      },
+      "interestIncome": {
+        "bookId": "INT"
+      },
+      "feeIncome": {
+        "bookId": "FEE"
+      },
+      "resolution": {
+        "resolvedOn": "@today",
+        "creditedAmount": 7000,
+        "aprBps": 0
+      }
+    },
+    "lock": [
+      "disputeCase",
+      "disputeState",
+      "disputeSuspense",
+      "interestIncome",
+      "feeIncome",
+      "resolution"
+    ]
+  },
+  "raiseChargebackRest": {
+    "template": {
+      "chargebackFiling": {
+        "networkCaseId": "TEST-NETWORK-CASE"
+      }
+    },
+    "lock": [
+      "chargebackFiling"
+    ]
+  },
+  "settleChargebackWithNetworkRest": {
+    "template": {
+      "recoveryRecord": {
+        "amount": 2000,
+        "kind": "RECOVERED",
+        "networkId": "@clearingNetwork",
+        "recoveryId": "@fresh:REC",
+        "suspenseId": "SUSP"
+      },
+      "disputeSuspense": {
+        "suspenseId": "SUSP"
+      },
+      "networkSettlement": {
+        "networkId": "@clearingNetwork"
+      }
+    },
+    "path": {
+      "networkId": "@clearingNetwork"
+    },
+    "lock": [
+      "recoveryRecord",
+      "disputeSuspense",
+      "networkSettlement"
+    ]
+  },
+  "resolveIssuerClaimRest": {
+    "template": {
+      "claimReview": {
+        "decidedOn": "@today"
+      },
+      "claimFinding": {
+        "decision": "DENIED",
+        "evidenceReference": "TEST-EVIDENCE",
+        "explanationDeliveredOn": "@today",
+        "deliveryReference": "TEST-FINDING"
+      },
+      "disputeSuspense": {
+        "suspenseId": "SUSP"
+      }
+    },
+    "path": {
+      "txnId": "@resolveClaimTxn"
+    },
+    "lock": [
+      "claimReview",
+      "claimFinding",
+      "disputeSuspense"
+    ]
+  },
+  "assessOverdraftInterestRest": {
+    "template": {
+      "overdraftCycle": {
+        "accountId": "@accountId",
+        "through": "2027-02-28",
+        "annualRateBp": 1800,
+        "bookId": "INT"
+      },
+      "dailyFundingBalances": [
+        {
+          "balanceDate": "2027-02-01",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-02",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-03",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-04",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-05",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-06",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-07",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-08",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-09",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-10",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-11",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-12",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-13",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-14",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-15",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-16",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-17",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-18",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-19",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-20",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-21",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-22",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-23",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-24",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-25",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-26",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-27",
+          "closingBalance": -10000
+        },
+        {
+          "balanceDate": "2027-02-28",
+          "closingBalance": -10000
+        }
+      ]
+    },
+    "path": {
+      "accountId": "@accountId",
+      "through": "2027-02-28"
+    },
+    "lock": [
+      "overdraftCycle",
+      "dailyFundingBalances"
+    ]
+  },
+  "configureNonReceivingDayRest": {
+    "template": {
+      "calendarEntry": {
+        "reason": "Issuer holiday, mail not received"
+      },
+      "nonReceivingDay": {
+        "day": "@today+3",
+        "reason": "Issuer holiday",
+        "regimeCode": "US-REGZ"
+      },
+      "regulatoryLimits": {
+        "regimeCode": "US-REGZ"
+      }
+    }
+  }
+}

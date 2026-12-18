@@ -1,0 +1,18 @@
+BIAN 14.0 semantic API definitions
+
+The generated OpenAPI YAML files are modified from bian-official/public,
+commit b58bf4c2c300dd018afc084e9bb24b7adaaa3500, under the Apache License 2.0.
+https://github.com/bian-official/public/tree/b58bf4c2c300dd018afc084e9bb24b7adaaa3500
+
+The build selects the service domains in the sandbox's coverage, points
+the server URL at /bian, and adds coverage summaries, operation metadata
+and 501 responses, plus query parameters exposed by the sandbox adapters.
+The upstream license accompanies the distribution.
+
+Swagger UI 5.31.0 is distributed under the Apache License 2.0.
+Its license and notice accompany the distribution.
+https://github.com/swagger-api/swagger-ui/tree/v5.31.0
+
+Ajv 8.17.1 is distributed under the MIT License.
+Its license accompanies the distribution.
+https://github.com/ajv-validator/ajv/tree/v8.17.1

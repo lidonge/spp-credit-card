@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Credit-card sandbox | BIAN 14.0 API coverage</title>
+  <link rel="stylesheet" href="swagger-ui.css">
+  <link rel="stylesheet" href="swagger-plugins.css">
+  <style>
+    #seed-records:not([hidden]) { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem 1rem; }
+    #seed-records dd { margin: 0; overflow-wrap: anywhere; }
+    #seed-requests details { margin-top: .5rem; }
+  </style>
+</head>
+<body>
+  <header style="max-width: 1440px; margin: auto; padding: 1rem 20px; font-family: sans-serif">
+    <h1>Credit-card sandbox</h1>
+    <p>This sandbox implements BIAN 14.0 semantic API shapes for 126 operations; coverage is published below.
+      Use synthetic data when trying an operation.</p>
+    <p><a href="conformance.html">Latest conformance report</a> · <a href="operations.csv">Operation coverage (CSV)</a> · <a href="NOTICE">Attribution</a></p>
+    <h2>Synthetic test records</h2>
+    <p id="seed-status" role="status">Loading examples…</p>
+    <dl id="seed-records" hidden></dl>
+    <details id="seed-examples" hidden>
+      <summary>Request examples for all implemented operations</summary>
+      <p>Copy the path values, query values and JSON body into Swagger’s Try it out form.
+        Requests that write data may change these records. Reload after a reset to see the current IDs.</p>
+      <label>Service domain <select id="seed-domain"></select></label>
+      <div id="seed-requests"></div>
+      <p><a href="seed-examples.json">Download request examples (JSON)</a></p>
+    </details>
+  </header>
+  <main id="swagger-ui"></main>
+  <script src="swagger-ui-bundle.js"></script>
+  <script src="swagger-ui-standalone-preset.js"></script>
+  <script src="ajv7.min.js"></script>
+  <script src="response-validation.js"></script>
+  <script src="swagger-initializer.js"></script>
+  <script src="seed-examples.js"></script>
+  <script src="fill-plugin.js" data-bian data-turnstile-sitekey=""></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+app.jar
+app.pid
+app.log*
+openapi.json
+cloudflare-realip.conf
+fill-fixtures.json
+/runtime/
+/build/
+/.venv/
+/__pycache__/
+.env
+.env.*
