@@ -31,7 +31,10 @@ Enum RejectionCode {
     ANNUAL_FEE_ALREADY_CHARGED,
     FIRST_YEAR_CAP_ABOVE_REGZ,
     FIRST_YEAR_DATE_REQUIRED,
-    FEE_BEFORE_ACCOUNT_OPENED
+    FEE_BEFORE_ACCOUNT_OPENED,
+    DUE_DAY_INVALID,
+    NON_RECEIVING_DAY_EXISTS,
+    NON_RECEIVING_DAY_REQUIRED
 }
 
 Enum PenaltyStatus { NONE, NOTICE_SENT, ACTIVE }
@@ -43,6 +46,8 @@ const int DAILY_RATE_DIVISOR = 3650000;
 const int YEAR_CYCLES = 12;
 const String US_REGZ = "US-REGZ";
 const int REGZ_FIRST_YEAR_CAP_BP = 2500;
+const int SATURDAY = 6;
+const int DUE_WINDOW_DAYS = 14;
 
 // Positions of other domains, played in the APP from their owners (one quantum
 // store): the balance buckets of cardledger.CardBalance (money space) and the
@@ -143,7 +148,9 @@ Entity BillingTerms {
     business("Balance transfers are eligible for the paid-in-full grace rule") boolean transferGrace;
     business("Promotional principal is eligible for the paid-in-full grace rule") boolean promoGrace;
     business("Purchases accrue interest immediately") boolean purchaseNoGrace;
-    business("Days between statement date and payment due date") int graceDays;
+    business("Days between statement date and payment due date; with dueDayOfMonth, the least days") int graceDays;
+    business("Day of the month of the payment due date, 1 to 31, 0 for statement date plus grace days; a short month uses its last day, Reg Z 1026.7(b)(11)(i)(A)") int dueDayOfMonth;
+    business("The issuer does not receive or accept mailed payments on Saturdays and Sundays, Reg Z 1026.10(d)") boolean mailClosedOnWeekends;
     business("Least interest charged when any interest is due, minor units, 0 for none") long minInterest;
     business("Smallest minimum payment, minor units") long minPaymentFloor;
     business("Share in the minimum payment, basis points, 100 is 1 percent") int minPaymentPctBp;
@@ -222,7 +229,8 @@ Entity Statement {
     int cycleNo;
     business("Statement closing date, Reg Z 1026.7(b)(10)") Date statementOn;
     business("Days in the billing cycle, Reg Z 1026.7(b)(10)") int daysInCycle;
-    business("Payment due date, Reg Z 1026.7(b)(11)") Date dueOn;
+    business("Payment due date as disclosed, Reg Z 1026.7(b)(11)") Date dueOn;
+    business("Last day a payment is timely: the due date, or the next day the issuer receives payments when the due date is not one, Reg Z 1026.10(d); null on older statements") Date timelyOn;
     business("Previous balance, Reg Z 1026.7(b)(1)") long previousBalance;
     business("Purchases in the cycle, Reg Z 1026.7(b)(2)") long purchases;
     long cashAdvances;
@@ -275,6 +283,17 @@ Contract CycleClose {
 
 Contract DailyCapture {
     business("Day the balances belong to") Date asOf;
+}
+
+Contract CalendarEntry {
+    business("Why the issuer does not receive payments that day, for the operator") String reason;
+}
+
+Contract DueCalendar {
+    business("Regime whose non-receiving days apply") String regimeCode;
+    business("Due date before the non-receiving days are applied") Date nominalOn;
+    business("First day of the calendar window read for the due date") Date fromOn;
+    business("Last day of the calendar window read for the due date") Date toOn;
 }
 
 Contract DueDateRun {
@@ -332,6 +351,7 @@ atomic check checkTermsAgainstLimits(BillingTerms, RegulatoryLimits) {
     require(billingTerms.promoAprBp >= 0 && billingTerms.promoAprBp <= BASIS_POINT_DIVISOR, RejectionCode.APR_OUT_OF_RANGE);
     require(billingTerms.penaltyAprBp >= 0 && billingTerms.penaltyAprBp <= BASIS_POINT_DIVISOR, RejectionCode.APR_OUT_OF_RANGE);
     require(billingTerms.graceDays >= regulatoryLimits.minGraceDays, RejectionCode.GRACE_BELOW_MINIMUM);
+    require(billingTerms.dueDayOfMonth >= 0 && billingTerms.dueDayOfMonth <= 31, RejectionCode.DUE_DAY_INVALID);
     require(billingTerms.minInterest >= 0 && billingTerms.minPaymentFloor >= 0 && billingTerms.minPaymentPctBp >= 0, RejectionCode.FEE_NEGATIVE);
     require(billingTerms.annualFee >= 0 && billingTerms.cashFeeBp >= 0 && billingTerms.cashFeeMin >= 0 && billingTerms.transferFeeBp >= 0
             && billingTerms.foreignFeeBp >= 0, RejectionCode.FEE_NEGATIVE);
@@ -355,6 +375,61 @@ atomic check checkFirstYearCap(RegulatoryLimits) {
         require(regulatoryLimits.firstYearFeeCapBp >= 0 && regulatoryLimits.firstYearFeeCapBp <= REGZ_FIRST_YEAR_CAP_BP,
             RejectionCode.FIRST_YEAR_CAP_ABOVE_REGZ);
     }
+}
+
+// Days on which the issuer does not receive or accept mailed payments, besides the weekend rule of the terms
+// (a holiday, a closure). Configured by the operator per regime; insert-only.
+Entity NonReceivingDay {
+    business("Regime the day belongs to, for example US-REGZ") String regimeCode;
+    business("A day on which payments are not received or accepted by mail") Date day;
+    String reason;
+}
+
+atomic check checkNonReceivingDayRequired(NonReceivingDay) {
+    require(nonReceivingDay.regimeCode != BLANK && nonReceivingDay.day != null, RejectionCode.NON_RECEIVING_DAY_REQUIRED);
+}
+
+atomic check checkNonReceivingDayAbsent(NonReceivingDay) {
+    require(!nonReceivingDay, RejectionCode.NON_RECEIVING_DAY_EXISTS);
+}
+
+atomic calculate stampNonReceivingDay(NonReceivingDay, CalendarEntry) {
+    nonReceivingDay.reason = calendarEntry.reason;
+}
+
+atomic query nonReceivingDaysIn(DueCalendar, NonReceivingDay[]);
+
+// Due date: the same day of the month when the terms name one (the first such day at least graceDays after the
+// statement date, a short month taking its last day), otherwise statement date plus grace days. The disclosed
+// date is this one (comment 7(b)(11)-9). The window read from the calendar covers a run of closed days.
+atomic calculate prepareDueCalendar(BillingAccount, BillingTerms, CycleClose, DueCalendar) {
+    Date earliest = cycleClose.statementOn + billingTerms.graceDays days;
+    dueCalendar.regimeCode = billingAccount.regimeCode;
+    dueCalendar.nominalOn = earliest;
+    if (billingTerms.dueDayOfMonth > 0) {
+        Date month = earliest.monthStart;
+        int offset = min(billingTerms.dueDayOfMonth, month.daysInMonth) - 1;
+        dueCalendar.nominalOn = month + offset days;
+        if (dueCalendar.nominalOn < earliest) {
+            month = month + 1 month;
+            offset = min(billingTerms.dueDayOfMonth, month.daysInMonth) - 1;
+            dueCalendar.nominalOn = month + offset days;
+        }
+    }
+    dueCalendar.fromOn = dueCalendar.nominalOn;
+    dueCalendar.toOn = dueCalendar.nominalOn + DUE_WINDOW_DAYS days;
+}
+
+// A payment due on a day the issuer does not receive payments is timely when received the next day it does
+// (Reg Z 1026.10(d)); weekends by the terms, other days from the calendar.
+atomic calculate setDueDates(Statement, BillingTerms, DueCalendar, NonReceivingDay[]) {
+    statement.dueOn = dueCalendar.nominalOn;
+    Date timely = dueCalendar.nominalOn;
+    while (timely < dueCalendar.toOn
+        && ((billingTerms.mailClosedOnWeekends && timely.dayOfWeek >= SATURDAY) || nonReceivingDays[day == timely].length > 0)) {
+        timely = timely + 1 day;
+    }
+    statement.timelyOn = timely;
 }
 
 atomic calculate stampLimits(RegulatoryLimits, BookOpening) {
@@ -528,7 +603,6 @@ atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleCl
     statement.cycleNo = billingAccount.cycleNo;
     statement.statementOn = cycleClose.statementOn;
     statement.daysInCycle = billingAccount.days;
-    statement.dueOn = cycleClose.statementOn + billingTerms.graceDays days;
     statement.previousBalance = billingAccount.lastStatementBalance;
     statement.purchases = cycleClose.purchases;
     statement.cashAdvances = cycleClose.cashAdvances;
@@ -553,7 +627,7 @@ atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleCl
 
 atomic calculate rollCycle(BillingAccount, Statement) {
     billingAccount.lastStatementId = statement.statementId;
-    billingAccount.lastDueOn = statement.dueOn;
+    billingAccount.lastDueOn = statement.timelyOn;
     billingAccount.lastStatementOn = statement.statementOn;
     billingAccount.lastStatementBalance = statement.newBalance;
     billingAccount.lastMinimumDue = statement.minimumDue;
@@ -733,7 +807,8 @@ atomic query lockBillingAccount(BillingAccount);
 
 atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
     require(statement.accountId == billingAccount.accountId && statement.statementId == billingAccount.lastStatementId, RejectionCode.STATEMENT_MISMATCH);
-    require(dueDateRun.processedOn >= statement.dueOn, RejectionCode.DUE_DATE_NOT_REACHED);
+    Date timely = statement.timelyOn != null ? statement.timelyOn : statement.dueOn;
+    require(dueDateRun.processedOn >= timely, RejectionCode.DUE_DATE_NOT_REACHED);
 }
 
 // Evaluated at the due date from the payments received since the statement: paid
@@ -786,6 +861,18 @@ Scenario configureRegulatoryLimits(RegulatoryLimits, BookOpening) {
     stampLimits;
     transaction {
         insertRegulatoryLimits;
+    }
+}
+
+Scenario configureNonReceivingDay(NonReceivingDay, RegulatoryLimits, CalendarEntry) {
+    checkNonReceivingDayRequired;
+    findRegulatoryLimits;
+    identify(regulatoryLimits);
+    findNonReceivingDay;
+    checkNonReceivingDayAbsent;
+    stampNonReceivingDay;
+    transaction {
+        insertNonReceivingDay;
     }
 }
 
@@ -844,7 +931,7 @@ Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCaptu
 }
 
 Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
-        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets) {
+        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[]) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;
@@ -866,6 +953,9 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
     computeMinimumPayment;
     checkActivityReconciles;
     buildStatement;
+    prepareDueCalendar;
+    nonReceivingDaysIn;
+    setDueDates;
     rollCycle;
     captureBuckets;
     transaction {

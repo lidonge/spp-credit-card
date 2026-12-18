@@ -1,0 +1,412 @@
+domain cardbilling;
+application cardplatform;
+
+// Payment due dates: same day each month (Reg Z 1026.7(b)(11)(i)(A), comment 7(b)(11)-6) and a due date on a day the
+// issuer does not receive payments (1026.10(d), comment 7(b)(11)-9). Synthetic data, minor units. The disclosed
+// due date (dueOn) stays the legal one; timelyOn is the last day a payment is not late. 2027 calendar: 2027-01-30 is a
+// Saturday, 2027-01-18 a Monday (a holiday in the calendar below), 2027-05-29 a Saturday, 2027-05-31 a Monday holiday.
+
+fixture dueBooks {
+    fake cardproduct.findCardAgreement returns {}
+    fake cardauth.findOverLimitConsent returns {}
+    fake cardaccount.findCardAccount returns {}
+    fake carddelinquency.findDelinquencyState returns {}
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; effectiveFrom = "2026-01-01" };
+    given BillingTerms "PLAIN" {
+        productCode = "PLAIN"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25; 
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingTerms "WEEKEND" {
+        productCode = "WEEKEND"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25; mailClosedOnWeekends = true;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingTerms "DAY15" {
+        productCode = "DAY15"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 21; dueDayOfMonth = 15;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingTerms "DAY31" {
+        productCode = "DAY31"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 21; dueDayOfMonth = 31; mailClosedOnWeekends = true;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingTerms "DAY30" {
+        productCode = "DAY30"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 21; dueDayOfMonth = 30;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wMS0xOA" { regimeCode = "US-REGZ"; day = "2027-01-18"; reason = "Holiday" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNS0zMQ" { regimeCode = "US-REGZ"; day = "2027-05-31"; reason = "Holiday" };
+    given InterestIncome "INT" { bookId = "INT"; openedOn = "2026-01-01" };
+    given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-01-01" };
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 0; held = 0; used = 0 }
+    given CardLine "A1" { accountId = "A1" };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; openedOn = "2026-01-01"; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedPurchase = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+}
+
+// ---- the due date and the last timely day ----
+
+// 2026-12-31 + 25 days is Monday 2027-01-25; no weekend rule and no calendar entry.
+test "A due date on a weekday is also the last timely day (statement date plus grace days)" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "PLAIN"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAIN" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-01-25";
+    expect Statement "S-A1-2".timelyOn == "2027-01-25";
+    expect BillingAccount "A1".lastDueOn == "2027-01-25";
+}
+
+// The existing behaviour: the terms set no weekend closure.
+test "Without a weekend rule a Saturday due date stays the last timely day" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "PLAIN"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAIN" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-01-05"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-01-30";
+    expect Statement "S-A1-2".timelyOn == "2027-01-30";
+    expect BillingAccount "A1".lastDueOn == "2027-01-30";
+}
+
+// Saturday 2027-01-30 is disclosed as the due date; mail is not received on the weekend, so Monday 2027-02-01 is the last timely day.
+test "A Saturday due date is timely through the next Monday" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-01-05"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-01-30";
+    expect Statement "S-A1-2".timelyOn == "2027-02-01";
+    expect BillingAccount "A1".lastDueOn == "2027-02-01";
+}
+
+// Monday 2027-01-18 is in the calendar: Tuesday 2027-01-19 is the last timely day.
+test "A holiday due date is timely through the next day payments are received" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-24"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-01-18";
+    expect Statement "S-A1-2".timelyOn == "2027-01-19";
+    expect BillingAccount "A1".lastDueOn == "2027-01-19";
+}
+
+// Saturday and Sunday are closed by the terms, Monday 2027-05-31 by the calendar: Tuesday 2027-06-01.
+test "A Saturday due date before a Monday holiday is timely through Tuesday" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-05-04"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-05-29";
+    expect Statement "S-A1-2".timelyOn == "2027-06-01";
+    expect BillingAccount "A1".lastDueOn == "2027-06-01";
+}
+
+// ---- the same day each month ----
+
+// Earliest 2027-01-10 + 21 days = 2027-01-31; the 15th of January is too early, so 2027-02-15 (a Monday, no weekend rule).
+test "The due day of the month is the first such day at least the grace days after the statement date" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "DAY15"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY15" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-01-10"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-02-15";
+    expect Statement "S-A1-2".timelyOn == "2027-02-15";
+    expect BillingAccount "A1".lastDueOn == "2027-02-15";
+}
+
+// Earliest 2027-02-26; February 2027 has 28 days, so the due date is 2027-02-28, a Sunday: with the weekend rule the last timely day is Monday 2027-03-01.
+test "A due day of the 31st falls on the last day of a short month" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "DAY31"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY31" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-02-05"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-02-28";
+    expect Statement "S-A1-2".timelyOn == "2027-03-01";
+    expect BillingAccount "A1".lastDueOn == "2027-03-01";
+}
+
+// Earliest 2028-02-22; February 2028 has 29 days.
+test "A due day of the 30th falls on the 29th of a leap February" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "DAY30"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY30" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2028-02-01"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2028-02-29";
+    expect Statement "S-A1-2".timelyOn == "2028-02-29";
+    expect BillingAccount "A1".lastDueOn == "2028-02-29";
+}
+
+// Earliest 2027-01-31 is itself the 31st (a Sunday): the last timely day is Monday 2027-02-01.
+test "The due day stays the same numerical day in the next statement" scenario closeCycle {
+    use dueBooks;
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "DAY31"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY31" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-01-10"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-01-31";
+    expect Statement "S-A1-2".timelyOn == "2027-02-01";
+    expect BillingAccount "A1".lastDueOn == "2027-02-01";
+}
+
+// ---- the due date run: no late fee for a payment received on the last timely day ----
+// The payment side (cardpayment) marks a receipt credited after billingAccount.lastDueOn as paidAfterDue; the cases below
+// pass the result for the Saturday 2027-01-30 due date (timely through Monday 2027-02-01).
+
+test "A run on the Saturday due date is too early when Monday is the last timely day" scenario settleDueDate {
+    use dueBooks;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 0; paidAfterDue = 0 }
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
+        lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+    };
+    given Statement "S-A1-2" {
+        statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
+        previousBalance = 0; purchases = 20000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
+        interestPurchase = 0; interestCash = 0; interestTransfer = 0; interestTopUp = 0; interestTotal = 0; feesCharged = 0;
+        newBalance = 20000; minimumDue = 2500; aprPurchaseBp = 2000; aprCashBp = 3000; aprTransferBp = 1000;
+        adbPurchase = 0; adbCash = 0; adbTransfer = 0; graceApplied = false; lateFeeIfLate = 3000; ytdInterest = 0; ytdFees = 0
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
+        dueDateRun = { processedOn = "2027-01-30" }
+    }
+    expect rejected DUE_DATE_NOT_REACHED;
+}
+
+test "A run on Sunday is still too early" scenario settleDueDate {
+    use dueBooks;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 0; paidAfterDue = 0 }
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
+        lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+    };
+    given Statement "S-A1-2" {
+        statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
+        previousBalance = 0; purchases = 20000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
+        interestPurchase = 0; interestCash = 0; interestTransfer = 0; interestTopUp = 0; interestTotal = 0; feesCharged = 0;
+        newBalance = 20000; minimumDue = 2500; aprPurchaseBp = 2000; aprCashBp = 3000; aprTransferBp = 1000;
+        adbPurchase = 0; adbCash = 0; adbTransfer = 0; graceApplied = false; lateFeeIfLate = 3000; ytdInterest = 0; ytdFees = 0
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
+        dueDateRun = { processedOn = "2027-01-31" }
+    }
+    expect rejected DUE_DATE_NOT_REACHED;
+}
+
+test "A minimum payment received on the Monday after a Saturday due date gets no late fee" scenario settleDueDate {
+    use dueBooks;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 2500; paidAfterDue = 0 }
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
+        lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+    };
+    given Statement "S-A1-2" {
+        statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
+        previousBalance = 0; purchases = 20000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
+        interestPurchase = 0; interestCash = 0; interestTransfer = 0; interestTopUp = 0; interestTotal = 0; feesCharged = 0;
+        newBalance = 20000; minimumDue = 2500; aprPurchaseBp = 2000; aprCashBp = 3000; aprTransferBp = 1000;
+        adbPurchase = 0; adbCash = 0; adbTransfer = 0; graceApplied = false; lateFeeIfLate = 3000; ytdInterest = 0; ytdFees = 0
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
+        dueDateRun = { processedOn = "2027-02-01" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    expect BillingAccount "A1".lastLateCycle == 0;
+}
+
+test "A minimum payment received on the Tuesday after a Saturday due date is late" scenario settleDueDate {
+    use dueBooks;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 2500; paidAfterDue = 2500 }
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
+        lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+    };
+    given Statement "S-A1-2" {
+        statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
+        previousBalance = 0; purchases = 20000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
+        interestPurchase = 0; interestCash = 0; interestTransfer = 0; interestTopUp = 0; interestTotal = 0; feesCharged = 0;
+        newBalance = 20000; minimumDue = 2500; aprPurchaseBp = 2000; aprCashBp = 3000; aprTransferBp = 1000;
+        adbPurchase = 0; adbCash = 0; adbTransfer = 0; graceApplied = false; lateFeeIfLate = 3000; ytdInterest = 0; ytdFees = 0
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
+        dueDateRun = { processedOn = "2027-02-02" }
+    }
+    // Late fee = min(configured 3000, safe harbour 3200, minimum due 2500) = 2500.
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 2500;
+    expect BillingAccount "A1".lastLateCycle == 3;
+}
+
+test "An older statement without a last timely day uses its due date" scenario settleDueDate {
+    use dueBooks;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 0; paidAfterDue = 0 }
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
+        lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-01-25"; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+    };
+    given Statement "S-A1-2" {
+        statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-25";
+        previousBalance = 0; purchases = 20000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0;
+        interestPurchase = 0; interestCash = 0; interestTransfer = 0; interestTopUp = 0; interestTotal = 0; feesCharged = 0;
+        newBalance = 20000; minimumDue = 2500; aprPurchaseBp = 2000; aprCashBp = 3000; aprTransferBp = 1000;
+        adbPurchase = 0; adbCash = 0; adbTransfer = 0; graceApplied = false; lateFeeIfLate = 3000; ytdInterest = 0; ytdFees = 0
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S-A1-2" };
+        dueDateRun = { processedOn = "2027-01-25" }
+    }
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 2500;
+}
+
+// ---- calendar and terms configuration ----
+
+test "A non-receiving day is added once per regime" scenario configureNonReceivingDay {
+    use dueBooks;
+    request {
+        nonReceivingDay = { regimeCode = "US-REGZ"; day = "2027-07-05" }; regulatoryLimits = { regimeCode = "US-REGZ" };
+        calendarEntry = { reason = "Holiday observed" }
+    }
+    expect accepted;
+    request {
+        nonReceivingDay = { regimeCode = "US-REGZ"; day = "2027-07-05" }; regulatoryLimits = { regimeCode = "US-REGZ" };
+        calendarEntry = { reason = "Again" }
+    }
+    expect rejected NON_RECEIVING_DAY_EXISTS;
+}
+
+test "A non-receiving day needs a date" scenario configureNonReceivingDay {
+    use dueBooks;
+    request {
+        nonReceivingDay = { regimeCode = "US-REGZ" }; regulatoryLimits = { regimeCode = "US-REGZ" };
+        calendarEntry = { reason = "x" }
+    }
+    expect rejected NON_RECEIVING_DAY_REQUIRED;
+}
+
+test "A due day of the month above 31 is rejected, 1 to 31 accepted" scenario configureBillingTerms {
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; effectiveFrom = "2026-01-01" };
+    request {
+        regulatoryLimits = { regimeCode = "US-REGZ" };
+        billingTerms = {
+            productCode = "BAD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 21; dueDayOfMonth = 32;
+            minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+            lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 0; returnedFeeRepeat = 0; overLimitFee = 0; annualFee = 0; cashFeeBp = 0; cashFeeMin = 0; transferFeeBp = 0; foreignFeeBp = 0
+        };
+        bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect rejected DUE_DAY_INVALID;
+    request {
+        regulatoryLimits = { regimeCode = "US-REGZ" };
+        billingTerms = {
+            productCode = "OK"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000; graceDays = 21; dueDayOfMonth = 31; mailClosedOnWeekends = true;
+            minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+            lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 0; returnedFeeRepeat = 0; overLimitFee = 0; annualFee = 0; cashFeeBp = 0; cashFeeMin = 0; transferFeeBp = 0; foreignFeeBp = 0
+        };
+        bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    expect BillingTerms "OK".dueDayOfMonth == 31;
+}

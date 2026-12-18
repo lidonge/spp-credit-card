@@ -97,3 +97,41 @@ that owes no fee never looks up the limits, so the check applies only where a li
 Tests: spp/tests/cardbilling.spptest (US-REGZ account with a 400.00 initial limit against OTHER, another-regime account keeps
 its cap, regime required at opening), spp/tests/cardposting.spptest (posting path). Existing test fixtures gained `regimeCode`.
 Demo data only; this is not a statement of regulatory compliance.
+
+## D6 payment due date: same day each month and the non-receiving-day calendar
+
+Reg Z 1026.7(b)(11)(i)(A) requires the due date shown on each statement to be the same day of the month for each billing cycle
+(comment 7(b)(11)-6: the same numerical date, or the last day of the month). 1026.10(d) forbids treating a payment received on
+the next business day as late for any purpose when the issuer does not receive or accept mailed payments on the due date, and
+comment 7(b)(11)-9 says the statement still discloses the legal due date, not the later date. Before, `dueOn` was always the statement
+date plus `graceDays`, and the late-fee decision cut off at that day.
+
+Model:
+* `BillingTerms.dueDayOfMonth` (1 to 31, 0 keeps statement date plus `graceDays`). The due date is the first such day at least
+  `graceDays` after the statement date; a month shorter than the day takes its last day (the 31st gives 28 February). The 21-day
+  minimum of 1026.5(b)(2)(ii)(A) is still checked on `graceDays`. The value is validated (`DUE_DAY_INVALID`).
+* `BillingTerms.mailClosedOnWeekends` and the new entity `NonReceivingDay` (regime and date, configured through
+  `configureNonReceivingDay`) say on which days the issuer does not receive payments. The calendar is operator data: it has no
+  holiday rules of its own, a day is simply listed.
+* `Statement.dueOn` stays the disclosed due date. New `Statement.timelyOn` is the last day a payment is not late: `dueOn`, or the
+  next day that is neither a weekend closure nor a calendar entry. `closeCycle` computes both (`prepareDueCalendar`,
+  `setDueDates`); `BillingAccount.lastDueOn` now carries `timelyOn`, so `cardpayment` marks a receipt credited after it as
+  `paidAfterDue` without a change, and `settleDueDate` refuses a run before `timelyOn` (`DUE_DATE_NOT_REACHED`). A statement
+  stored before this change has no `timelyOn` and is read with its `dueOn`.
+
+Simplifications, not compliance claims:
+* The weekend rule defaults to off so that existing terms behave as before; a configuration that models mail must set it.
+* The calendar is read over a 14-day window after the due date; a longer run of closed days stops at the window end.
+* The cut-off hour is the one already modelled in `cardpayment` (receipt through 5 p.m. counts that day, 1026.10(b)(2)(ii));
+  nothing new for the hour. Payments by methods other than mail are not separated (1026.10(d)(2) lets an issuer that accepts
+  them on the due date skip the rule; here the calendar is the issuer's statement of when it accepts payments).
+* `carddelinquency` still ages from `dueOn`, the disclosed date. A payment received on the last timely day is not late for the
+  fee or the grace period, but the delinquency counter and the notices still count from the disclosed due date.
+* Only the due date is changed; the minimum-payment warning (1026.7(b)(12)) is separate work. A transitional cycle after a
+  change of due day (comment 7(b)(11)-7) is not modelled; the due day is a term of the product.
+
+Tests: spp/tests/cardduedate.spptest (weekday, Saturday, holiday, weekend plus holiday, same day each month, 31st in
+February, leap February, run before and on the last timely day, late on the Tuesday, older statement, calendar and terms
+configuration), spp/tests/cardpayment.spptest (receipt on the last timely day and the day after). Synthetic data; this is not a
+statement of regulatory compliance.
+
