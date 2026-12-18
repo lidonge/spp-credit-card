@@ -35,9 +35,34 @@ reported, so a lost or stolen card was final. With replacement (P3) the old numb
 exists (`replaceCard` does it atomically; `reportCardStatus` now also accepts the target REPLACED, from ISSUED, ACTIVE, BLOCKED, LOST or STOLEN, too). A lost or
 stolen card still cannot be blocked or reported again. Decided on 2026-12-10. Tests: spp/tests/carddevice.spptest.
 
-## D3 first-year fee cap covers only the annual fee
+## D3 first-year fee cap covers the annual fee and the transaction fees
 
-Reg Z 1026.52(a) caps fees the consumer must pay as a condition of opening the account at 25 percent of the initial limit
-in the first year. Penalty fees, over-limit and transaction fees (cash advance, balance transfer, foreign) are excluded by
-the rule itself, so only the annual fee counts toward `BillingAccount.firstYearFees`. The first year is the first twelve
-billing cycles. Tests: spp/tests/cardbilling.spptest.
+Reg Z 1026.52(a)(1) caps the fees a consumer must pay as a condition of opening the account at 25 percent of the initial
+limit in the first year after opening; under the Official Interpretation 52(a)(2)-1 the annual fee and the fees for
+transactions the consumer is required to pay (cash advance, balance transfer, foreign transaction) count toward it, while
+late payment, over-the-limit and returned-payment fees are outside it (52(a)(2)(ii)). The platform follows this:
+`BillingAccount.firstYearFees` accumulates the annual, balance transfer, cash advance and foreign transaction fees charged
+in the first year; penalty fees never count.
+
+* The first year is measured from `BillingAccount.openedOn` (set by `openBillingAccount` from `bookOpening.openedOn`): from
+  the opening date up to, not including, its first anniversary. A fee dated on the anniversary is outside the cap and does
+  not count toward it. An account without an opening date is treated as outside the first year.
+* A fee above the room left (initial limit times `firstYearFeeCapBp`, less `firstYearFees`) is reduced to the room and the
+  excess is waived, down to zero; a zero fee is rejected by `assessFee` (`NO_FEE_DUE`) or simply not booked on the posting path.
+* The cash advance fee and the foreign transaction fee of one posting are capped in that order: the cash fee takes the room
+  first, the foreign fee gets what is left. Both are computed before the transaction (`cardbilling.capPostingFees`), on
+  `postTransaction` and `ingestPresentment`, which then need a `regulatoryLimits` participant (looked up only when a posting
+  fee is due).
+* No fee reversal exists in the platform, so a refund of a capped fee does not give room back. The read-only
+  `quoteCardholderBilling` shows the foreign fee before the cap.
+
+Tests: spp/tests/cardbilling.spptest (annual and balance transfer, partial room, anniversary day), spp/tests/cardposting.spptest
+(cash advance cap and anniversary, cash plus foreign fee), spp/tests/cardclearing.spptest (clearing posting).
+
+## D4 late fee amounts have no platform default
+
+The safe-harbour late fee amounts of Reg Z 1026.52(b)(1)(ii) are not fixed in the S++ sources: `RegulatoryLimits.firstFeeCap` and
+`repeatFeeCap`, and the product terms `BillingTerms.lateFeeFirst` and `lateFeeRepeat` (also the returned-payment and over-limit fees),
+are configuration with no default, so an unset value is 0 and no late fee is charged. A configuration sets them explicitly; the test
+fixtures do (for example 3200 and 4300 as caps). After the 2025-04-15 vacatur of the 2024 late fee rule the current safe-harbour
+amounts are not verified here, so a demo or sandbox configuration should set late fees to 0 unless the issuer supplies a verified figure.

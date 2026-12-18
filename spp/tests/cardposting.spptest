@@ -23,6 +23,7 @@ fixture fundedAccount {
     }
     expect accepted;
     given CardLine "A1" { accountId = "A1"; available = 50000; }
+    given RegulatoryLimits "US" { regimeCode = "US"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500; effectiveFrom = "2026-11-01" }
     given BillingTerms "GOLD" {
         productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3650; transferAprBp = 1000; promoAprBp = 500;
         graceDays = 25; transferGrace = true; promoGrace = true;
@@ -218,14 +219,14 @@ test "A standalone cash posting charges the percentage or minimum fee with its p
     request {
         cardTransaction = { txnId = "CASH1"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
             amount = 20000; postedOn = "2026-11-01" };
-        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect accepted;
     expect BillingAccount "A1".cycleFees == 600;
     request {
         cardTransaction = { txnId = "CASH2"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
             amount = 5000; postedOn = "2026-11-01" };
-        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect accepted;
     expect CardBalance "A1".cycleCash == 25000;
@@ -236,4 +237,59 @@ test "A standalone cash posting charges the percentage or minimum fee with its p
     expect BillingAccount "A1".ytdFees == 1100;
     expect FeeIncome "FEES".total == -1100;
     expect NetworkSettlement "NET1".position == -25000;
+}
+
+// Reg Z 1026.52(a): the account opened 2026-11-01 with limit 500.00, so the first-year cap is 125.00 for the cash
+// advance fee and the foreign transaction fee together.
+test "Cash advance fees stop at the first-year cap and resume on the anniversary" scenario postTransaction {
+    use fundedAccount;
+    given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "CASH-TERMS" };
+    given BillingTerms "CASH-TERMS" { productCode = "CASH-TERMS"; cashFeeBp = 0; cashFeeMin = 12000; foreignFeeBp = 0 };
+    request {
+        cardTransaction = { txnId = "C1"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 12000;
+    expect BillingAccount "A1".firstYearFees == 12000;
+    request {
+        cardTransaction = { txnId = "C2"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2026-11-03" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    // 125.00 cap: only 5.00 room left, the rest of the fee is waived
+    expect accepted;
+    expect CardBalance "A1".fees == 12500;
+    expect BillingAccount "A1".firstYearFees == 12500;
+    request {
+        cardTransaction = { txnId = "C3"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2027-10-31" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    // the day before the anniversary: cap exhausted, no fee
+    expect accepted;
+    expect CardBalance "A1".fees == 12500;
+    request {
+        cardTransaction = { txnId = "C4"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2027-11-01" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    // the anniversary: the full fee, outside the cap
+    expect accepted;
+    expect CardBalance "A1".fees == 24500;
+    expect BillingAccount "A1".firstYearFees == 12500;
+}
+
+test "A foreign cash advance takes the cash fee first and the foreign fee from the room left" scenario postTransaction {
+    use fundedAccount;
+    given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "FX-TERMS" };
+    given BillingTerms "FX-TERMS" { productCode = "FX-TERMS"; cashFeeBp = 0; cashFeeMin = 12000; foreignFeeBp = 1000 };
+    request {
+        cardTransaction = { txnId = "F1"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 10000; postedOn = "2026-11-02" };
+        fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1000000 };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    // cash fee 12000, foreign fee 1000, room 12500: the foreign fee is cut to 500
+    expect accepted;
+    expect reply.fxQuote.foreignFee == 500;
+    expect CardBalance "A1".fees == 12500;
+    expect FeeIncome "FEES".total == -12500;
+    expect BillingAccount "A1".firstYearFees == 12500;
 }
