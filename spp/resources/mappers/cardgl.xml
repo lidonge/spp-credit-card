@@ -50,6 +50,42 @@
     ) accounts
   </select>
 
+  <!-- Opening, debits, credits and closing balance per GL account for the month #{bookingDay.period} (YYYYMM).
+       Days of the month are YYYYMM01 to YYYYMM31; accounts with activity up to the month end are listed. -->
+  <select id="periodBalance" resultType="result">
+    select glCode,
+           sum(opening) as openingBalance,
+           sum(debitAmount) as debitTotal,
+           sum(creditAmount) as creditTotal,
+           sum(opening) + sum(debitAmount) - sum(creditAmount) as closingBalance
+    from (
+      select debitCode as glCode,
+             case when businessDay &lt; #{bookingDay.period} * 100 + 1 then amount else 0 end as opening,
+             case when businessDay &gt;= #{bookingDay.period} * 100 + 1 then amount else 0 end as debitAmount,
+             0 as creditAmount
+        from GL_JOURNAL where businessDay &lt;= #{bookingDay.period} * 100 + 31
+      union all
+      select creditCode as glCode,
+             case when businessDay &lt; #{bookingDay.period} * 100 + 1 then 0 - amount else 0 end as opening,
+             0 as debitAmount,
+             case when businessDay &gt;= #{bookingDay.period} * 100 + 1 then amount else 0 end as creditAmount
+        from GL_JOURNAL where businessDay &lt;= #{bookingDay.period} * 100 + 31
+    ) legs
+    group by glCode
+    order by glCode
+  </select>
+
+  <!-- Business days of the month with journal entries, and how many of them have no day close. -->
+  <select id="periodDays" resultType="result">
+    select count(*) as dayCount,
+           coalesce(sum(case when c.businessDay is null then 1 else 0 end), 0) as unclosedCount
+    from (
+      select distinct businessDay from GL_JOURNAL
+      where businessDay &gt;= #{bookingDay.period} * 100 + 1 and businessDay &lt;= #{bookingDay.period} * 100 + 31
+    ) d
+    left join GL_DAY_CLOSE c on c.businessDay = d.businessDay
+  </select>
+
   <select id="currentTrialBalance" resultType="result">
     select glCode, sum(debitAmount) - sum(creditAmount) as balance
     from (

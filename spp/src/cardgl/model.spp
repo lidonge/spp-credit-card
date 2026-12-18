@@ -8,12 +8,21 @@ domain cardgl;
 // event-to-account mapping idea of Apache Fineract's accounting module (Apache-2.0, pin de0e825),
 // re-expressed here.
 //
-// Read side: the daily summary, the trial balance and the balancing check are query services
-// mapped to SQL in APP (resources/mappers/cardgl.xml).
+// Read side: the daily summary, the trial balance, the period balances and the balancing check are
+// query services mapped to SQL in APP (resources/mappers/cardgl.xml).
+//
+// Period-end close: a GL period is a calendar month (YYYYMM). closeGlPeriod needs every business day of
+// the month that has journal entries to be closed (closeGlDay) and the month to balance; after that
+// bookCardEvent and reverseCardEvent REJECT any entry dated in the month (GL_PERIOD_CLOSED). Nothing is
+// rolled forward to the open period: the posting date is a business fact, so the source system re-submits
+// with a date in an open period if that is what the business wants. reopenGlPeriod is the only way back; it
+// needs a reason and a user, and every close and reopen is kept in the append-only GlPeriodAudit.
 
 const String REVERSAL_EVENT = "JOURNAL_REVERSED";
 
 Enum GlKind { ASSET, LIABILITY, INCOME, EXPENSE }
+
+Enum PeriodStatus { CLOSED, REOPENED }
 
 Enum RejectionCode {
     GL_CODE_REQUIRED,
@@ -28,6 +37,12 @@ Enum RejectionCode {
     RULE_NOT_FOUND,
     ACCOUNT_NOT_FOUND,
     PERIOD_CLOSED,
+    GL_PERIOD_CLOSED,
+    DAYS_NOT_CLOSED,
+    PERIOD_NOT_BALANCED,
+    PERIOD_NOT_CLOSED,
+    REASON_REQUIRED,
+    ACTOR_REQUIRED,
     NO_ACTIVITY,
     DAY_NOT_BALANCED,
     BOOK_NOT_BALANCED,
@@ -77,6 +92,24 @@ Entity GlDayClose {
     business("Sum of all credits of the day") long totalCredit;
 }
 
+Entity GlPeriodClose {
+    business("Accounting period as YYYYMM") long period;
+    business("CLOSED blocks postings dated in the period; REOPENED allows them again until the next close") PeriodStatus status;
+    business("Number of closes and reopens so far, the entry number in the audit trail") long eventCount;
+    business("Accounts with a balance or movement at the end of the period") long accountCount;
+    business("Sum of all debits of the period") long totalDebit;
+    business("Sum of all credits of the period") long totalCredit;
+    business("Sum of all closing balances, zero when the book balances") long closingTotal;
+}
+
+Entity GlPeriodAudit {
+    business("Accounting period as YYYYMM") long period;
+    business("Position in the period's trail, 1 for the first close") long entryNo;
+    business("CLOSED or REOPENED") PeriodStatus event;
+    business("Reason given for a reopen") String reason;
+    business("User who closed or reopened") String actor;
+}
+
 Entity GlDailyBalance short glDailyBalance, glDailyBalances {
     business("Business day as YYYYMMDD") long businessDay;
     String glCode;
@@ -98,6 +131,25 @@ Contract RuleChange {
 Contract BookingDay {
     business("Business date") Date businessDate;
     business("The same day as YYYYMMDD") long businessDay;
+    business("The accounting period of the day as YYYYMM") long period;
+}
+
+Contract PeriodChange {
+    business("Why the period is reopened") String reason;
+    business("User closing or reopening the period") String changedBy;
+}
+
+Contract PeriodDays {
+    business("Business days of the period with journal entries") long dayCount;
+    business("Of those, days not yet closed") long unclosedCount;
+}
+
+Contract PeriodLine short periodLine, periodLines {
+    String glCode;
+    business("Debits minus credits before the period") long openingBalance;
+    business("Debits of the period") long debitTotal;
+    business("Credits of the period") long creditTotal;
+    business("Opening plus debits minus credits") long closingBalance;
 }
 
 Contract TrialLine short trialLine, trialLines {
@@ -120,13 +172,21 @@ atomic query currentTrialLines(TrialLine[]);
 
 atomic query trialBalanceTotal(BookingDay, TrialTotal);
 
+atomic query periodBalanceLines(BookingDay, PeriodLine[]);
+
+atomic query countPeriodDays(BookingDay, PeriodDays);
+
+atomic query findPeriodAudit(BookingDay, GlPeriodAudit[]);
+
 atomic calculate computeDay(BookingDay) {
     bookingDay.businessDay = bookingDay.businessDate.year * 10000 + bookingDay.businessDate.month * 100
         + bookingDay.businessDate.day;
+    bookingDay.period = bookingDay.businessDate.year * 100 + bookingDay.businessDate.month;
 }
 
 take GlJournal as PostingRule { String eventType = eventType; }
 take BookingDay as GlDayClose { long businessDay = businessDay; }
+take BookingDay as GlPeriodClose { long period = period; }
 
 atomic calculate stampJournalDay(GlJournal, BookingDay, GlDayClose) {
     glJournal.businessDay = bookingDay.businessDay;
@@ -174,6 +234,10 @@ atomic check checkDayOpen(GlDayClose) {
     require(!glDayClose, RejectionCode.PERIOD_CLOSED);
 }
 
+atomic check checkPeriodOpen(GlPeriodClose) {
+    require(glPeriodClose.status != PeriodStatus.CLOSED, RejectionCode.GL_PERIOD_CLOSED);
+}
+
 atomic calculate applyRule(GlJournal, PostingRule) {
     glJournal.debitCode = postingRule.debitCode;
     glJournal.creditCode = postingRule.creditCode;
@@ -202,6 +266,59 @@ atomic calculate totalDay(GlDayClose, GlDailyBalance[]) {
 
 atomic check checkDayBalanced(GlDayClose) {
     require(glDayClose.totalDebit == glDayClose.totalCredit, RejectionCode.DAY_NOT_BALANCED);
+}
+
+atomic check checkPeriodChange(PeriodChange) {
+    require(periodChange.changedBy != BLANK, RejectionCode.ACTOR_REQUIRED);
+}
+
+atomic check checkReopenReason(PeriodChange) {
+    require(periodChange.reason != BLANK, RejectionCode.REASON_REQUIRED);
+}
+
+atomic check checkPeriodHasActivity(PeriodDays) {
+    require(periodDays.dayCount > 0, RejectionCode.NO_ACTIVITY);
+}
+
+atomic check checkPeriodDaysClosed(PeriodDays) {
+    require(periodDays.unclosedCount == 0, RejectionCode.DAYS_NOT_CLOSED);
+}
+
+atomic calculate totalPeriod(GlPeriodClose, PeriodLine[]) {
+    glPeriodClose.totalDebit = periodLines.debitTotal.sum;
+    glPeriodClose.totalCredit = periodLines.creditTotal.sum;
+    glPeriodClose.closingTotal = periodLines.closingBalance.sum;
+    glPeriodClose.accountCount = periodLines.length;
+}
+
+atomic check checkPeriodBalanced(GlPeriodClose) {
+    require(glPeriodClose.totalDebit == glPeriodClose.totalCredit && glPeriodClose.closingTotal == 0,
+        RejectionCode.PERIOD_NOT_BALANCED);
+}
+
+// Close and reopen both advance the event count; the audit row takes that count as its sequence.
+atomic calculate markPeriodClosed(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
+    glPeriodClose.period = bookingDay.period;
+    glPeriodClose.status = PeriodStatus.CLOSED;
+    glPeriodClose.eventCount += 1;
+    glPeriodAudit.period = bookingDay.period;
+    glPeriodAudit.entryNo = glPeriodClose.eventCount;
+    glPeriodAudit.event = PeriodStatus.CLOSED;
+    glPeriodAudit.actor = periodChange.changedBy;
+}
+
+atomic check checkPeriodClosed(GlPeriodClose) {
+    require(glPeriodClose.status == PeriodStatus.CLOSED, RejectionCode.PERIOD_NOT_CLOSED);
+}
+
+atomic calculate markPeriodReopened(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
+    glPeriodClose.status = PeriodStatus.REOPENED;
+    glPeriodClose.eventCount += 1;
+    glPeriodAudit.period = bookingDay.period;
+    glPeriodAudit.entryNo = glPeriodClose.eventCount;
+    glPeriodAudit.event = PeriodStatus.REOPENED;
+    glPeriodAudit.reason = periodChange.reason;
+    glPeriodAudit.actor = periodChange.changedBy;
 }
 
 atomic check checkBookBalanced(TrialTotal) {
@@ -254,13 +371,15 @@ Scenario maintainPostingRule(PostingRule, RuleChange) {
     }
 }
 
-Scenario bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlAccount[]) {
+Scenario bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlPeriodClose, GlAccount[]) {
     checkEventId;
     checkEvent;
     computeDay;
     stampJournalDay;
     findGlJournal;
     checkEventAbsent;
+    findGlPeriodClose by bookingDay;
+    checkPeriodOpen;
     findGlDayClose;
     checkDayOpen;
     findPostingRule by glJournal;
@@ -303,4 +422,57 @@ readonly Scenario verifyGlBalanced(BookingDay, TrialTotal, TrialLine[], GlAccoun
     findAllGlAccounts;
     checkAccountsInSync;
     trialBalanceLines;
+}
+
+Scenario closeGlPeriod(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange, PeriodDays, PeriodLine[]) {
+    computeDay;
+    checkPeriodChange;
+    findGlPeriodClose by bookingDay;
+    checkPeriodOpen;
+    countPeriodDays;
+    checkPeriodHasActivity;
+    checkPeriodDaysClosed;
+    periodBalanceLines;
+    totalPeriod;
+    checkPeriodBalanced;
+    markPeriodClosed;
+    if (!glPeriodClose) {
+        transaction {
+            insertGlPeriodClose;
+            insertGlPeriodAudit;
+        }
+    } else {
+        transaction {
+            updateGlPeriodClose;
+            insertGlPeriodAudit;
+        }
+    }
+}
+
+Scenario reopenGlPeriod(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
+    computeDay;
+    checkPeriodChange;
+    checkReopenReason;
+    findGlPeriodClose by bookingDay;
+    identify(glPeriodClose);
+    checkPeriodClosed;
+    markPeriodReopened;
+    transaction {
+        updateGlPeriodClose;
+        insertGlPeriodAudit;
+    }
+}
+
+// Opening, movement and closing balance per account for the month of the date; the period's close
+// record (status, totals) comes with it when the period has ever been closed.
+readonly Scenario viewPeriodBalances(BookingDay, GlPeriodClose, PeriodLine[]) {
+    computeDay;
+    findGlPeriodClose by bookingDay;
+    periodBalanceLines;
+}
+
+// The audit trail of the period, oldest entry first.
+readonly Scenario viewPeriodAudit(BookingDay, GlPeriodAudit[]) {
+    computeDay;
+    findPeriodAudit;
 }

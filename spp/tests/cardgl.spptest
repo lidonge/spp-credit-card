@@ -270,3 +270,176 @@ test "Chargeback recovery and write-off leave the book balanced and in step with
     expect GlAccount "5100".balance == 4000;
     expect GlAccount "1100".balance == -10000;
 }
+
+// Period-end close. Two days in December 2026 (10th busyDay, 11th a fee) and one in January 2027.
+fixture twoDays {
+    use busyDay;
+    request bookCardEvent { glJournal = { eventId = "E6"; eventType = "FEE_CHARGED"; amount = 500; sourceRef = "F2" }; bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+}
+
+test "A period closes only when every business day with entries is closed" scenario closeGlPeriod {
+    use twoDays;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect rejected DAYS_NOT_CLOSED;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect rejected DAYS_NOT_CLOSED;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    expect GlPeriodClose "202612".status == CLOSED;
+    expect GlPeriodClose "202612".totalDebit == 37595;
+    expect GlPeriodClose "202612".totalCredit == 37595;
+    expect GlPeriodClose "202612".closingTotal == 0;
+    expect GlPeriodClose "202612".accountCount == 6;
+    expect GlPeriodClose "202612".eventCount == 1;
+}
+
+test "A period without entries or without a user cannot be closed" scenario closeGlPeriod {
+    use busyDay;
+    request { bookingDay = { businessDate = "2027-01-15" }; periodChange = { changedBy = "ops" } }
+    expect rejected NO_ACTIVITY;
+    request { bookingDay = { businessDate = "2026-12-15" } }
+    expect rejected ACTOR_REQUIRED;
+}
+
+test "A closed period cannot be closed again and takes no postings in any of its dates" scenario closeGlPeriod {
+    use twoDays;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-01" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect rejected GL_PERIOD_CLOSED;
+    // a day of the period that had no entries and is not closed itself
+    request bookCardEvent { glJournal = { eventId = "E9"; eventType = "FEE_CHARGED"; amount = 100 }; bookingDay = { businessDate = "2026-12-20" } }
+    expect rejected GL_PERIOD_CLOSED;
+    request reverseCardEvent {
+        glJournal = { eventId = "R1" }; glReversal = { originalEventId = "E1" };
+        bookingDay = { businessDate = "2026-12-28" }
+    }
+    expect rejected GL_PERIOD_CLOSED;
+    // the next month is open
+    request bookCardEvent { glJournal = { eventId = "E10"; eventType = "FEE_CHARGED"; amount = 100 }; bookingDay = { businessDate = "2027-01-02" } }
+    expect accepted;
+}
+
+test "Period balances give opening, movement and closing per account" scenario viewPeriodBalances {
+    use twoDays;
+    request bookCardEvent { glJournal = { eventId = "J1"; eventType = "FEE_CHARGED"; amount = 700; sourceRef = "F3" }; bookingDay = { businessDate = "2027-01-05" } }
+    expect accepted;
+    request bookCardEvent { glJournal = { eventId = "J2"; eventType = "PAYMENT_RECEIVED"; amount = 300; sourceRef = "P2" }; bookingDay = { businessDate = "2027-01-06" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2027-01-20" } }
+    // January: 1100 opens at -4905 + 500 = -4405 (December 1100: debits 16095 + 500, credits 21000), debit 700, credit 300, closes -4005
+    expect accepted;
+    expect reply.periodLines.size == 6;
+    expect reply.periodLines[0].glCode == "1100";
+    expect reply.periodLines[0].openingBalance == -4405;
+    expect reply.periodLines[0].debitTotal == 700;
+    expect reply.periodLines[0].creditTotal == 300;
+    expect reply.periodLines[0].closingBalance == -4005;
+    // 1300 payment clearing: opening 20000, debit 300
+    expect reply.periodLines[1].openingBalance == 20000;
+    expect reply.periodLines[1].closingBalance == 20300;
+    request { bookingDay = { businessDate = "2026-12-05" } }
+    // December from nothing: opening 0 everywhere, 1100 closes -4405
+    expect accepted;
+    expect reply.periodLines.size == 6;
+    expect reply.periodLines[0].openingBalance == 0;
+    expect reply.periodLines[0].debitTotal == 16595;
+    expect reply.periodLines[0].creditTotal == 21000;
+    expect reply.periodLines[0].closingBalance == -4405;
+}
+
+test "A closed period shows its status with the balances" scenario viewPeriodBalances {
+    use twoDays;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+    request closeGlPeriod { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" } }
+    expect accepted;
+    expect reply.glPeriodClose.status == CLOSED;
+    expect reply.periodLines.size == 6;
+}
+
+test "Reopening needs a reason and a user and only works on a closed period" scenario reopenGlPeriod {
+    use twoDays;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { reason = "late fee"; changedBy = "ops" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+    request closeGlPeriod { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect rejected REASON_REQUIRED;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { reason = "late fee" } }
+    expect rejected ACTOR_REQUIRED;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { reason = "late fee"; changedBy = "ops" } }
+    expect accepted;
+    expect GlPeriodClose "202612".status == REOPENED;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { reason = "again"; changedBy = "ops" } }
+    expect rejected PERIOD_NOT_CLOSED;
+}
+
+test "A reopened period takes postings again and closes again after its new day is closed" scenario reopenGlPeriod {
+    use twoDays;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+    request closeGlPeriod { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { reason = "late fee"; changedBy = "controller" } }
+    expect accepted;
+    request viewPeriodAudit { bookingDay = { businessDate = "2026-12-31" } }
+    expect accepted;
+    expect reply.glPeriodAudits.size == 2;
+    request bookCardEvent { glJournal = { eventId = "E20"; eventType = "FEE_CHARGED"; amount = 900; sourceRef = "F9" }; bookingDay = { businessDate = "2026-12-29" } }
+    expect accepted;
+    // the closed days stay closed, the new day must be closed before the period closes again
+    request closeGlPeriod { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect rejected DAYS_NOT_CLOSED;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-29" } }
+    expect accepted;
+    request closeGlPeriod { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    expect GlPeriodClose "202612".status == CLOSED;
+    expect GlPeriodClose "202612".eventCount == 3;
+    expect GlPeriodClose "202612".totalDebit == 38495;
+}
+
+test "Every close and reopen is kept in the audit trail" scenario reopenGlPeriod {
+    use twoDays;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-10" } }
+    expect accepted;
+    request closeGlDay { bookingDay = { businessDate = "2026-12-11" } }
+    expect accepted;
+    request closeGlPeriod { bookingDay = { businessDate = "2026-12-31" }; periodChange = { changedBy = "ops" } }
+    expect accepted;
+    request { bookingDay = { businessDate = "2026-12-31" }; periodChange = { reason = "late fee"; changedBy = "controller" } }
+    expect accepted;
+    request viewPeriodAudit { bookingDay = { businessDate = "2026-12-01" } }
+    expect accepted;
+    expect reply.glPeriodAudits.size == 2;
+    expect reply.glPeriodAudits[0].entryNo == 1;
+    expect reply.glPeriodAudits[0].event == CLOSED;
+    expect reply.glPeriodAudits[0].actor == "ops";
+    expect reply.glPeriodAudits[1].entryNo == 2;
+    expect reply.glPeriodAudits[1].event == REOPENED;
+    expect reply.glPeriodAudits[1].reason == "late fee";
+    expect reply.glPeriodAudits[1].actor == "controller";
+    request viewPeriodAudit { bookingDay = { businessDate = "2027-01-01" } }
+    expect accepted;
+    expect reply.glPeriodAudits.size == 0;
+}
