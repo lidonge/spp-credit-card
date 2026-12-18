@@ -52,7 +52,7 @@ transfer between two domains is a local transfer.
 | cardoffer | `proposeCardOffer`, `respondToCardOffer`, `viewCardOffer` (Scenario) | Customer Offer / CR / Initiate, record response, Retrieve | SD |
 | cardeligibility | `registerEligibilityPolicy`, `assessCardEligibility`, `viewEligibilityAssessment` (Scenario) | Customer Product and Service Eligibility / CR and Eligibility Check / configure issuer policy, Evaluate, Retrieve | SD |
 | cardaccount | `openCardAccount` (Scenario) | Credit Card / CR / Initiate | LR, SD |
-| cardaccount | `viewCardAccount`, `updateCardAccount` (Scenario) | Credit Card / CR / Retrieve, Update | CD COACTVWC, COACTUPC, COACCT01 |
+| cardaccount | `viewCardAccount`, `correctAccountExpiry` (Scenario) | Credit Card / CR / Retrieve, Update | CD COACTVWC, COACTUPC, COACCT01 |
 | cardaccount | `changeCreditLimit` (Scenario) | Credit Card / CreditPlan / Update | RZ §1026.9(c) |
 | cardaccount | `changeAccountStatus` (Scenario): activate, freeze, close | Credit Card / CR / Control | LR, SD |
 | carddevice | `issueCard`, `replaceCard`, `activateCard` (Scenario) | Issued Device Administration / DeviceAssignment / Execute | SD |
@@ -60,6 +60,7 @@ transfer between two domains is a local transfer.
 | carddevice | `reportCardStatus` (Scenario): lost, stolen, blocked | Issued Device Tracking / InternalNotification / Notify | SD |
 | cardauth | `authorize` (Scenario) | Card Authorization / Authorization / Execute | CD COPAUA0C |
 | cardauth | `assessDevice` (calculate) | Card Authorization / DeviceCheck / Evaluate | CD CBTRN02C, COCRDUPC |
+| cardauth | `requestDeviceReview`, `recordDeviceReview`, `retrieveDeviceReview` (Scenario) | Card Authorization / CR / Request, DeviceCheck / Update and Retrieve | [BIAN 14.0 Card Authorization](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CardAuthorization.yaml) |
 | cardauth | `assessCredit` (calculate) | Card Authorization / CreditCheck / Evaluate | CD COPAUA0C |
 | cardauth | `flagFraud` (Scenario) | Card Authorization / FraudCheck / Update | CD COPAUS2C |
 | cardauth | `expireHolds` (Scenario, batch) | Card Authorization / Authorization / Control | CD CBPAUP0C |

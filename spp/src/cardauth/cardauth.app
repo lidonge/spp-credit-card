@@ -19,6 +19,9 @@ play CardBalance by cardledger.CardBalance {
 }
 
 tables entities {
+    table DEVICE_REVIEW(DeviceReview) {
+        primarykey(DeviceReview.authId, DeviceReview.deviceCheckId);
+    }
     table OVER_LIMIT_CONSENT(OverLimitConsent) {
         primarykey(OverLimitConsent.accountId);
     }
@@ -31,6 +34,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query deviceReview using mybatis "mappers/cardauth.xml#deviceReview" readDeviceReview;
         repository pendingAuthorizationArray where (accountId == pendingAuthorization.accountId) using records findHoldsOfAccount;
         repository pendingAuthorizationArray where (holdStatus == expiryRun.dueStatus and expiresOn <= expiryRun.today) using records findDueHolds;
     }

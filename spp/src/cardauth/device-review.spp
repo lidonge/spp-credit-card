@@ -1,0 +1,110 @@
+domain cardauth;
+
+Enum DeviceReviewReason { CARD_STATUS, CARD_EXPIRY, ACCOUNT_LINK, UNKNOWN: other, MISSING: null }
+Enum DeviceReviewResult { REQUESTED, PASSED, FAILED, UNKNOWN: other, MISSING: null }
+Enum DeviceReviewRejection {
+    CHECK_ID_REQUIRED,
+    REVIEW_REASON_REQUIRED,
+    REQUEST_DATE_INVALID,
+    CHECK_EXISTS,
+    CHECK_NOT_FOUND,
+    REVIEW_ALREADY_COMPLETED,
+    REVIEW_RESULT_REQUIRED,
+    REVIEW_REFERENCE_REQUIRED,
+    REVIEW_DATE_INVALID
+}
+
+Entity DeviceReview {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Issuer's device review reference within the authorization") String deviceCheckId;
+    DeviceReviewReason reviewReason;
+    DeviceReviewResult result;
+    Date requestedOn;
+    Date reviewedOn;
+    business("Reference to the issuer's supporting review evidence") String reviewReference;
+}
+
+Contract DeviceCheckSelection {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Issuer's device review reference within the authorization") String deviceCheckId;
+}
+
+Contract DeviceReviewRequest {
+    DeviceReviewReason reviewReason;
+    Date requestedOn;
+}
+
+Contract DeviceReviewDecision {
+    DeviceReviewResult result;
+    Date reviewedOn;
+    business("Reference to the issuer's supporting review evidence") String reviewReference;
+}
+
+Role DeviceReviewCompletion {
+    DeviceReviewResult result;
+    Date reviewedOn;
+    business("Reference to the issuer's supporting review evidence") String reviewReference;
+}
+
+take DeviceCheckSelection as PendingAuthorization { mapsame; }
+take DeviceCheckSelection as DeviceReview { mapsame; }
+take DeviceReview as DeviceReviewCompletion { mapsame; }
+
+atomic check checkDeviceReviewRequest(DeviceCheckSelection, DeviceReviewRequest, PendingAuthorization, DeviceReview) {
+    require(deviceCheckSelection.deviceCheckId != null && deviceCheckSelection.deviceCheckId != BLANK,
+        DeviceReviewRejection.CHECK_ID_REQUIRED);
+    require(deviceReviewRequest.reviewReason in {DeviceReviewReason.CARD_STATUS, DeviceReviewReason.CARD_EXPIRY,
+        DeviceReviewReason.ACCOUNT_LINK}, DeviceReviewRejection.REVIEW_REASON_REQUIRED);
+    require(deviceReviewRequest.requestedOn != null && (pendingAuthorization.authorizedOn == null
+        || deviceReviewRequest.requestedOn >= pendingAuthorization.authorizedOn), DeviceReviewRejection.REQUEST_DATE_INVALID);
+    require(!deviceReview, DeviceReviewRejection.CHECK_EXISTS);
+}
+
+atomic calculate prepareDeviceReview(DeviceReview, DeviceCheckSelection, DeviceReviewRequest) {
+    deviceReview = deviceCheckSelection;
+    deviceReview.requestedOn = deviceReviewRequest.requestedOn;
+    deviceReview.reviewReason = deviceReviewRequest.reviewReason;
+    deviceReview.result = DeviceReviewResult.REQUESTED;
+    deviceReview.reviewedOn = null;
+    deviceReview.reviewReference = null;
+}
+
+atomic check checkDeviceReviewDecision(DeviceReview, DeviceReviewDecision) {
+    require(deviceReview, DeviceReviewRejection.CHECK_NOT_FOUND);
+    require(deviceReview.result == DeviceReviewResult.REQUESTED, DeviceReviewRejection.REVIEW_ALREADY_COMPLETED);
+    require(deviceReviewDecision.result in {DeviceReviewResult.PASSED, DeviceReviewResult.FAILED},
+        DeviceReviewRejection.REVIEW_RESULT_REQUIRED);
+    require(deviceReviewDecision.reviewReference != null && deviceReviewDecision.reviewReference != BLANK,
+        DeviceReviewRejection.REVIEW_REFERENCE_REQUIRED);
+    require(deviceReviewDecision.reviewedOn != null && deviceReviewDecision.reviewedOn >= deviceReview.requestedOn,
+        DeviceReviewRejection.REVIEW_DATE_INVALID);
+}
+
+atomic calculate applyDeviceReviewDecision(DeviceReviewCompletion, DeviceReviewDecision) {
+    deviceReviewCompletion.result = deviceReviewDecision.result;
+    deviceReviewCompletion.reviewReference = deviceReviewDecision.reviewReference;
+    deviceReviewCompletion.reviewedOn = deviceReviewDecision.reviewedOn;
+}
+
+atomic query readDeviceReview(DeviceCheckSelection, DeviceReview);
+
+Scenario requestDeviceReview(DeviceCheckSelection, DeviceReviewRequest, PendingAuthorization, DeviceReview) {
+    findPendingAuthorization by deviceCheckSelection;
+    identify(pendingAuthorization);
+    findDeviceReview by deviceCheckSelection;
+    checkDeviceReviewRequest;
+    prepareDeviceReview;
+    transaction { insertDeviceReview; }
+}
+
+Scenario recordDeviceReview(DeviceCheckSelection, DeviceReviewDecision, DeviceReview) {
+    findDeviceReview by deviceCheckSelection;
+    checkDeviceReviewDecision;
+    applyDeviceReviewDecision(deviceReview, deviceReviewDecision);
+    transaction { updateDeviceReview; }
+}
+
+readonly Scenario retrieveDeviceReview(DeviceCheckSelection, DeviceReview) {
+    readDeviceReview;
+    identify(deviceReview);
+}
