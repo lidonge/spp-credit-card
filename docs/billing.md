@@ -51,7 +51,10 @@ reads them from the ledger and the payment allocation; `closeCycle` rejects a cl
 where `previous + charges + fees + interest - payments` differs from the balances
 (`ACTIVITY_MISMATCH`). The statement includes postings through its balance snapshot.
 Postings after that snapshot remain in the open-cycle buckets for the next statement.
-Not done: the minimum-payment warning (1026.7(b)(12)).
+Minimum payment warning (1026.7(b)(12)): `closeCycle` stores on the statement the Appendix M1 style figures (months and total cost
+with minimum payments only, the 36-month payment, its total cost and the savings), or a never-pays-off flag when the minimum does not
+cover the monthly interest. Exempt: no balance, a minimum that clears the balance, two straight statements paid in full. Simplifications
+are in docs/departures.md D6. The warning wording and layout (Sample G-18) belong to the statement presentation, not built here.
 
 ## Fees (1026.52(b))
 

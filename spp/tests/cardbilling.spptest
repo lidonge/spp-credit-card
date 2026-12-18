@@ -445,7 +445,7 @@ test "A statement paid in full by the due date restores the grace period" scenar
     use books;
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = false;
+        fullPaidCycles = 1; lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = false;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 151918 }
@@ -465,6 +465,7 @@ test "A statement paid in full by the due date restores the grace period" scenar
     }
     expect accepted;
     expect BillingAccount "A1".graceRestored == true;
+    expect BillingAccount "A1".fullPaidCycles == 2;
     expect CardBalance "A1".fees == 0;
 }
 
@@ -473,7 +474,7 @@ test "A partial payment that meets the minimum keeps interest running but charge
     // 10000 paid of 151918: 141918 still owed (billed purchases 140000 and interest 1918).
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "GOLD"; cycleNo = 3;
-        lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true;
+        fullPaidCycles = 1; lastStatementBalance = 151918; lastMinimumDue = 3418; lastStatementId = "S-A1-2"; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S-A1-2"; paidOnStatement = 10000 }
@@ -493,6 +494,7 @@ test "A partial payment that meets the minimum keeps interest running but charge
     }
     expect accepted;
     expect BillingAccount "A1".graceRestored == false;
+    expect BillingAccount "A1".fullPaidCycles == 0;
     expect CardBalance "A1".fees == 0;
 }
 
@@ -1017,4 +1019,240 @@ test "A billing account must name its regime when it opens" scenario openBilling
         bookOpening = { openedOn = "2026-12-01" }
     }
     expect rejected REGIME_REQUIRED;
+}
+
+// ---- minimum payment warning, Reg Z 1026.7(b)(12), Appendix M1 (docs/departures.md D6) ----
+
+test "Minimum payment warning: a 1000.00 balance at 12 percent with a 25.00 floor needs 52 months and costs 1283.49" scenario closeCycle {
+    use books;
+    // New purchases 100000 in a grace cycle: no interest, new balance 100000 (1000.00). Single APR 12 percent, monthly rate 1 percent.
+    // Minimum = max(floor 2500, 1 percent of 100000 + interest 0) = 2500.
+    // Payoff months: ln(P / (P - B*r)) / ln(1 + r) = ln(2500 / 1500) / ln(1.01) = 51.3, so 51 full payments and a final one: 52 months.
+    // Simulated month by month (interest rounded to the cent, payment = max(2500, 1 percent of balance + interest)): total 128349.
+    // 36-month payment = B*r / (1 - (1 + r)^-36) = 1000 / (1 - 0.698925) = 3321.43 -> 3321; times 36 = 119556; savings 128349 - 119556 = 8793.
+    given BillingTerms "MP1" {
+        productCode = "MP1"; purchaseAprBp = 1200; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP1"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP1" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 100000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".newBalance == 100000;
+    expect Statement "S-A1-2".minimumDue == 2500;
+    expect Statement "S-A1-2".minPayWarning == true;
+    expect Statement "S-A1-2".minPayNeverPaysOff == false;
+    expect Statement "S-A1-2".minPayMonths == 52;
+    expect Statement "S-A1-2".minPayTotalCost == 128349;
+    expect Statement "S-A1-2".payoff36Shown == true;
+    expect Statement "S-A1-2".payoff36Payment == 3321;
+    expect Statement "S-A1-2".payoff36TotalCost == 119556;
+    expect Statement "S-A1-2".payoff36Savings == 8793;
+}
+
+test "Minimum payment warning: a payment below the monthly interest never pays the balance off, only the 36-month payment is shown" scenario closeCycle {
+    use books;
+    // Balance 100000, APR 24 percent (monthly rate 2 percent = 2000 interest). Minimum = 1 percent of the whole balance = 1000, below the 2000 interest.
+    // Negative amortization, 1026.7(b)(12)(ii): no months, no total cost. 36-month payment = 1000*2 / (1 - 1.02^-36) = 2000 / 0.509773 = 3923.3 -> 3923; times 36 = 141228.
+    given BillingTerms "MP2" {
+        productCode = "MP2"; purchaseAprBp = 2400; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 0; minPaymentPctBp = 100; minPaymentPlusCharges = false;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP2"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP2" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 100000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".minimumDue == 1000;
+    expect Statement "S-A1-2".minPayWarning == true;
+    expect Statement "S-A1-2".minPayNeverPaysOff == true;
+    expect Statement "S-A1-2".minPayMonths == 0;
+    expect Statement "S-A1-2".minPayTotalCost == 0;
+    expect Statement "S-A1-2".payoff36Shown == true;
+    expect Statement "S-A1-2".payoff36Payment == 3923;
+    expect Statement "S-A1-2".payoff36TotalCost == 141228;
+    expect Statement "S-A1-2".payoff36Savings == 0;
+}
+
+test "Minimum payment warning: repayment within 3 years leaves out the 36-month figures" scenario closeCycle {
+    use books;
+    // Balance 100000, APR 12 percent, minimum = floor 2500 or 10 percent of the balance plus interest. The balance falls 10 percent a month: 24 months, total 108947.
+    // 24 months is under 42 (3.5 years rounds to 4), so the 36-month figures are not disclosed, 1026.7(b)(12)(i)(F)(2).
+    given BillingTerms "MP3" {
+        productCode = "MP3"; purchaseAprBp = 1200; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 1000; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP3"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP3" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 100000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".minPayWarning == true;
+    expect Statement "S-A1-2".minPayMonths == 24;
+    expect Statement "S-A1-2".minPayTotalCost == 108947;
+    expect Statement "S-A1-2".payoff36Shown == false;
+    expect Statement "S-A1-2".payoff36Payment == 0;
+    expect Statement "S-A1-2".payoff36TotalCost == 0;
+    expect Statement "S-A1-2".payoff36Savings == 0;
+}
+
+test "Minimum payment warning: a zero balance carries no warning" scenario closeCycle {
+    use books;
+    // Nothing owed: new balance 0, no warning and no figures.
+    given BillingTerms "MP4" {
+        productCode = "MP4"; purchaseAprBp = 1200; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP4"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 0; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP4" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".newBalance == 0;
+    expect Statement "S-A1-2".minPayWarning == false;
+    expect Statement "S-A1-2".minPayMonths == 0;
+    expect Statement "S-A1-2".minPayTotalCost == 0;
+    expect Statement "S-A1-2".payoff36Shown == false;
+    expect Statement "S-A1-2".payoff36Payment == 0;
+}
+
+test "Minimum payment warning: a minimum that pays the whole balance is exempt, 1026.7(b)(12)(v)(C)" scenario closeCycle {
+    use books;
+    // Balance 2000 is under the 2500 floor, so the minimum is capped at the balance 2000 and one payment clears it.
+    given BillingTerms "MP5" {
+        productCode = "MP5"; purchaseAprBp = 1200; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP5"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 0;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 2000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 2000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP5" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 2000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".newBalance == 2000;
+    expect Statement "S-A1-2".minimumDue == 2000;
+    expect Statement "S-A1-2".minPayWarning == false;
+    expect Statement "S-A1-2".minPayMonths == 0;
+    expect Statement "S-A1-2".payoff36Payment == 0;
+}
+
+test "Minimum payment warning: two straight statements paid in full make the next one exempt, 1026.7(b)(12)(v)(B)" scenario closeCycle {
+    use books;
+    // Same balance as the 52-month case, but the last two statements were paid in full by their due dates (fullPaidCycles = 2).
+    given BillingTerms "MP6" {
+        productCode = "MP6"; purchaseAprBp = 1200; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP6"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 2;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP6" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 100000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".newBalance == 100000;
+    expect Statement "S-A1-2".minimumDue == 2500;
+    expect Statement "S-A1-2".minPayWarning == false;
+    expect Statement "S-A1-2".minPayMonths == 0;
+    expect Statement "S-A1-2".minPayTotalCost == 0;
+    expect Statement "S-A1-2".payoff36Shown == false;
+}
+
+test "Minimum payment warning: one statement paid in full is not enough for the exemption" scenario closeCycle {
+    use books;
+    // fullPaidCycles = 1: the warning is shown (52 months as in the first case).
+    given BillingTerms "MP7" {
+        productCode = "MP7"; purchaseAprBp = 1200; cashAprBp = 3000; transferAprBp = 1000; graceDays = 25;
+        minInterest = 0; minPaymentFloor = 2500; minPaymentPctBp = 100; minPaymentPlusCharges = true;
+        lateFeeFirst = 3000; lateFeeRepeat = 4000; returnedFeeFirst = 2800; returnedFeeRepeat = 4000; overLimitFee = 2500;
+        effectiveFrom = "2026-01-01"
+    };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "MP7"; cycleNo = 2; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0; fullPaidCycles = 1;
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+    };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; billedPurchase = 0; cyclePurchase = 100000; cycleCash = 0; cycleTransfer = 0; billedCash = 0; billedTransfer = 0; interest = 0; fees = 0; creditBalance = 0 }
+    request {
+        billingAccount = { accountId = "A1" };
+        billingTerms = { productCode = "MP7" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2026-12-31"; purchases = 100000; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".minPayWarning == true;
+    expect Statement "S-A1-2".minPayMonths == 52;
+    expect Statement "S-A1-2".minPayTotalCost == 128349;
 }

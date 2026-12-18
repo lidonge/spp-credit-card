@@ -97,3 +97,29 @@ that owes no fee never looks up the limits, so the check applies only where a li
 Tests: spp/tests/cardbilling.spptest (US-REGZ account with a 400.00 initial limit against OTHER, another-regime account keeps
 its cap, regime required at opening), spp/tests/cardposting.spptest (posting path). Existing test fixtures gained `regimeCode`.
 Demo data only; this is not a statement of regulatory compliance.
+
+## D6 minimum payment warning figures use one blended APR
+
+`cardbilling.computeMinimumPaymentWarning` (run in `closeCycle` after `buildStatement`) stores the figures of Reg Z 1026.7(b)(12) on the
+`Statement`: `minPayWarning`, `minPayNeverPaysOff`, `minPayMonths`, `minPayTotalCost`, `payoff36Shown`, `payoff36Payment`,
+`payoff36TotalCost`, `payoff36Savings`. The method follows Appendix M1 in outline, with these simplifications:
+
+* One APR for the whole balance: the average of the purchase, cash, transfer and promotional APRs weighted by the bucket balances (the
+  penalty APR where it applied to the cycle). M1 applies each balance its own APR and pays the lower-APR balances first.
+* No promotional or deferred-interest expiry: the promotional APR stays constant for the whole repayment.
+* Months are equal (monthly rate = APR / 12), no new charges, fees or credits, no grace period, payments on the last day of the cycle,
+  every amount rounded half up to the minor unit each month. The starting balance is the new balance of this statement.
+* The product's own minimum payment rule (floor, percentage, interest added or not) is applied each month to the running balance.
+  Fees are not re-added, so month one can differ from the statement's `minimumDue` when fees are on the statement.
+* The 36-month payment is the level annuity payment `B * r / (1 - (1 + r) ^ -36)`, rounded to the minor unit; its total is 36 times that;
+  savings are the minimum payment total less that total. 120 years (1200 months) without payoff counts as no amortization.
+* Exemptions built (1026.7(b)(12)(v)): no balance, a minimum payment that pays the whole balance, two straight statements paid in full
+  (`BillingAccount.fullPaidCycles`, set at the due date run). Charge cards (v)(A) have no product flag and are not distinguished.
+  36-month figures are left out when the repayment estimate is 3 years or less after rounding (under 42 months) or the 36-month payment
+  is below the minimum payment, (i)(F)(2); the third (F)(2) case (a fixed-repayment balance) is not modelled.
+* Not built: the warning wording, the years display (2 years and more), the credit counselling number and Sample G-18 layout.
+
+Reason: the demo platform has one rate per bucket and no promotional schedule, so a blended rate is the least that gives a usable
+estimate; the M1 tolerance (within 2 months, or 10 percent on the 36-month payment) is not verified against the Appendix M2 examples.
+Tests: spp/tests/cardbilling.spptest (52-month case with hand calculation, never pays off, under 3 years, zero balance, minimum clears the
+balance, two cycles paid in full, one cycle paid in full, `fullPaidCycles` at the due date run). Demo data only; not a statement of regulatory compliance.
