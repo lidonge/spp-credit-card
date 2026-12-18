@@ -16,6 +16,20 @@ bind storeReplayPayments to cardpayment.storeReplayPayments;
 bind updatePaymentAccount to cardpayment.updatePaymentAccount;
 bind lockNetworkClearing to cardclearing.lockNetworkClearing;
 bind updateNetworkClearing to cardclearing.updateNetworkClearing;
+bind checkFxQuote to cardbilling.checkFxQuote;
+bind convertBillingAmount to cardbilling.convertBillingAmount;
+bind checkConvertedAmount to cardbilling.checkConvertedAmount;
+bind checkAccountTerms to cardbilling.checkAccountTerms;
+bind pricePostingFees to cardbilling.pricePostingFees;
+bind checkPostingFees to cardbilling.checkPostingFees;
+bind lockBillingAccount to cardbilling.lockBillingAccount;
+bind recordFeeTotals to cardbilling.recordFeeTotals;
+bind updateBillingAccount to cardbilling.updateBillingAccount;
+
+play FeeIncome by cardbilling.FeeIncome {
+    bookId = bookId;
+    total = total;
+}
 
 play CardLine by cardaccount.CardLine {
     accountId = accountId;

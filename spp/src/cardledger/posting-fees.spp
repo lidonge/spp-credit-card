@@ -1,0 +1,86 @@
+domain cardledger;
+
+Reference FxQuote from cardbilling.FxQuote {
+    business("Currency of the original transaction") String transactionCurrency;
+    business("Currency of the card account") String billingCurrency;
+    long sourceAmount;
+    long minorRatePpm;
+    long billingAmount;
+    long foreignFee;
+    decimal(38,0) converted;
+}
+
+Reference PostingFees from cardbilling.PostingFees {
+    long principal;
+    boolean cash;
+    decimal(38,0) cashFee;
+    decimal(38,0) total;
+    decimal(38,0) foreignFee;
+}
+
+Reference FeeRequest from cardbilling.FeeRequest {
+    long feeAmount;
+}
+
+Reference CardAgreement from cardproduct.CardAgreement {
+    business("Card account number") String accountId;
+    String billingTermsCode;
+}
+
+Reference BillingTerms from cardbilling.BillingTerms {
+    String productCode;
+    int cashFeeBp;
+    long cashFeeMin;
+    int foreignFeeBp;
+}
+
+Role FeeIncome;
+
+Reference FeeBook from cardbilling.FeeIncome {
+    business("Issuer book that earns the fees") String bookId;
+}
+
+take FeeIncome as FeeBook { mapsame; }
+take BillingAccount as CardAgreement { mapsame; }
+take BillingAccount as BillingTerms { mapsame; }
+take CardAgreement as BillingTerms { String productCode = billingTermsCode; }
+
+atomic check checkFxQuote(FxQuote);
+atomic calculate convertBillingAmount(FxQuote);
+atomic check checkConvertedAmount(FxQuote);
+atomic check checkAccountTerms(BillingAccount, BillingTerms, CardAgreement);
+atomic calculate pricePostingFees(FxQuote, BillingTerms, PostingFees);
+atomic check checkPostingFees(PostingFees);
+atomic query lockBillingAccount(BillingAccount);
+atomic calculate recordFeeTotals(BillingAccount, FeeRequest);
+atomic update updateBillingAccount(BillingAccount);
+
+quantum update bookPostingFees(FeeIncome, CardBalance, CardLine, FeeRequest) {
+    feeIncome.total -> cardBalance.fees : feeRequest.feeAmount;
+    cardLine.available -> cardLine.used : feeRequest.feeAmount;
+}
+
+atomic calculate prepareFeeInput(CardTransaction, FxQuote, PostingFees, FeeRequest) {
+    postingFees.principal = cardTransaction.amount;
+    postingFees.cash = cardTransaction.segment == BalanceSegment.CASH;
+    feeRequest.feeAmount = 0;
+    fxQuote.billingAmount = 0;
+    fxQuote.foreignFee = 0;
+}
+
+atomic check checkPostingQuote(CardTransaction, FxQuote) {
+    require(fxQuote.converted == cardTransaction.amount, RejectionCode.FX_POSTING_AMOUNT_MISMATCH);
+}
+
+atomic calculate usePostingFeeQuote(FxQuote, PostingFees, FeeRequest) {
+    feeRequest.feeAmount = postingFees.total;
+    fxQuote.foreignFee = postingFees.foreignFee;
+}
+
+atomic calculate returnPostingQuote(FxQuote) {
+    fxQuote.billingAmount = fxQuote.converted;
+}
+
+atomic check checkPostingFeeBook(FeeBook) {
+    require(feeBook, RejectionCode.FEE_INCOME_REQUIRED);
+}

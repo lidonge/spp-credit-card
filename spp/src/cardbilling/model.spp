@@ -20,6 +20,8 @@ Enum RejectionCode {
     STATEMENT_MISMATCH,
     DUE_DATE_NOT_REACHED,
     NO_FEE_DUE,
+    FEE_AMOUNT_OUT_OF_RANGE,
+    USE_POSTING_FOR_FEE,
     MULTIPLE_PENALTY_FEES,
     OVER_LIMIT_NOT_OPTED_IN,
     CREDIT_LIMIT_NOTICE_REQUIRED,
@@ -613,21 +615,10 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
             amount = max(room, 0);
         }
     }
-    if (feeRequest.feeType == FeeType.CASH_ADVANCE) {
-        amount = max(billingTerms.cashFeeMin, feeRequest.baseAmount * billingTerms.cashFeeBp / BASIS_POINT_DIVISOR);
-    }
     if (feeRequest.feeType == FeeType.BALANCE_TRANSFER) {
         amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
     }
-    if (feeRequest.feeType == FeeType.FOREIGN) {
-        computeForeignFee;
-        amount = feeRequest.feeAmount;
-    }
     feeRequest.feeAmount = amount;
-}
-
-atomic calculate computeForeignFee(BillingTerms, FeeRequest) {
-    feeRequest.feeAmount = feeRequest.baseAmount * billingTerms.foreignFeeBp / BASIS_POINT_DIVISOR;
 }
 
 atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
@@ -642,9 +633,13 @@ atomic check checkFeeDue(FeeRequest) {
     require(feeRequest.feeAmount > 0, RejectionCode.NO_FEE_DUE);
 }
 
-atomic calculate recordFee(BillingAccount, FeeRequest) {
+atomic calculate recordFeeTotals(BillingAccount, FeeRequest) {
     billingAccount.cycleFees = billingAccount.cycleFees + feeRequest.feeAmount;
     billingAccount.ytdFees = billingAccount.ytdFees + feeRequest.feeAmount;
+}
+
+atomic calculate recordFee(BillingAccount, FeeRequest) {
+    recordFeeTotals;
     if (feeRequest.feeType == FeeType.LATE) {
         billingAccount.lastLateCycle = billingAccount.cycleNo;
     }
@@ -661,6 +656,12 @@ atomic calculate recordFee(BillingAccount, FeeRequest) {
         }
     }
 }
+
+atomic check checkStandaloneFee(FeeRequest) {
+    require(feeRequest.feeType not in {FeeType.CASH_ADVANCE, FeeType.FOREIGN}, RejectionCode.USE_POSTING_FOR_FEE);
+}
+
+atomic query lockBillingAccount(BillingAccount);
 
 atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
     require(statement.accountId == billingAccount.accountId && statement.statementId == billingAccount.lastStatementId, RejectionCode.STATEMENT_MISMATCH);
@@ -816,6 +817,7 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
 
 Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
         CardAccount, CreditLimitNotice, CardAgreement, OverLimitConsent) {
+    checkStandaloneFee;
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;

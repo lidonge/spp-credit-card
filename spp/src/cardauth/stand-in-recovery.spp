@@ -1,0 +1,84 @@
+domain cardauth;
+
+Enum RecoveryRejection { STAND_IN_NOT_APPROVED, INVALID_STAND_IN_RECOVERY, STAND_IN_AUTH_ID_CONFLICT }
+Enum StandInOutcome {
+    APPROVED, HOST_AVAILABLE, INELIGIBLE_CARD, CASH_NOT_SUPPORTED,
+    NO_ALLOWANCE, TRANSACTION_LIMIT, DAILY_LIMIT
+}
+
+Reference StandInDecision from cardstandin.StandInDecision {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Account approved during the outage") String accountId;
+    String cardToken;
+    Date businessDate;
+    long amount;
+    StandInOutcome outcome;
+}
+
+// The recovering switch resolves its original token to the host card number.
+Contract StandInRecovery {
+    business("Original switch authorization identifier") String authId;
+    String cardToken;
+    business("Host card number resolved from the switch token") String cardNumber;
+    business("Original merchant category code for the standard hold lifetime") String merchantCategory;
+    Date recoveredOn;
+}
+
+take StandInRecovery as StandInDecision { mapsame; }
+take StandInRecovery as PendingAuthorization { mapsame; }
+take StandInRecovery as Card { mapsame; }
+take StandInDecision as CardAccount { mapsame; }
+take StandInDecision as PendingAuthorization { mapsame; Date authorizedOn = businessDate; }
+
+atomic check checkStandInRecovery(StandInRecovery, StandInDecision) {
+    require(standInDecision && standInDecision.outcome == StandInOutcome.APPROVED,
+        RecoveryRejection.STAND_IN_NOT_APPROVED);
+    require(standInRecovery.cardToken == standInDecision.cardToken && standInRecovery.cardNumber != BLANK
+        && standInRecovery.recoveredOn != null && standInRecovery.recoveredOn >= standInDecision.businessDate,
+        RecoveryRejection.INVALID_STAND_IN_RECOVERY);
+}
+
+atomic check checkRecoveryRetry(StandInRecovery, StandInDecision, PendingAuthorization) {
+    require(pendingAuthorization.standIn && pendingAuthorization.accountId == standInDecision.accountId
+        && pendingAuthorization.cardNumber == standInRecovery.cardNumber
+        && pendingAuthorization.amount == standInDecision.amount,
+        RecoveryRejection.STAND_IN_AUTH_ID_CONFLICT);
+}
+
+atomic check checkRecoveryCard(StandInDecision, Card) {
+    require(card && card.accountId == standInDecision.accountId, RecoveryRejection.INVALID_STAND_IN_RECOVERY);
+}
+
+atomic calculate prepareRecoveredHold(StandInRecovery, StandInDecision, PendingAuthorization, HoldPolicy, LineMove) {
+    pendingAuthorization = standInDecision;
+    pendingAuthorization.cardNumber = standInRecovery.cardNumber;
+    pendingAuthorization.merchantCategory = standInRecovery.merchantCategory;
+    pendingAuthorization.reason = DeclineReason.NONE;
+    resolveHoldPolicy;
+    decideAuthorization;
+    pendingAuthorization.standIn = true;
+    pendingAuthorization.expiresOn = standInRecovery.recoveredOn + holdPolicy.holdDays days;
+}
+
+Scenario recoverStandInHold(StandInRecovery, StandInDecision, PendingAuthorization, Card, CardAccount,
+        CardLine, HoldPolicy, LineMove) {
+    findStandInDecision by standInRecovery;
+    checkStandInRecovery;
+    findPendingAuthorization by standInRecovery;
+    if (pendingAuthorization) {
+        checkRecoveryRetry;
+    } else {
+        findCard by standInRecovery;
+        checkRecoveryCard;
+        findCardAccount by standInDecision;
+        identify(cardAccount);
+        linkLine;
+        findCardLine;
+        identify(cardLine);
+        prepareRecoveredHold;
+        transaction {
+            insertPendingAuthorization;
+            placeHold bounds { cardLine.available: [null, null]; };
+        }
+    }
+}

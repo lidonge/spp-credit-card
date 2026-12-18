@@ -776,24 +776,18 @@ test "The annual fee after the first year is the full configured fee" scenario a
     expect BillingAccount "A1".lastAnnualCycle == 14;
 }
 
-test "Cash advance, balance transfer and foreign transaction fees are a share of the amount" scenario assessFee {
+test "Only the posting flow charges cash advance and foreign fees" scenario assessFee {
     use firstYearAccount;
     request {
-        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
-        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        billingAccount = { accountId = "A1" };
         feeRequest = { feeType = CASH_ADVANCE; baseAmount = 20000; assessedOn = "2026-03-05" }
     }
-    // 3 percent of 20000 = 600, above the least fee 500
-    expect accepted;
-    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 600;
+    expect rejected USE_POSTING_FOR_FEE;
     request {
-        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
-        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
-        feeRequest = { feeType = CASH_ADVANCE; baseAmount = 5000; assessedOn = "2026-03-06" }
+        billingAccount = { accountId = "A1" };
+        feeRequest = { feeType = FOREIGN; baseAmount = 10000; assessedOn = "2026-03-06" }
     }
-    // 3 percent of 5000 = 150, raised to the least fee 500
-    expect accepted;
-    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 500;
+    expect rejected USE_POSTING_FOR_FEE;
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
         regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
@@ -801,18 +795,11 @@ test "Cash advance, balance transfer and foreign transaction fees are a share of
     }
     expect accepted;
     expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 2000;
-    request {
-        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
-        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
-        feeRequest = { feeType = FOREIGN; baseAmount = 10000; assessedOn = "2026-03-08" }
-    }
-    expect accepted;
-    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 300;
     expect BillingAccount "A1".firstYearFees == 0;
-    expect BillingAccount "A1".cycleFees == 3400;
+    expect BillingAccount "A1".cycleFees == 2000;
 }
 
-test "Clearing FX rounds minor units half up and uses the account's foreign fee for posting" scenario quoteCardholderBilling {
+test "A clearing FX preview rounds minor units half up and quotes the account's foreign fee" scenario quoteCardholderBilling {
     use feeBooks;
     given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 1; cycleFees = 0; ytdFees = 0 };
     request {
@@ -823,13 +810,7 @@ test "Clearing FX rounds minor units half up and uses the account's foreign fee 
     expect accepted;
     expect reply.fxQuote.billingAmount == 11001;
     expect reply.fxQuote.foreignFee == 330;
-    request assessFee {
-        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
-        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
-        feeRequest = { feeType = FOREIGN; baseAmount = 11001; assessedOn = "2026-03-08" }
-    }
-    expect accepted;
-    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 330;
+    expect BillingAccount "A1".cycleFees == 0;
 }
 
 test "Domestic billing leaves the amount unchanged and charges no foreign fee" scenario quoteCardholderBilling {

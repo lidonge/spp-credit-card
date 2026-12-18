@@ -61,8 +61,20 @@ Reference NetworkClearing from cardclearing.NetworkClearing {
     long recovered;
 }
 
+Reference StandInDecision from cardstandin.StandInDecision {
+    business("Authorization identifier assigned by the switch") String authId;
+    business("Account approved during the outage") String accountId;
+    StandInOutcome outcome;
+}
+
+Enum StandInOutcome {
+    APPROVED, HOST_AVAILABLE, INELIGIBLE_CARD, CASH_NOT_SUPPORTED,
+    NO_ALLOWANCE, TRANSACTION_LIMIT, DAILY_LIMIT
+}
+
 take ClearingRecord as Card { mapsame; }
 take ClearingRecord as PendingAuthorization { mapsame; }
+take ClearingRecord as StandInDecision { mapsame; }
 take ClearingRecord as NetworkClearing { mapsame; }
 take ClearingRecord as NetworkSettlement { mapsame; }
 take NetworkSettlement as NetworkClearing { mapsame; }
@@ -203,9 +215,15 @@ atomic check checkStandalonePosting(NetworkClearing) {
     require(!networkClearing, RejectionCode.USE_CLEARING_INTAKE);
 }
 
+atomic check checkStandInHoldRecovered(Card, StandInDecision) {
+    require(!standInDecision || standInDecision.accountId != card.accountId
+        || standInDecision.outcome != StandInOutcome.APPROVED, RejectionCode.STAND_IN_HOLD_REQUIRED);
+}
+
 Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
         PostingRequest, CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan,
-        BillingAccount, PaymentAccount, ReplayBalance, Payment[], ReversalMoves) {
+        BillingAccount, PaymentAccount, ReplayBalance, Payment[], ReversalMoves, StandInDecision,
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook) {
     checkRecordInput;
     findClearingRecord(clearingRecord);
     checkRecordAbsent;
@@ -214,6 +232,10 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
     findCard by clearingRecord;
     if (clearingRecord.authId != BLANK) {
         findPendingAuthorization by clearingRecord;
+        if (clearingRecord.recordType == RecordType.PRESENTMENT && card && !pendingAuthorization) {
+            findStandInDecision by clearingRecord;
+            checkStandInHoldRecovered;
+        }
     }
     if (clearingRecord.recordType == RecordType.REVERSAL) {
         if (clearingRecord.originalRef != BLANK) {
@@ -281,6 +303,31 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
             // Serialize changes to the control row with cash settlement and chargeback collection.
             lockNetworkClearing;
         }
+        if (postingRequest.kind in {PostingKind.POST_MATCHED, PostingKind.POST_FORCED}) {
+            prepareFeeInput;
+            if (fxQuote.transactionCurrency != BLANK || fxQuote.billingCurrency != BLANK
+                    || fxQuote.sourceAmount != 0 || fxQuote.minorRatePpm != 0) {
+                checkFxQuote;
+                convertBillingAmount;
+                checkConvertedAmount;
+                checkPostingQuote;
+                returnPostingQuote;
+            }
+            if (postingFees.cash || fxQuote.transactionCurrency != fxQuote.billingCurrency) {
+                identify(billingAccount);
+                findCardAgreement by billingAccount;
+                if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+                    findBillingTerms by cardAgreement;
+                } else {
+                    findBillingTerms by billingAccount;
+                }
+                identify(billingTerms);
+                checkAccountTerms;
+                pricePostingFees;
+                checkPostingFees;
+                usePostingFeeQuote;
+            }
+        }
         insertClearingRecord(clearingRecord);
         if (postingRequest.kind != PostingKind.NONE) {
             if (paymentAccount) {
@@ -333,6 +380,14 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                                 cardLine.available: [null, null];
                                 networkSettlement.position: [null, null];
                             };
+                    if (feeRequest.feeAmount > 0) {
+                        findFeeBook by feeIncome;
+                        checkPostingFeeBook;
+                        lockBillingAccount;
+                        recordFeeTotals;
+                        bookPostingFees bounds { feeIncome.total: [null, null]; cardLine.available: [null, null]; };
+                        updateBillingAccount;
+                    }
                 }
             }
             tallyCleared;

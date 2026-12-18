@@ -7,6 +7,7 @@ application cardsecuredapp {
         deploy carddevice;
         deploy cardauth;
         deploy cardledger;
+        deploy cardstandin;
         deploy cardclearing;
         deploy carddispute;
         deploy cardbilling;

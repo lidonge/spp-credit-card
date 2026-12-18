@@ -42,7 +42,10 @@ Enum RejectionCode {
     RECORD_EXISTS,
     CLEARING_POSTING_REJECTED,
     POSTING_DATE_REQUIRED,
-    USE_CLEARING_INTAKE
+    USE_CLEARING_INTAKE,
+    STAND_IN_HOLD_REQUIRED,
+    FX_POSTING_AMOUNT_MISMATCH,
+    FEE_INCOME_REQUIRED
 }
 
 Reference CardAccount from cardaccount.CardAccount {
@@ -92,8 +95,11 @@ Entity CardTransaction {
 
 Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
+    String productCode;
     int cycleNo;
     Date lastStatementOn;
+    long cycleFees;
+    long ytdFees;
 }
 
 Reference PaymentAccount from cardpayment.PaymentAccount {
@@ -702,7 +708,8 @@ atomic query findTransactionsOfAccount(CardTransaction, CardTransaction[]);
 atomic query findAllTransactionTypes(TransactionType[]);
 
 Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding, NetworkClearing) {
+        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding, NetworkClearing,
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
@@ -733,6 +740,7 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     }
     planPosting;
     stampPosting;
+    prepareFeeInput;
     if (cardTransaction.status == TxnStatus.POSTED) {
         if (paymentAccount) {
             touchAllocationOrder;
@@ -741,44 +749,62 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
             markHoldMatched;
         }
     }
-    if (cardTransaction.status != TxnStatus.POSTED) {
-        transaction {
-            insertCardTransaction;
+    transaction {
+        if (cardTransaction.status == TxnStatus.POSTED) {
+            if (fxQuote.transactionCurrency != BLANK || fxQuote.billingCurrency != BLANK
+                    || fxQuote.sourceAmount != 0 || fxQuote.minorRatePpm != 0) {
+                checkFxQuote;
+                convertBillingAmount;
+                checkConvertedAmount;
+                checkPostingQuote;
+                returnPostingQuote;
+            }
+            if (postingFees.cash || fxQuote.transactionCurrency != fxQuote.billingCurrency) {
+                identify(billingAccount);
+                findCardAgreement by billingAccount;
+                if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+                    findBillingTerms by cardAgreement;
+                } else {
+                    findBillingTerms by billingAccount;
+                }
+                identify(billingTerms);
+                checkAccountTerms;
+                pricePostingFees;
+                checkPostingFees;
+                usePostingFeeQuote;
+            }
         }
-    } else if (postingPlan.floorLifted) {
-        transaction {
-            insertCardTransaction;
+        insertCardTransaction;
+        if (cardTransaction.status == TxnStatus.POSTED) {
             if (paymentAccount) {
                 updatePaymentAccount;
             }
             if (postingPlan.matched) {
                 updatePendingAuthorization;
             }
-            bookPosting bounds {
-                cardLine.held: [0, null];
-                cardLine.available: [null, null];
-                networkSettlement.position: [null, null];
-            };
+            if (postingPlan.floorLifted) {
+                bookPosting bounds {
+                    cardLine.held: [0, null];
+                    cardLine.available: [null, null];
+                    networkSettlement.position: [null, null];
+                };
+            } else {
+                bookPosting bounds {
+                    cardLine.held: [0, null];
+                    cardLine.available: [0, null];
+                    networkSettlement.position: [null, null];
+                };
+            }
             if (postingPlan.funded) {
                 bookFunding bounds { postingFunding.position: [null, null]; };
             }
-        }
-    } else {
-        transaction {
-            insertCardTransaction;
-            if (paymentAccount) {
-                updatePaymentAccount;
-            }
-            if (postingPlan.matched) {
-                updatePendingAuthorization;
-            }
-            bookPosting bounds {
-                cardLine.held: [0, null];
-                cardLine.available: [0, null];
-                networkSettlement.position: [null, null];
-            };
-            if (postingPlan.funded) {
-                bookFunding bounds { postingFunding.position: [null, null]; };
+            if (feeRequest.feeAmount > 0) {
+                findFeeBook by feeIncome;
+                checkPostingFeeBook;
+                lockBillingAccount;
+                recordFeeTotals;
+                bookPostingFees bounds { feeIncome.total: [null, null]; cardLine.available: [null, null]; };
+                updateBillingAccount;
             }
         }
     }
