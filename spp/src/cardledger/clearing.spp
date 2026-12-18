@@ -223,7 +223,7 @@ atomic check checkStandInHoldRecovered(Card, StandInDecision) {
 Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
         PostingRequest, CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan,
         BillingAccount, PaymentAccount, ReplayBalance, Payment[], ReversalMoves, StandInDecision,
-        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook) {
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits) {
     checkRecordInput;
     findClearingRecord(clearingRecord);
     checkRecordAbsent;
@@ -324,6 +324,11 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                 identify(billingTerms);
                 checkAccountTerms;
                 pricePostingFees;
+                if (postingFees.total > 0) {
+                    findRegulatoryLimits;
+                    identify(regulatoryLimits);
+                    capPostingFees;
+                }
                 checkPostingFees;
                 usePostingFeeQuote;
             }

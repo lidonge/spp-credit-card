@@ -162,7 +162,8 @@ Entity BillingAccount {
     business("Card product that prices the account") String productCode;
     business("Cardholder opted in to over-limit transactions, Reg Z 1026.56") boolean overLimitOptIn;
     business("Credit limit at opening, base of the first-year fee cap") long initialLimit;
-    business("Fees charged in the first twelve cycles as a condition of opening the account") long firstYearFees;
+    business("Date the account was opened, start of the first year of the fee cap") Date openedOn;
+    business("Capped fees (annual, cash advance, balance transfer, foreign transaction) charged in the first year after opening") long firstYearFees;
     business("Cycle number of the last annual fee, 0 for none") int lastAnnualCycle;
     business("Sequence of the open billing cycle, from 1") int cycleNo;
     business("Days captured in the open cycle") int days;
@@ -281,6 +282,7 @@ Contract FeeRequest {
     business("A penalty fee was already charged for the same event") boolean sameEventFeeCharged;
     Date assessedOn;
     business("Fee to charge, set by computeFee") long feeAmount;
+    business("The fee falls in the first year after account opening, so it counts toward the cap, Reg Z 1026.52(a)") boolean firstYear;
     business("The violation repeats one of the previous six billing cycles") boolean repeatViolation;
 }
 
@@ -362,7 +364,7 @@ atomic calculate resetCycleBalances(BillingAccount) {
     billingAccount.cycleFees = 0;
 }
 
-atomic calculate initAccount(BillingAccount) {
+atomic calculate initAccount(BillingAccount, BookOpening) {
     billingAccount.cycleNo = 1;
     resetCycleBalances;
     billingAccount.lastStatementBalance = 0;
@@ -372,6 +374,7 @@ atomic calculate initAccount(BillingAccount) {
     billingAccount.lastOverLimitCycle = 0;
     billingAccount.lastAnnualCycle = 0;
     billingAccount.firstYearFees = 0;
+    billingAccount.openedOn = bookOpening.openedOn;
     billingAccount.ytdInterest = 0;
     billingAccount.ytdFees = 0;
     billingAccount.overLimitOptIn = false;
@@ -562,6 +565,7 @@ atomic check checkFeeAllowed(BillingAccount, FeeRequest, OverLimitConsent) {
 }
 
 atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+    feeRequest.firstYear = false;
     feeRequest.repeatViolation = false;
     long last = billingAccount.lastLateCycle;
     if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
@@ -603,22 +607,47 @@ atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimit
     feeRequest.feeAmount = amount;
 }
 
-// Fees from the product terms. The annual fee is a condition of opening the account, so in the
-// first twelve cycles it is held to the share of the initial limit not yet used by such fees
-// (Reg Z 1026.52(a)); transaction fees are a share of the transaction amount.
+// The first year after account opening: from the opening date up to, not including, its first anniversary.
+atomic calculate markFirstYear(BillingAccount, FeeRequest) {
+    feeRequest.firstYear = false;
+    if (billingAccount.openedOn != null && feeRequest.assessedOn != null) {
+        if (feeRequest.assessedOn >= billingAccount.openedOn && feeRequest.assessedOn < billingAccount.openedOn + 1 year) {
+            feeRequest.firstYear = true;
+        }
+    }
+}
+
+// Fees from the product terms. The annual fee and the balance transfer fee are fees the consumer must pay as a
+// condition of the account, so in the first year after opening they share the cap of a share of the initial limit
+// (Reg Z 1026.52(a)); a fee above the room left is reduced to it (the excess is waived). A transaction fee is a
+// share of the transaction amount. Cash advance and foreign transaction fees are priced on the posting path.
 atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
     long amount = 0;
     if (feeRequest.feeType == FeeType.ANNUAL) {
         amount = billingTerms.annualFee;
-        long room = billingAccount.initialLimit * regulatoryLimits.firstYearFeeCapBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
-        if (billingAccount.cycleNo <= YEAR_CYCLES && amount > room) {
-            amount = max(room, 0);
-        }
     }
     if (feeRequest.feeType == FeeType.BALANCE_TRANSFER) {
         amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
     }
+    markFirstYear;
+    long room = billingAccount.initialLimit * regulatoryLimits.firstYearFeeCapBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
+    if (feeRequest.firstYear && amount > room) {
+        amount = max(room, 0);
+    }
     feeRequest.feeAmount = amount;
+}
+
+// Posting-path fees: the cash advance fee and then the foreign transaction fee each take what is left of the cap.
+atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest) {
+    markFirstYear;
+    if (feeRequest.firstYear) {
+        decimal(38,0) room = billingAccount.initialLimit * regulatoryLimits.firstYearFeeCapBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
+        room = max(room, 0);
+        postingFees.cashFee = min(postingFees.cashFee, room);
+        room = room - postingFees.cashFee;
+        postingFees.foreignFee = min(postingFees.foreignFee, room);
+        postingFees.total = postingFees.cashFee + postingFees.foreignFee;
+    }
 }
 
 atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
@@ -636,6 +665,9 @@ atomic check checkFeeDue(FeeRequest) {
 atomic calculate recordFeeTotals(BillingAccount, FeeRequest) {
     billingAccount.cycleFees = billingAccount.cycleFees + feeRequest.feeAmount;
     billingAccount.ytdFees = billingAccount.ytdFees + feeRequest.feeAmount;
+    if (feeRequest.firstYear) {
+        billingAccount.firstYearFees = billingAccount.firstYearFees + feeRequest.feeAmount;
+    }
 }
 
 atomic calculate recordFee(BillingAccount, FeeRequest) {
@@ -651,9 +683,6 @@ atomic calculate recordFee(BillingAccount, FeeRequest) {
     }
     if (feeRequest.feeType == FeeType.ANNUAL) {
         billingAccount.lastAnnualCycle = billingAccount.cycleNo;
-        if (billingAccount.cycleNo <= YEAR_CYCLES) {
-            billingAccount.firstYearFees = billingAccount.firstYearFees + feeRequest.feeAmount;
-        }
     }
 }
 

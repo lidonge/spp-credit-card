@@ -20,6 +20,13 @@ Reference PostingFees from cardbilling.PostingFees {
 
 Reference FeeRequest from cardbilling.FeeRequest {
     long feeAmount;
+    Date assessedOn;
+    boolean firstYear;
+}
+
+Reference RegulatoryLimits from cardbilling.RegulatoryLimits {
+    String regimeCode;
+    int firstYearFeeCapBp;
 }
 
 Reference CardAgreement from cardproduct.CardAgreement {
@@ -50,6 +57,7 @@ atomic calculate convertBillingAmount(FxQuote);
 atomic check checkConvertedAmount(FxQuote);
 atomic check checkAccountTerms(BillingAccount, BillingTerms, CardAgreement);
 atomic calculate pricePostingFees(FxQuote, BillingTerms, PostingFees);
+atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest);
 atomic check checkPostingFees(PostingFees);
 atomic query lockBillingAccount(BillingAccount);
 atomic calculate recordFeeTotals(BillingAccount, FeeRequest);
@@ -64,6 +72,8 @@ atomic calculate prepareFeeInput(CardTransaction, FxQuote, PostingFees, FeeReque
     postingFees.principal = cardTransaction.amount;
     postingFees.cash = cardTransaction.segment == BalanceSegment.CASH;
     feeRequest.feeAmount = 0;
+    feeRequest.assessedOn = cardTransaction.postedOn;
+    feeRequest.firstYear = false;
     fxQuote.billingAmount = 0;
     fxQuote.foreignFee = 0;
 }

@@ -634,19 +634,20 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     given BillingTerms "BASE" { productCode = "BASE"; cashFeeBp = 100; cashFeeMin = 100; foreignFeeBp = 100 };
     given BillingTerms "FX" { productCode = "FX"; cashFeeBp = 300; cashFeeMin = 500; foreignFeeBp = 300 };
     given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "FX" };
-    given BillingAccount "A1" { accountId = "A1"; productCode = "BASE"; cycleNo = 2; cycleFees = 0; ytdFees = 0 };
+    given BillingAccount "A1" { accountId = "A1"; productCode = "BASE"; cycleNo = 2; openedOn = "2026-12-01"; initialLimit = 100000; cycleFees = 0; ytdFees = 0 };
+    given RegulatoryLimits "US" { regimeCode = "US"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500; effectiveFrom = "2026-12-01" };
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
             cardNumber = "4000"; authId = "AUTH1"; amount = 11000; postedOn = "2026-12-02" };
         fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1100050 };
-        feeIncome = { bookId = "FEES" }
+        feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect rejected FX_POSTING_AMOUNT_MISMATCH;
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
             cardNumber = "4000"; authId = "AUTH1"; amount = 11001; postedOn = "2026-12-02" };
         fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1100050 };
-        feeIncome = { bookId = "FEES" }
+        feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect rejected FEE_INCOME_REQUIRED;
     expect NetworkClearing "VISA".cleared == 0;
@@ -665,7 +666,7 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
         clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
             cardNumber = "4000"; authId = "AUTH1"; amount = 11001; postedOn = "2026-12-02" };
         fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1100050 };
-        feeIncome = { bookId = "FEES" }
+        feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect accepted;
     expect reply.postingRequest.kind == POST_MATCHED;
@@ -679,6 +680,7 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect FeeIncome "FEES".total == -830;
     expect BillingAccount "A1".cycleFees == 830;
     expect BillingAccount "A1".ytdFees == 830;
+    expect BillingAccount "A1".firstYearFees == 830;
     expect NetworkClearing "VISA".cleared == 11001;
     expect NetworkSettlement "VISA".position == -11001;
     request reconcileNetwork { networkClearing = { networkId = "VISA" } }

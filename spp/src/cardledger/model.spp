@@ -100,6 +100,9 @@ Reference BillingAccount from cardbilling.BillingAccount {
     Date lastStatementOn;
     long cycleFees;
     long ytdFees;
+    Date openedOn;
+    long initialLimit;
+    long firstYearFees;
 }
 
 Reference PaymentAccount from cardpayment.PaymentAccount {
@@ -709,7 +712,7 @@ atomic query findAllTransactionTypes(TransactionType[]);
 
 Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
         PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding, NetworkClearing,
-        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook) {
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
@@ -770,6 +773,11 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 identify(billingTerms);
                 checkAccountTerms;
                 pricePostingFees;
+                if (postingFees.total > 0) {
+                    findRegulatoryLimits;
+                    identify(regulatoryLimits);
+                    capPostingFees;
+                }
                 checkPostingFees;
                 usePostingFeeQuote;
             }

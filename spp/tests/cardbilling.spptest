@@ -735,7 +735,7 @@ fixture feeBooks {
 
 fixture firstYearAccount {
     use feeBooks;
-    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 3; initialLimit = 100000; firstYearFees = 0; lastAnnualCycle = 0; graceRestored = true;
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 3; openedOn = "2026-01-01"; initialLimit = 100000; firstYearFees = 0; lastAnnualCycle = 0; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
 }
@@ -762,7 +762,7 @@ test "The annual fee in the first year is capped at 25 percent of the initial li
 
 test "The annual fee after the first year is the full configured fee" scenario assessFee {
     use feeBooks;
-    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 14; initialLimit = 100000; firstYearFees = 25000; lastAnnualCycle = 2; graceRestored = true;
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 14; openedOn = "2026-01-01"; initialLimit = 100000; firstYearFees = 25000; lastAnnualCycle = 2; graceRestored = true;
         days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     request {
@@ -795,8 +795,61 @@ test "Only the posting flow charges cash advance and foreign fees" scenario asse
     }
     expect accepted;
     expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 2000;
-    expect BillingAccount "A1".firstYearFees == 0;
+    expect BillingAccount "A1".firstYearFees == 2000;
     expect BillingAccount "A1".cycleFees == 2000;
+}
+
+// Reg Z 1026.52(a): annual and transaction fees share one cap of 25 percent of the initial limit in the first year.
+fixture limit400Account {
+    use feeBooks;
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 2; openedOn = "2026-03-01"; initialLimit = 40000; firstYearFees = 10000; lastAnnualCycle = 1; graceRestored = true;
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 10000; lastStatementBalance = 0; lastMinimumDue = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 10000; overLimitOptIn = false; lastCycleRevolved = false
+    };
+}
+
+test "A balance transfer fee is charged zero once the annual fee used the first-year cap" scenario assessFee {
+    use limit400Account;
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = BALANCE_TRANSFER; baseAmount = 25000; assessedOn = "2026-06-01" }
+    }
+    // cap 40000 * 25 percent = 10000, all used by the annual fee; the 4 percent fee of 1000 is waived
+    expect rejected NO_FEE_DUE;
+    expect BillingAccount "A1".firstYearFees == 10000;
+}
+
+test "A balance transfer fee is reduced to the room left under the first-year cap" scenario assessFee {
+    use feeBooks;
+    given BillingAccount "A1" { accountId = "A1"; productCode = "PLAT"; cycleNo = 2; openedOn = "2026-03-01"; initialLimit = 40000; firstYearFees = 9500; cycleFees = 0; ytdFees = 0 };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = BALANCE_TRANSFER; baseAmount = 25000; assessedOn = "2026-06-01" }
+    }
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 500;
+    expect BillingAccount "A1".firstYearFees == 10000;
+}
+
+test "The first year ends on the anniversary of the opening date" scenario assessFee {
+    use limit400Account;
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = BALANCE_TRANSFER; baseAmount = 25000; assessedOn = "2027-02-28" }
+    }
+    // the day before the anniversary is still the first year: waived
+    expect rejected NO_FEE_DUE;
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAT" };
+        regulatoryLimits = { regimeCode = "US-FEE" }; feeIncome = { bookId = "FEE" };
+        feeRequest = { feeType = BALANCE_TRANSFER; baseAmount = 25000; assessedOn = "2027-03-01" }
+    }
+    // on the anniversary the cap no longer applies and the fee does not count toward it
+    expect accepted;
+    expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 1000;
+    expect BillingAccount "A1".firstYearFees == 10000;
 }
 
 test "A clearing FX preview rounds minor units half up and quotes the account's foreign fee" scenario quoteCardholderBilling {
