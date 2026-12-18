@@ -58,3 +58,11 @@ in the first year; penalty fees never count.
 
 Tests: spp/tests/cardbilling.spptest (annual and balance transfer, partial room, anniversary day), spp/tests/cardposting.spptest
 (cash advance cap and anniversary, cash plus foreign fee), spp/tests/cardclearing.spptest (clearing posting).
+
+## D4 late fee amounts have no platform default
+
+The safe-harbour late fee amounts of Reg Z 1026.52(b)(1)(ii) are not fixed in the S++ sources: `RegulatoryLimits.firstFeeCap` and
+`repeatFeeCap`, and the product terms `BillingTerms.lateFeeFirst` and `lateFeeRepeat` (also the returned-payment and over-limit fees),
+are configuration with no default, so an unset value is 0 and no late fee is charged. A configuration sets them explicitly; the test
+fixtures do (for example 3200 and 4300 as caps). After the 2025-04-15 vacatur of the 2024 late fee rule the current safe-harbour
+amounts are not verified here, so a demo or sandbox configuration should set late fees to 0 unless the issuer supplies a verified figure.
