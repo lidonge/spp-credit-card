@@ -65,6 +65,27 @@ with minimum payments only, the 36-month payment, its total cost and the savings
 cover the monthly interest. Exempt: no balance, a minimum that clears the balance, two straight statements paid in full. Simplifications
 are in docs/departures.md D6. The warning wording and layout (Sample G-18) belong to the statement presentation, not built here.
 
+### Read-only views
+
+`listStatements` and `listCycleInterest` return an account's closed cycles in
+descending cycle order. Both retrieval scenarios take the account and statement
+identifiers. A statement outside the account produces the same rejection as an
+unknown identifier.
+
+`retrieveStatement` returns the stored statement and seven activity lines.
+The lines are the saved totals for purchases, cash advances, balance transfers,
+promotional charges, payments and credits, fees, and interest. Payments and
+credits are deducted when reconciling the balance. Individual ledger postings
+are available separately through `cardledger.browseTransactions`.
+
+`retrieveCycleInterest` uses the statement identifier as the interest
+identifier. It returns the charged total and minimum-interest top-up, plus the
+effective APR in basis points, average daily balance, interest, and grace for
+each balance bucket. The penalty flag and rates come from the historical
+statement. The APP SQL reads the closed-cycle snapshot for all four scenarios.
+These views supply the business facts for BIAN 14.0 `RetrieveBilling` and
+`RetrieveInterest`. [Credit Card OpenAPI](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CreditCard.yaml)
+
 ## Fees (1026.52(b))
 
 `fee = min(configured amount, safe harbour, dollar amount of the violation)`:

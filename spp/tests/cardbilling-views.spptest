@@ -1,0 +1,151 @@
+domain cardbilling;
+application cardplatform;
+
+fixture closedStatements {
+    // Statement identifiers sort in the opposite order from cycle numbers.
+    given Statement "ZZ-NEW" {
+        statementId = "ZZ-NEW"; accountId = "A1"; cycleNo = 2; daysInCycle = 28;
+        statementOn = "2026-02-28"; dueOn = "2026-03-25"; timelyOn = "2026-03-26";
+        previousBalance = 40000; purchases = 20000; cashAdvances = 5000;
+        balanceTransfers = 3000; promotionalCharges = 7000; paymentsAndCredits = 15000;
+        feesCharged = 150; interestTotal = 1000; newBalance = 61150; minimumDue = 2500;
+        interestPurchase = 400; interestCash = 360; interestTransfer = 140; interestPromo = 0; interestTopUp = 100;
+        aprPurchaseBp = 2900; aprCashBp = 3100; aprTransferBp = 2900; aprPromoBp = 2900;
+        adbPurchase = 18000; adbCash = 15000; adbTransfer = 6300; adbPromo = 0;
+        penaltyApplied = true; promoGraceApplied = true; ytdInterest = 1000
+    };
+    given Statement "AA-OLD" {
+        statementId = "AA-OLD"; accountId = "A1"; cycleNo = 1; daysInCycle = 31;
+        statementOn = "2026-01-31"; dueOn = "2026-02-25";
+        purchases = 40000; newBalance = 40000; minimumDue = 2500;
+        aprPurchaseBp = 1800; aprCashBp = 3000; aprTransferBp = 1200; graceApplied = true
+    };
+    given Statement "OTHER" {
+        statementId = "OTHER"; accountId = "A2"; cycleNo = 3;
+        statementOn = "2026-03-31"; dueOn = "2026-04-25"; interestTotal = 999
+    };
+}
+
+test "Statement history lists only the account's closed cycles, newest first" scenario listStatements {
+    use closedStatements;
+    request { statementAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.statementSummaries.size == 2;
+    expect reply.statementSummaries[0].statementId == "ZZ-NEW";
+    expect reply.statementSummaries[0].cycleNo == 2;
+    expect reply.statementSummaries[0].newBalance == 61150;
+    expect reply.statementSummaries[0].minimumDue == 2500;
+    expect reply.statementSummaries[1].statementId == "AA-OLD";
+    expect reply.statementSummaries[1].dueOn == "2026-02-25";
+}
+
+test "A closed statement includes its saved header and ordered activity lines" scenario retrieveStatement {
+    use closedStatements;
+    request { statementSelection = { accountId = "A1"; statementId = "ZZ-NEW" } }
+    expect accepted;
+    expect reply.statement.statementId == "ZZ-NEW";
+    expect reply.statement.accountId == "A1";
+    expect reply.statement.statementOn == "2026-02-28";
+    expect reply.statement.dueOn == "2026-03-25";
+    expect reply.statement.timelyOn == "2026-03-26";
+    expect reply.statement.previousBalance == 40000;
+    expect reply.statement.newBalance == 61150;
+    expect reply.statement.ytdInterest == 1000;
+    expect reply.statementLines.size == 7;
+    expect reply.statementLines[0].kind == PURCHASES;
+    expect reply.statementLines[0].amount == 20000;
+    expect reply.statementLines[1].kind == CASH_ADVANCES;
+    expect reply.statementLines[1].amount == 5000;
+    expect reply.statementLines[2].kind == BALANCE_TRANSFERS;
+    expect reply.statementLines[2].amount == 3000;
+    expect reply.statementLines[3].kind == PROMOTIONAL_CHARGES;
+    expect reply.statementLines[3].amount == 7000;
+    expect reply.statementLines[4].kind == PAYMENTS_AND_CREDITS;
+    expect reply.statementLines[4].amount == 15000;
+    expect reply.statementLines[5].kind == FEES;
+    expect reply.statementLines[5].amount == 150;
+    expect reply.statementLines[6].kind == INTEREST;
+    expect reply.statementLines[6].amount == 1000;
+}
+
+test "An older statement can be read with zero amounts and no timely date" scenario retrieveStatement {
+    use closedStatements;
+    request { statementSelection = { accountId = "A1"; statementId = "AA-OLD" } }
+    expect accepted;
+    expect reply.statement.timelyOn == null;
+    expect reply.statementLines.size == 7;
+    expect reply.statementLines[0].amount == 40000;
+    expect reply.statementLines[6].amount == 0;
+}
+
+test "Cycle interest history includes zero-interest cycles and excludes other accounts" scenario listCycleInterest {
+    use closedStatements;
+    request { statementAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.cycleInterestSummaries.size == 2;
+    expect reply.cycleInterestSummaries[0].statementId == "ZZ-NEW";
+    expect reply.cycleInterestSummaries[0].cycleNo == 2;
+    expect reply.cycleInterestSummaries[0].interestTotal == 1000;
+    expect reply.cycleInterestSummaries[1].statementId == "AA-OLD";
+    expect reply.cycleInterestSummaries[1].interestTotal == 0;
+}
+
+test "Interest detail reports the effective APR and interest inputs from the selected cycle" scenario retrieveCycleInterest {
+    use closedStatements;
+    request { statementSelection = { accountId = "A1"; statementId = "ZZ-NEW" } }
+    expect accepted;
+    expect reply.cycleInterestDetail.statementId == "ZZ-NEW";
+    expect reply.cycleInterestDetail.statementOn == "2026-02-28";
+    expect reply.cycleInterestDetail.daysInCycle == 28;
+    expect reply.cycleInterestDetail.penaltyApplied == true;
+    expect reply.cycleInterestDetail.interestTotal == 1000;
+    expect reply.cycleInterestDetail.interestTopUp == 100;
+    expect reply.cycleInterestDetail.aprPurchaseBp == 2900;
+    expect reply.cycleInterestDetail.adbPurchase == 18000;
+    expect reply.cycleInterestDetail.interestPurchase == 400;
+    expect reply.cycleInterestDetail.graceApplied == false;
+    expect reply.cycleInterestDetail.aprCashBp == 3100;
+    expect reply.cycleInterestDetail.adbCash == 15000;
+    expect reply.cycleInterestDetail.interestCash == 360;
+    expect reply.cycleInterestDetail.aprTransferBp == 2900;
+    expect reply.cycleInterestDetail.adbTransfer == 6300;
+    expect reply.cycleInterestDetail.interestTransfer == 140;
+    expect reply.cycleInterestDetail.aprPromoBp == 2900;
+    expect reply.cycleInterestDetail.adbPromo == 0;
+    expect reply.cycleInterestDetail.interestPromo == 0;
+    expect reply.cycleInterestDetail.promoGraceApplied == true;
+
+    request { statementSelection = { accountId = "A1"; statementId = "AA-OLD" } }
+    expect accepted;
+    expect reply.cycleInterestDetail.aprPurchaseBp == 1800;
+    expect reply.cycleInterestDetail.penaltyApplied == false;
+    expect reply.cycleInterestDetail.graceApplied == true;
+    expect reply.cycleInterestDetail.interestTotal == 0;
+}
+
+test "History is empty for an account with no closed statements" scenario listStatements {
+    use closedStatements;
+    request { statementAccount = { accountId = "NO-CLOSE" } }
+    expect accepted;
+    expect reply.statementSummaries.size == 0;
+
+    request listCycleInterest { statementAccount = { accountId = "NO-CLOSE" } }
+    expect accepted;
+    expect reply.cycleInterestSummaries.size == 0;
+}
+
+test "Missing and other-account statement identifiers produce the same rejection" scenario retrieveStatement {
+    use closedStatements;
+    request { statementSelection = { accountId = "A1"; statementId = "OTHER" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { statementSelection = { accountId = "A1"; statementId = "ABSENT" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Missing and other-account interest identifiers produce the same rejection" scenario retrieveCycleInterest {
+    use closedStatements;
+    request { statementSelection = { accountId = "A1"; statementId = "OTHER" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { statementSelection = { accountId = "A1"; statementId = "ABSENT" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

@@ -64,5 +64,10 @@ scope {
         repository billingAccount where (accountId == billingAccount.accountId) using records for update lockBillingAccount;
         repository nonReceivingDays where (regimeCode == dueCalendar.regimeCode and day >= dueCalendar.fromOn) using records nonReceivingDaysIn;
         repository statements where (accountId == billingAccount.accountId) using records statementsOf;
+        query statementSummaries using mybatis "mappers/cardbilling.xml#statementHistory" readStatementHistory;
+        query statement using mybatis "mappers/cardbilling.xml#statement" readStatement;
+        query statementLines using mybatis "mappers/cardbilling.xml#statementLines" readStatementLines;
+        query cycleInterestSummaries using mybatis "mappers/cardbilling.xml#cycleInterestHistory" readCycleInterestHistory;
+        query cycleInterestDetail using mybatis "mappers/cardbilling.xml#cycleInterest" readCycleInterest;
     }
 }
