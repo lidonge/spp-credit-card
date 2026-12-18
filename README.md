@@ -10,6 +10,13 @@ deployment) live in separate APP and PHY files. In this repository the S++
 sources are the requirements: there is no separate rule catalogue to keep in
 step with the code.
 
+> **Important.** All data in this repository is synthetic. Never put real card
+> numbers (PANs), CVVs or personal data in fixtures, tests or the sandbox. This
+> is a reference implementation: it is **not** PCI-DSS or otherwise regulatory
+> certified, and nothing here is legal advice. See also the
+> [departures from CardDemo](docs/departures.md#d4-late-fee-amounts-have-no-platform-default)
+> (D4: late fee amounts have no platform default, so a configuration must set them explicitly; unset means no late fee).
+
 <!-- facts:begin (S++ at a glance) -->
 
 **S++ at a glance**
@@ -33,7 +40,10 @@ compiler (`scripts/check-pro.sh`). The card lifecycle journey exercises the loca
 deployment across domains (`spp/tests/cardjourney.spptest`). See the
 [coverage matrix](docs/coverage-matrix.md) and [CardDemo departures](docs/departures.md).
 
-CI runs the native suite with the [S++ Basic SDK](https://github.com/lidonge/spp-basic).
+CI builds the [S++ Basic SDK](https://github.com/lidonge/spp-basic) and runs the
+native suite, the native suite in the testing deployment, the Spring Boot with
+MyBatis (H2) suite and the TypeScript suite (against a `postgres:16` service).
+A separate identifier-scan job runs only when a maintainer supplies the denylist secret.
 In the regression with Basic CLI `1.0-SNAPSHOT`, each Community target passes
 all 418 cases from 36 `.spptest` files, with 0 failures and 0 skips.
 
@@ -106,7 +116,7 @@ supplied as a repository secret.
 | `docs/` | P0 documents |
 | `spp/` | S++ business sources (from P1) |
 | `scripts/` | Identifier scan and the pre-push hook |
-| `.github/workflows/` | CI placeholder |
+| `.github/workflows/` | CI: native, testing deployment, Spring (H2), TypeScript (PostgreSQL 16) |
 
 ## Licence
 
