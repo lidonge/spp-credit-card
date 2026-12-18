@@ -101,3 +101,45 @@ test "A cancel before the set-up day is rejected" scenario cancelAutopay {
     request { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2026-11-01" } }
     expect rejected CANCEL_BEFORE_SETUP;
 }
+
+test "Read the stored autopay arrangement before and after suspension" scenario viewAutopayArrangement {
+    use statement;
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 8500 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+    request { autopaySelection = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayInstruction.accountId == "A1";
+    expect reply.autopayInstruction.fundingAccount == "CHK-1";
+    expect reply.autopayInstruction.mode == FIXED;
+    expect reply.autopayInstruction.fixedAmount == 8500;
+    expect reply.autopayInstruction.setUpOn == "2026-12-01";
+    expect reply.autopayInstruction.status == ACTIVE;
+    expect reply.autopayInstruction.failures == 0;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    expect accepted;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    expect accepted;
+    request { autopaySelection = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayInstruction.status == SUSPENDED;
+    expect reply.autopayInstruction.failures == 2;
+    expect reply.autopayInstruction.lastRunStatement == "S1";
+}
+
+test "Reading autopay rejects an unknown account or cancelled arrangement" scenario viewAutopayArrangement {
+    use minimumAutopay;
+    request { autopaySelection = { accountId = "A2" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request cancelAutopay {
+        autopayInstruction = { accountId = "A1" };
+        autopayChange = { effectiveOn = "2026-12-02" }
+    }
+    expect accepted;
+    request { autopaySelection = { accountId = "A1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

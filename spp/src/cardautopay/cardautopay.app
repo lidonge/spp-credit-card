@@ -17,5 +17,6 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query autopayInstruction using mybatis "mappers/cardautopay.xml#arrangement" readAutopayArrangement;
     }
 }

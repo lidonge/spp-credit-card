@@ -55,5 +55,6 @@ scope {
         query fileTotals using mybatis "mappers/cardclearing.xml#clearingControl" sumClearingFile;
         query fileTotals using mybatis "mappers/cardclearing.xml#settlementControl" sumSettlementFile;
         query fileSummaries using mybatis "mappers/cardclearing.xml#fileSummary" summarizeFile;
+        query settlementRecord using mybatis "mappers/cardclearing.xml#networkSettlement" readNetworkSettlement;
     }
 }

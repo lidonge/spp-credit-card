@@ -127,5 +127,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query productRevision using mybatis "mappers/cardproduct.xml#revision" readProductRevision;
+        query productRevisions using mybatis "mappers/cardproduct.xml#revisionHistory" readProductRevisionHistory;
     }
 }

@@ -686,3 +686,33 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     request reconcileNetwork { networkClearing = { networkId = "VISA" } }
     expect accepted;
 }
+
+test "Read an individual network settlement without moving cash" scenario viewNetworkSettlement {
+    use owed;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S1"; networkId = "VISA"; fileId = "CASH1"; direction = PAY_NETWORK; amount = 1200 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    request settleWithNetwork {
+        settlementRecord = { settlementId = "S2"; networkId = "VISA"; fileId = "CASH1"; direction = PAY_NETWORK; amount = 2700 };
+        networkClearing = { networkId = "VISA" };
+        issuerFunding = { fundId = "F1" }
+    }
+    expect accepted;
+    request { settlementSelection = { settlementId = "S2" } }
+    expect accepted;
+    expect reply.settlementRecord.settlementId == "S2";
+    expect reply.settlementRecord.networkId == "VISA";
+    expect reply.settlementRecord.fileId == "CASH1";
+    expect reply.settlementRecord.direction == PAY_NETWORK;
+    expect reply.settlementRecord.amount == 2700;
+    expect IssuerFunding "F1".position == -3900;
+    expect NetworkSettlement "VISA".position == -18100;
+}
+
+test "Reading a missing network settlement rejects the request" scenario viewNetworkSettlement {
+    request { settlementSelection = { settlementId = "MISSING" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
