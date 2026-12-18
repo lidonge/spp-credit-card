@@ -15,6 +15,9 @@ const int INSTALLMENT_DAYS = 30;
 const int MIN_WORKOUT_INSTALLMENTS = 3;
 const int REAGE_INTERVAL_DAYS = 365;
 const int PENALTY_REVIEW_MONTHS = 6;
+// Regime whose penalty APR rules this domain applies (Reg Z 1026.55, 1026.59, 1026.9(g)); accounts of another regime
+// (BillingAccount.regimeCode, fixed at opening, departures D5) never enter the penalty states.
+const String US_REGZ = "US-REGZ";
 
 Enum RejectionCode {
     ACCOUNT_ID_REQUIRED,
@@ -62,7 +65,10 @@ Contract AgeingInput {
     boolean lastDuePaidOnTime;
 }
 
-Reference BillingAccount from cardbilling.BillingAccount { business("Card account number") String accountId; }
+Reference BillingAccount from cardbilling.BillingAccount {
+    business("Card account number") String accountId;
+    business("Regime that governs the account, fixed at opening, for example US-REGZ") String regimeCode;
+}
 Reference PaymentAccount from cardpayment.PaymentAccount { business("Card account number") String accountId; }
 // Charge-off needs a frozen account (A-546 class C: freeze, then compute, then transfer): once frozen, no new
 // authorization or cardholder posting can reach the buckets between the snapshot and the write-off.
@@ -395,7 +401,7 @@ atomic calculate assessStage(DelinquencyState, AgeingInput, AgeingPolicy, Ageing
     }
 }
 
-atomic calculate assessPenalty(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice) {
+atomic calculate assessPenalty(DelinquencyState, BillingAccount, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice) {
     long penaltyDays = 60;
     long cureCount = 6;
     ageingRun.noticeDays = 45;
@@ -412,37 +418,40 @@ atomic calculate assessPenalty(DelinquencyState, AgeingInput, AgeingPolicy, Agei
     ageingRun.penaltyActivated = false;
     ageingRun.penaltyCured = false;
     ageingRun.noticeWithdrawn = false;
-    if (ageingInput.hasDue && ageingInput.lastDueCycle > delinquencyState.lastCountedCycle) {
-        delinquencyState.lastCountedCycle = ageingInput.lastDueCycle;
-        if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
-            if (ageingInput.lastDuePaidOnTime) {
-                delinquencyState.onTimeCount += 1;
-            } else {
-                delinquencyState.onTimeCount = 0;
+    // The penalty rules are those of US-REGZ; an account of any other regime is not assessed (no notice, no rate).
+    if (billingAccount && billingAccount.regimeCode == US_REGZ) {
+        if (ageingInput.hasDue && ageingInput.lastDueCycle > delinquencyState.lastCountedCycle) {
+            delinquencyState.lastCountedCycle = ageingInput.lastDueCycle;
+            if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
+                if (ageingInput.lastDuePaidOnTime) {
+                    delinquencyState.onTimeCount += 1;
+                } else {
+                    delinquencyState.onTimeCount = 0;
+                }
             }
         }
-    }
-    if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
-        if (delinquencyState.onTimeCount >= cureCount) {
-            delinquencyState.penaltyStatus = PenaltyStatus.NONE;
-            delinquencyState.onTimeCount = 0;
-            delinquencyState.nextReviewOn = null;
-            ageingRun.penaltyCured = true;
+        if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
+            if (delinquencyState.onTimeCount >= cureCount) {
+                delinquencyState.penaltyStatus = PenaltyStatus.NONE;
+                delinquencyState.onTimeCount = 0;
+                delinquencyState.nextReviewOn = null;
+                ageingRun.penaltyCured = true;
+            }
+        } else if (delinquencyState.penaltyStatus == PenaltyStatus.NOTICE_SENT) {
+            if (delinquencyState.dpd == 0) {
+                delinquencyState.penaltyStatus = PenaltyStatus.NONE;
+                ageingRun.noticeWithdrawn = true;
+            } else if (penaltyNotice && penaltyNotice.effectiveOn <= ageingRun.asOf) {
+                delinquencyState.penaltyStatus = PenaltyStatus.ACTIVE;
+                delinquencyState.onTimeCount = 0;
+                delinquencyState.nextReviewOn = penaltyNotice.effectiveOn + PENALTY_REVIEW_MONTHS months;
+                ageingRun.penaltyActivated = true;
+            }
+        } else if (delinquencyState.dpd > penaltyDays) {
+            delinquencyState.penaltyStatus = PenaltyStatus.NOTICE_SENT;
+            delinquencyState.penaltyNoticeNo += 1;
+            ageingRun.noticeSent = true;
         }
-    } else if (delinquencyState.penaltyStatus == PenaltyStatus.NOTICE_SENT) {
-        if (delinquencyState.dpd == 0) {
-            delinquencyState.penaltyStatus = PenaltyStatus.NONE;
-            ageingRun.noticeWithdrawn = true;
-        } else if (penaltyNotice && penaltyNotice.effectiveOn <= ageingRun.asOf) {
-            delinquencyState.penaltyStatus = PenaltyStatus.ACTIVE;
-            delinquencyState.onTimeCount = 0;
-            delinquencyState.nextReviewOn = penaltyNotice.effectiveOn + PENALTY_REVIEW_MONTHS months;
-            ageingRun.penaltyActivated = true;
-        }
-    } else if (delinquencyState.dpd > penaltyDays) {
-        delinquencyState.penaltyStatus = PenaltyStatus.NOTICE_SENT;
-        delinquencyState.penaltyNoticeNo += 1;
-        ageingRun.noticeSent = true;
     }
 }
 
@@ -574,6 +583,7 @@ Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[
         findPenaltyNotice;
     }
     keyAccounts;
+    findBillingAccount;
     statementsOf;
     paymentsOf;
     deriveAgeing;

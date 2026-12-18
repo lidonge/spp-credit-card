@@ -98,6 +98,13 @@ All in one quantum update per event, over the played `CardBalance` (cardledger) 
 | Fee F | `postFee` | `FeeIncome.total -> CardBalance.fees : F`; `CardLine.available -> used : F` (bound lifted) |
 | Cycle close | `billBuckets` | `cycle<Segment> -> billed<Segment>` for purchase, cash, transfer |
 
+## Penalty APR and the regime
+
+`closeCycle` applies `penaltyAprBp` only while the account's penalty status in `carddelinquency` is ACTIVE. That status is
+set only for accounts whose `BillingAccount.regimeCode` is `US-REGZ` (Reg Z 1026.55(b)(4), 1026.9(g), 1026.59; departures D5): a
+notice after more than 60 days past due, the rate 45 days after the notice, the end after 6 on-time minimums, a review every six
+months. The day counts come from `AgeingPolicy`. An account of another regime never leaves status NONE.
+
 ## Platform finding
 
 A `Date` field on an entity that is updated makes the update fail with
