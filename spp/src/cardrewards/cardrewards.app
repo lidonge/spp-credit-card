@@ -53,5 +53,8 @@ scope {
         repository rewardRules where (productCode == rewardRule.productCode) using records findRulesOfProduct;
         repository rewardLots where (accountId == rewardRedemption.accountId) using records findRedemptionLots;
         repository rewardLots where (accountId == rewardLot.accountId) using records findLotsOfAccount;
+        query pointsExpirationView using mybatis "mappers/cardrewards.xml#pointsExpiration" readPointsExpiration;
+        query rewardLot using mybatis "mappers/cardrewards.xml#transactionAward" readTransactionAward;
+        query rewardRedemption using mybatis "mappers/cardrewards.xml#transactionRedemption" readTransactionRedemption;
     }
 }

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cardrewards">
+
+  <select id="pointsExpiration" resultType="result">
+    select accountId, expiryDay, sum(remaining) as pointsRemaining
+    from REWARD_LOT
+    where accountId = #{pointsExpirationSelection.accountId}
+      and expiryDay = #{pointsExpirationSelection.expiryDay}
+    group by accountId, expiryDay
+  </select>
+
+  <select id="transactionAward" resultType="result">
+    select accountId, expiryDay, txnId, categoryCode, amount, multiplierPct,
+           earned, remaining, refunded, clawed, unrecovered, status, lastReason
+    from REWARD_LOT
+    where accountId = #{rewardTransactionSelection.accountId}
+      and txnId = #{rewardTransactionSelection.transactionRef}
+  </select>
+
+  <select id="transactionRedemption" resultType="result">
+    select redemptionId, accountId, points, credit, redeemedOn, awardCode
+    from REWARD_REDEMPTION
+    where accountId = #{rewardTransactionSelection.accountId}
+      and redemptionId = #{rewardTransactionSelection.transactionRef}
+  </select>
+
+</mapper>

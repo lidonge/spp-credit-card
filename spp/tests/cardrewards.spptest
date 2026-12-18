@@ -433,3 +433,95 @@ test "Catalogue redemption rejects expired points and unavailable awards without
     expect rejected INSUFFICIENT_POINTS;
     expect PointsBalance "A1".points == 970;
 }
+
+test "Expiry view totals remaining points for one account and exact date" scenario viewPointsExpiration {
+    use earnedDining;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T2"; categoryCode = "5411"; amount = 8000 };
+        earnEvent = { earnedOn = "2026-12-05" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request awardPoints {
+        rewardLot = { accountId = "A1"; txnId = "T3"; categoryCode = "5411"; amount = 5000 };
+        earnEvent = { earnedOn = "2026-12-06" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardRule = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271205 } }
+    expect accepted;
+    expect reply.pointsExpirationView.pointsRemaining == 530;
+    expect reply.pointsExpirationView.expiryDay == 20271205;
+    request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271206 } }
+    expect accepted;
+    expect reply.pointsExpirationView.pointsRemaining == 100;
+    expect PointsBalance "A1".points == 630;
+    request { pointsExpirationSelection = { accountId = "A2"; expiryDay = 20271205 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271207 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Expiry view returns zero after an existing lot expires" scenario viewPointsExpiration {
+    use earnedDining;
+    request expirePoints {
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardLot = { accountId = "A1" };
+        pointsExpiry = { asOf = "2027-12-05" }
+    }
+    expect accepted;
+    request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271205 } }
+    expect accepted;
+    expect reply.pointsExpirationView.pointsRemaining == 0;
+    expect PointsBalance "A1".points == 0;
+}
+
+test "Award lookup returns one account-scoped transaction and its lot state" scenario viewRewardTransaction {
+    use earnedDining;
+    request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "T1"; kind = AWARD } }
+    expect accepted;
+    expect reply.rewardLot.txnId == "T1";
+    expect reply.rewardLot.earned == 370;
+    expect reply.rewardLot.remaining == 370;
+    expect reply.rewardLot.status == OPEN;
+    request { rewardTransactionSelection = { accountId = "A2"; transactionRef = "T1"; kind = AWARD } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "UNKNOWN"; kind = AWARD } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Redemption lookup is scoped by account and requires an explicit transaction kind" scenario viewRewardTransaction {
+    use earnedBig;
+    use cardSide;
+    request redeemPoints {
+        rewardRedemption = { redemptionId = "T1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
+        pointsBalance = { accountId = "A1" };
+        pointsPool = { poolId = "POOL" };
+        rewardProgram = { productCode = "GOLD" };
+        rewardsExpense = { expenseId = "EXP" };
+        rewardLot = { accountId = "A1" }
+    }
+    expect accepted;
+    request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "T1"; kind = REDEMPTION } }
+    expect accepted;
+    expect reply.rewardRedemption.redemptionId == "T1";
+    expect reply.rewardRedemption.points == 1000;
+    expect reply.rewardRedemption.credit == 1000;
+    expect reply.rewardRedemption.redeemedOn == "2026-12-20";
+    request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "T1"; kind = AWARD } }
+    expect accepted;
+    expect reply.rewardLot.earned == 6000;
+    expect reply.rewardLot.remaining == 5000;
+    expect PointsBalance "A1".points == 5000;
+    request { rewardTransactionSelection = { accountId = "A2"; transactionRef = "T1"; kind = REDEMPTION } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "T1" } }
+    expect rejected REWARD_TRANSACTION_KIND_REQUIRED;
+}

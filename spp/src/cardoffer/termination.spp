@@ -1,0 +1,29 @@
+domain cardoffer;
+
+Contract OfferTermination {
+    String offerId;
+    business("Day the issuer terminates the outstanding offer") Date decidedOn;
+}
+
+take OfferTermination as CardOffer { mapsame; }
+take OfferTermination as OfferResponse { mapsame; }
+
+atomic check checkOfferTermination(CardOffer, OfferTermination) {
+    require(offerTermination.decidedOn != null && offerTermination.decidedOn >= cardOffer.offeredOn
+        && offerTermination.decidedOn <= cardOffer.expiresOn, OfferRejection.OUTSIDE_WINDOW);
+}
+
+atomic calculate prepareTermination(OfferResponse, OfferTermination) {
+    offerResponse = offerTermination;
+    offerResponse.decision = OfferDecision.TERMINATED;
+}
+
+Scenario terminateCardOffer(CardOffer, OfferResponse, OfferTermination) {
+    findCardOffer by offerTermination;
+    identify(cardOffer);
+    checkOfferTermination;
+    findOfferResponse by offerTermination;
+    requireUndecided;
+    prepareTermination;
+    transaction { insertOfferResponse; }
+}

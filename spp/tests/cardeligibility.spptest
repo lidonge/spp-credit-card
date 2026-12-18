@@ -90,3 +90,47 @@ test "Missing or invalid assessment inputs cannot create a result" scenario asse
     request viewEligibilityAssessment { assessmentSelection = { assessmentId = "E1" } }
     expect rejected;
 }
+
+fixture assessedEligibility {
+    use tenurePolicy;
+    request assessCardEligibility {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 6 }
+    }
+    expect accepted;
+}
+
+test "A positive assessment allows one dated permission grant" scenario grantCardEligibility {
+    use assessedEligibility;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-01"; validThrough = "2026-12-31" } }
+    expect accepted;
+    expect reply.eligibilityGrant.assessmentId == "E1";
+    expect reply.eligibilityGrant.grantedOn == "2026-12-01";
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-02"; validThrough = "2027-01-31" } }
+    expect rejected GRANT_EXISTS;
+    expect EligibilityGrant "E1".validThrough == "2026-12-31";
+}
+
+test "Missing and negative assessments cannot authorize a grant" scenario grantCardEligibility {
+    use tenurePolicy;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-01"; validThrough = "2026-12-31" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request assessCardEligibility {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 5 }
+    }
+    expect accepted;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-01"; validThrough = "2026-12-31" } }
+    expect rejected NOT_ELIGIBLE;
+}
+
+test "Grant dates are required and permit a one-day inclusive window" scenario grantCardEligibility {
+    use assessedEligibility;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; validThrough = "2026-12-31" } }
+    expect rejected GRANT_WINDOW_INVALID;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-01" } }
+    expect rejected GRANT_WINDOW_INVALID;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-02"; validThrough = "2026-12-01" } }
+    expect rejected GRANT_WINDOW_INVALID;
+    request { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-01"; validThrough = "2026-12-01" } }
+    expect accepted;
+    expect EligibilityGrant "E1".validThrough == "2026-12-01";
+}

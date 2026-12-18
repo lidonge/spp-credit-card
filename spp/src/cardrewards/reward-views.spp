@@ -1,0 +1,46 @@
+domain cardrewards;
+
+Contract PointsExpirationSelection {
+    String accountId;
+    business("Expiration date as YYYYMMDD") long expiryDay;
+}
+
+Role PointsExpirationView {
+    String accountId;
+    long expiryDay;
+    business("Points still in the lots scheduled to expire on this day") long pointsRemaining;
+}
+
+Enum RewardTransactionKind { AWARD, REDEMPTION }
+
+Contract RewardTransactionSelection {
+    String accountId;
+    business("Posted transaction identifier for an award, or the redemption identifier") String transactionRef;
+    RewardTransactionKind kind;
+}
+
+atomic query readPointsExpiration(PointsExpirationSelection, PointsExpirationView);
+atomic query readTransactionAward(RewardTransactionSelection, RewardLot);
+atomic query readTransactionRedemption(RewardTransactionSelection, RewardRedemption);
+
+atomic check checkTransactionKind(RewardTransactionSelection) {
+    require(rewardTransactionSelection.kind == RewardTransactionKind.AWARD
+        || rewardTransactionSelection.kind == RewardTransactionKind.REDEMPTION,
+        RejectionCode.REWARD_TRANSACTION_KIND_REQUIRED);
+}
+
+readonly Scenario viewPointsExpiration(PointsExpirationSelection, PointsExpirationView) {
+    readPointsExpiration;
+    identify(pointsExpirationView);
+}
+
+readonly Scenario viewRewardTransaction(RewardTransactionSelection, RewardLot, RewardRedemption) {
+    checkTransactionKind;
+    if (rewardTransactionSelection.kind == RewardTransactionKind.AWARD) {
+        readTransactionAward;
+        identify(rewardLot);
+    } else {
+        readTransactionRedemption;
+        identify(rewardRedemption);
+    }
+}
