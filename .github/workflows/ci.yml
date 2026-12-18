@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lidonge/spp-basic
-          ref: 7e4072cdbc0d709331d3b6b66369eed727848cd7 # spp-basic main, verified 375x3 with batch C
+          ref: f10ab43d1b585ceb232b560d73c6f5aa9306862b # spp-basic main, verified 380x3 with F11 + Reg Z cap
           path: spp-basic
       - uses: actions/setup-java@v4
         with:
