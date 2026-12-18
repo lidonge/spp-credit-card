@@ -35,7 +35,19 @@ Enum RejectionCode {
     CLAIM_PURCHASE_REQUIRED,
     CLAIM_EVIDENCE_REQUIRED,
     CLAIM_THRESHOLD_NOT_MET,
-    CLAIM_NOT_PENDING
+    CLAIM_NOT_PENDING,
+    NETWORK_TERMS_INVALID,
+    NETWORK_TERMS_EXIST,
+    NETWORK_TERMS_REQUIRED,
+    CHARGEBACK_REQUIRED,
+    NETWORK_CASE_EXISTS,
+    NETWORK_AMOUNT_INVALID,
+    NETWORK_DATE_INVALID,
+    NETWORK_STAGE_INVALID,
+    NETWORK_WINDOW_CLOSED,
+    NETWORK_OUTCOME_INVALID,
+    REPRESENTMENT_AMOUNT_INVALID,
+    RESOLUTION_REQUIRED
 }
 
 // Value positions of other domains are played in the APP from their owners (one quantum store), so one update moves
@@ -646,4 +658,385 @@ Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspe
 readonly Scenario viewClaimProtection(ClaimProtection, IssuerClaim[]) {
     findClaimsOfAccount;
     sumClaimProtection;
+}
+
+// Network dispute cycle after a chargeback (issuer side). Public source: the card networks publish this sequence
+// (second presentment by the merchant, pre-arbitration, arbitration) with day counts that differ by network, region
+// and reason; so no number is fixed here: NetworkDisputeTerms is a configuration entity that holds every window.
+// Every stage is a fact recorded once; money moves only when the case closes and the Reg Z case is resolved. The
+// receivable from the network is the credit confirmed in resolveDispute (DisputeSuspense.networkRecoverable). The part
+// of it the network does not return either stays with the issuer (absorbed: the cardholder keeps the credit, the
+// default under 1026.13(e) and (g)) or, when the terms say so, goes back to the cardholder's billed balance.
+Enum NetworkStage {
+    CHARGEBACK_FILED,
+    REPRESENTED,
+    PRE_ARBITRATION,
+    PRE_ARBITRATION_DECLINED,
+    PRE_ARBITRATION_CONCEDED,
+    ARBITRATION,
+    CLOSED
+}
+Enum NetworkOutcome {
+    ISSUER_ACCEPTED,
+    MERCHANT_CONCEDED,
+    ARBITRATION_WON,
+    ARBITRATION_LOST,
+    ARBITRATION_WITHDRAWN
+}
+
+// Configuration: unset day counts are rejected, nothing is assumed. A change is a new termsId; cases keep the terms
+// they opened with.
+Entity NetworkDisputeTerms {
+    business("Terms identifier") String termsId;
+    business("Days the issuer has to answer a second presentment (accept or file pre-arbitration)") long issuerReviewDays;
+    business("Days the merchant side has to answer a pre-arbitration") long preArbitrationResponseDays;
+    business("Days the issuer has to file arbitration after a declined pre-arbitration") long arbitrationFilingDays;
+    business("First day the terms apply") Date effectiveOn;
+    business("Network loss goes back to the cardholder's billed balance; false: the issuer absorbs it") boolean reverseCreditOnLoss;
+}
+
+// Mutable part of a network case; it holds no Date (see DisputeState).
+Entity NetworkCase {
+    business("Dispute case number") String disputeId;
+    business("Terms that apply to this case") String termsId;
+    NetworkStage stage;
+    business("Amount the issuer charged back to the merchant side") long chargebackAmount;
+    business("Amount the merchant side presented again (second presentment)") long representedAmount;
+    NetworkOutcome outcome;
+    business("Terms flag copied at opening: a network loss goes back to the cardholder") boolean reverseCreditOnLoss;
+    business("Part of the receivable the network returns") long recoveredAmount;
+    business("Part of the receivable the network does not return") long lostAmount;
+}
+
+take NetworkCase as DisputeCase { mapsame; }
+take NetworkCase as DisputeState { mapsame; }
+take NetworkCase as DisputeOutcome { mapsame; }
+take NetworkCase as NetworkDisputeTerms { mapsame; }
+
+Entity NetworkFiling { business("Dispute case number") String disputeId; Date filedOn; }
+Entity Representment {
+    business("Dispute case number") String disputeId;
+    Date receivedOn;
+    long amount;
+    business("Last day the issuer can accept or file pre-arbitration") Date issuerDecideBy;
+}
+Entity PreArbitration {
+    business("Dispute case number") String disputeId;
+    Date filedOn;
+    business("Last day the merchant side can answer") Date responseBy;
+}
+Entity PreArbitrationResponse {
+    business("Dispute case number") String disputeId;
+    Date respondedOn;
+    business("Answered after the window: counts as accepted by the merchant side") boolean late;
+    business("Last day the issuer can file arbitration") Date arbitrationFileBy;
+}
+Entity Arbitration {
+    business("Dispute case number") String disputeId;
+    Date filedOn;
+    business("Amount the merchant side contests, taken from its second presentment") long contestedAmount;
+}
+Entity NetworkClosure { business("Dispute case number") String disputeId; Date closedOn; NetworkOutcome outcome; }
+
+take NetworkCase as NetworkFiling { mapsame; }
+take NetworkCase as Representment { mapsame; }
+take NetworkCase as PreArbitration { mapsame; }
+take NetworkCase as PreArbitrationResponse { mapsame; }
+
+Contract NetworkTermsSetting { Date effectiveOn; }
+Contract NetworkOpening { Date filedOn; long chargebackAmount; }
+Contract RepresentmentNotice { Date receivedOn; long amount; }
+Contract PreArbitrationNotice { Date filedOn; }
+Contract PreArbitrationAnswer { Date respondedOn; boolean merchantAccepts; }
+Contract ArbitrationNotice { Date filedOn; }
+Contract NetworkClosing {
+    Date closedOn;
+    NetworkOutcome outcome;
+    business("Receivable the case covers: the chargeback amount up to the credit the resolution confirmed") long claimed;
+    long recovered;
+    long lost;
+    business("Lost part the issuer absorbs") long toAbsorb;
+    business("Lost part put back on the cardholder's billed balance") long toReversed;
+    long toBilledPurchase;
+    long toBilledCash;
+    long toBilledTransfer;
+    long toBilledPromo;
+}
+
+atomic check checkNetworkTermsInput(NetworkDisputeTerms, NetworkTermsSetting) {
+    require(networkTermsSetting.effectiveOn != null, RejectionCode.NETWORK_TERMS_INVALID);
+    require(networkDisputeTerms.termsId != BLANK, RejectionCode.NETWORK_TERMS_INVALID);
+    require(networkDisputeTerms.issuerReviewDays > 0 && networkDisputeTerms.preArbitrationResponseDays > 0
+        && networkDisputeTerms.arbitrationFilingDays > 0, RejectionCode.NETWORK_TERMS_INVALID);
+}
+
+atomic calculate stampNetworkTerms(NetworkDisputeTerms, NetworkTermsSetting) {
+    networkDisputeTerms.effectiveOn = networkTermsSetting.effectiveOn;
+}
+
+atomic check checkNetworkTermsAbsent(NetworkDisputeTerms) {
+    require(!networkDisputeTerms, RejectionCode.NETWORK_TERMS_EXIST);
+}
+
+atomic check checkNetworkOpening(DisputeCase, DisputeState, NetworkCase, NetworkDisputeTerms, NetworkOpening) {
+    require(disputeCase && disputeState, RejectionCode.TRANSACTION_NOT_FOUND);
+    require(disputeState.chargebackRaised, RejectionCode.CHARGEBACK_REQUIRED);
+    require(networkDisputeTerms, RejectionCode.NETWORK_TERMS_REQUIRED);
+    require(!networkCase, RejectionCode.NETWORK_CASE_EXISTS);
+    require(networkOpening.chargebackAmount > 0 && networkOpening.chargebackAmount <= disputeCase.provisionalAmount,
+        RejectionCode.NETWORK_AMOUNT_INVALID);
+    require(networkOpening.filedOn >= disputeCase.noticeReceivedOn && networkOpening.filedOn >= networkDisputeTerms.effectiveOn,
+        RejectionCode.NETWORK_DATE_INVALID);
+}
+
+atomic calculate stampNetworkCase(NetworkCase, NetworkDisputeTerms, NetworkFiling, NetworkOpening) {
+    networkCase.stage = NetworkStage.CHARGEBACK_FILED;
+    networkCase.reverseCreditOnLoss = networkDisputeTerms.reverseCreditOnLoss;
+    networkCase.chargebackAmount = networkOpening.chargebackAmount;
+    networkCase.representedAmount = 0;
+    networkCase.recoveredAmount = 0;
+    networkCase.lostAmount = 0;
+    networkFiling.disputeId = networkCase.disputeId;
+    networkFiling.filedOn = networkOpening.filedOn;
+}
+
+atomic check checkRepresentment(NetworkCase, NetworkFiling, RepresentmentNotice) {
+    require(networkCase.stage == NetworkStage.CHARGEBACK_FILED, RejectionCode.NETWORK_STAGE_INVALID);
+    require(representmentNotice.amount > 0 && representmentNotice.amount <= networkCase.chargebackAmount,
+        RejectionCode.REPRESENTMENT_AMOUNT_INVALID);
+    require(representmentNotice.receivedOn >= networkFiling.filedOn, RejectionCode.NETWORK_DATE_INVALID);
+}
+
+// The merchant side presents again, possibly for less than the chargeback. The issuer decides within the configured days.
+atomic calculate planRepresentment(NetworkCase, NetworkDisputeTerms, Representment, RepresentmentNotice) {
+    representment.disputeId = networkCase.disputeId;
+    representment.receivedOn = representmentNotice.receivedOn;
+    representment.amount = representmentNotice.amount;
+    representment.issuerDecideBy = representmentNotice.receivedOn + networkDisputeTerms.issuerReviewDays days;
+    networkCase.representedAmount = representmentNotice.amount;
+    networkCase.stage = NetworkStage.REPRESENTED;
+}
+
+atomic check checkPreArbitration(NetworkCase, Representment, PreArbitrationNotice) {
+    require(networkCase.stage == NetworkStage.REPRESENTED, RejectionCode.NETWORK_STAGE_INVALID);
+    require(preArbitrationNotice.filedOn >= representment.receivedOn, RejectionCode.NETWORK_DATE_INVALID);
+    require(preArbitrationNotice.filedOn <= representment.issuerDecideBy, RejectionCode.NETWORK_WINDOW_CLOSED);
+}
+
+atomic calculate planPreArbitration(NetworkCase, NetworkDisputeTerms, PreArbitration, PreArbitrationNotice) {
+    preArbitration.disputeId = networkCase.disputeId;
+    preArbitration.filedOn = preArbitrationNotice.filedOn;
+    preArbitration.responseBy = preArbitrationNotice.filedOn + networkDisputeTerms.preArbitrationResponseDays days;
+    networkCase.stage = NetworkStage.PRE_ARBITRATION;
+}
+
+atomic check checkPreArbitrationAnswer(NetworkCase, PreArbitration, PreArbitrationAnswer) {
+    require(networkCase.stage == NetworkStage.PRE_ARBITRATION, RejectionCode.NETWORK_STAGE_INVALID);
+    require(preArbitrationAnswer.respondedOn >= preArbitration.filedOn, RejectionCode.NETWORK_DATE_INVALID);
+}
+
+// An answer after the window counts as the merchant side giving in; otherwise its answer decides.
+atomic calculate planPreArbitrationAnswer(NetworkCase, NetworkDisputeTerms, PreArbitration, PreArbitrationResponse, PreArbitrationAnswer) {
+    preArbitrationResponse.disputeId = networkCase.disputeId;
+    preArbitrationResponse.respondedOn = preArbitrationAnswer.respondedOn;
+    preArbitrationResponse.late = preArbitrationAnswer.respondedOn > preArbitration.responseBy;
+    preArbitrationResponse.arbitrationFileBy = preArbitrationAnswer.respondedOn + networkDisputeTerms.arbitrationFilingDays days;
+    if (preArbitrationAnswer.merchantAccepts || preArbitrationResponse.late) {
+        networkCase.stage = NetworkStage.PRE_ARBITRATION_CONCEDED;
+    } else {
+        networkCase.stage = NetworkStage.PRE_ARBITRATION_DECLINED;
+    }
+}
+
+atomic check checkArbitration(NetworkCase, PreArbitrationResponse, ArbitrationNotice) {
+    require(networkCase.stage == NetworkStage.PRE_ARBITRATION_DECLINED, RejectionCode.NETWORK_STAGE_INVALID);
+    require(arbitrationNotice.filedOn >= preArbitrationResponse.respondedOn, RejectionCode.NETWORK_DATE_INVALID);
+    require(arbitrationNotice.filedOn <= preArbitrationResponse.arbitrationFileBy, RejectionCode.NETWORK_WINDOW_CLOSED);
+}
+
+atomic calculate planArbitration(NetworkCase, Arbitration, ArbitrationNotice) {
+    arbitration.disputeId = networkCase.disputeId;
+    arbitration.contestedAmount = networkCase.representedAmount;
+    arbitration.filedOn = arbitrationNotice.filedOn;
+    networkCase.stage = NetworkStage.ARBITRATION;
+}
+
+// The outcome has to fit the stage: the issuer gives up after a second presentment or a declined pre-arbitration; the
+// merchant side gives in at pre-arbitration; arbitration ends won, lost or withdrawn. Money needs the resolved case.
+atomic check checkNetworkClosing(NetworkCase, DisputeCase, DisputeOutcome, NetworkClosing) {
+    require(networkClosing.outcome != null, RejectionCode.NETWORK_OUTCOME_INVALID);
+    require(networkCase.stage == NetworkStage.REPRESENTED || networkCase.stage == NetworkStage.PRE_ARBITRATION_DECLINED
+        || networkCase.stage == NetworkStage.PRE_ARBITRATION_CONCEDED || networkCase.stage == NetworkStage.ARBITRATION,
+        RejectionCode.NETWORK_STAGE_INVALID);
+    require(networkClosing.outcome == NetworkOutcome.ISSUER_ACCEPTED
+        ? (networkCase.stage == NetworkStage.REPRESENTED || networkCase.stage == NetworkStage.PRE_ARBITRATION_DECLINED)
+        : (networkClosing.outcome == NetworkOutcome.MERCHANT_CONCEDED
+            ? networkCase.stage == NetworkStage.PRE_ARBITRATION_CONCEDED
+            : networkCase.stage == NetworkStage.ARBITRATION), RejectionCode.NETWORK_OUTCOME_INVALID);
+    require(networkClosing.closedOn >= disputeCase.noticeReceivedOn, RejectionCode.NETWORK_DATE_INVALID);
+    require(disputeOutcome, RejectionCode.RESOLUTION_REQUIRED);
+}
+
+// Recovered: all of the claim when the issuer wins or the merchant side gives in; otherwise what the second
+// presentment did not take back. The lost part is absorbed, or goes back to the segment of the disputed purchase.
+atomic calculate planNetworkClosing(NetworkCase, DisputeCase, DisputeOutcome, NetworkClosing) {
+    if (disputeCase.segment == null) {
+        disputeCase.segment = BalanceSegment.PURCHASE;
+    }
+    networkClosing.claimed = min(networkCase.chargebackAmount, disputeOutcome.creditedAmount);
+    long kept = max(networkCase.chargebackAmount - networkCase.representedAmount, 0);
+    networkClosing.recovered = min(kept, networkClosing.claimed);
+    if (networkClosing.outcome == NetworkOutcome.MERCHANT_CONCEDED || networkClosing.outcome == NetworkOutcome.ARBITRATION_WON) {
+        networkClosing.recovered = networkClosing.claimed;
+    }
+    networkClosing.lost = networkClosing.claimed - networkClosing.recovered;
+    networkClosing.toReversed = 0;
+    if (networkCase.reverseCreditOnLoss) {
+        networkClosing.toReversed = networkClosing.lost;
+    }
+    networkClosing.toAbsorb = networkClosing.lost - networkClosing.toReversed;
+    networkClosing.toBilledPurchase = disputeCase.segment == BalanceSegment.PURCHASE ? networkClosing.toReversed : 0;
+    networkClosing.toBilledCash = disputeCase.segment == BalanceSegment.CASH ? networkClosing.toReversed : 0;
+    networkClosing.toBilledTransfer = disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? networkClosing.toReversed : 0;
+    networkClosing.toBilledPromo = disputeCase.segment == BalanceSegment.PROMOTIONAL ? networkClosing.toReversed : 0;
+    networkCase.stage = NetworkStage.CLOSED;
+    networkCase.outcome = networkClosing.outcome;
+    networkCase.recoveredAmount = networkClosing.recovered;
+    networkCase.lostAmount = networkClosing.lost;
+}
+
+atomic calculate recordNetworkClosure(NetworkClosure, NetworkCase, NetworkClosing) {
+    networkClosure.disputeId = networkCase.disputeId;
+    networkClosure.closedOn = networkClosing.closedOn;
+    networkClosure.outcome = networkClosing.outcome;
+}
+
+// The network lost: the receivable shrinks by the lost part, which either stays the issuer's loss or goes back to the
+// cardholder's billed balance with the credit line taken up again. What the network returns stays on the receivable
+// for cardclearing.settleChargebackWithNetwork to bring in.
+quantum update settleNetworkLoss(NetworkClosing, DisputeSuspense, CardBalance, CardLine) {
+    disputeSuspense.networkRecoverable -> disputeSuspense.absorbed : networkClosing.toAbsorb;
+    disputeSuspense.networkRecoverable -> cardBalance.billedPurchase : networkClosing.toBilledPurchase;
+    disputeSuspense.networkRecoverable -> cardBalance.billedCash : networkClosing.toBilledCash;
+    disputeSuspense.networkRecoverable -> cardBalance.billedTransfer : networkClosing.toBilledTransfer;
+    disputeSuspense.networkRecoverable -> cardBalance.billedPromo : networkClosing.toBilledPromo;
+    cardLine.available -> cardLine.used : networkClosing.toReversed;
+}
+
+Scenario setNetworkDisputeTerms(NetworkDisputeTerms, NetworkTermsSetting) {
+    checkNetworkTermsInput;
+    findNetworkDisputeTerms;
+    checkNetworkTermsAbsent;
+    stampNetworkTerms;
+    transaction {
+        insertNetworkDisputeTerms;
+    }
+}
+
+Scenario openNetworkCase(DisputeCase, DisputeState, NetworkCase, NetworkFiling, NetworkDisputeTerms, NetworkOpening) {
+    findDisputeCase;
+    findDisputeState;
+    findNetworkCase;
+    findNetworkDisputeTerms by networkCase;
+    checkNetworkOpening;
+    stampNetworkCase;
+    transaction {
+        insertNetworkCase;
+        insertNetworkFiling;
+    }
+}
+
+Scenario receiveRepresentment(NetworkCase, NetworkFiling, NetworkDisputeTerms, Representment, RepresentmentNotice) {
+    findNetworkCase;
+    identify(networkCase);
+    findNetworkFiling by networkCase;
+    identify(networkFiling);
+    findNetworkDisputeTerms by networkCase;
+    identify(networkDisputeTerms);
+    checkRepresentment;
+    planRepresentment;
+    transaction {
+        insertRepresentment;
+        updateNetworkCase;
+    }
+}
+
+Scenario filePreArbitration(NetworkCase, Representment, NetworkDisputeTerms, PreArbitration, PreArbitrationNotice) {
+    findNetworkCase;
+    identify(networkCase);
+    findRepresentment by networkCase;
+    identify(representment);
+    findNetworkDisputeTerms by networkCase;
+    identify(networkDisputeTerms);
+    checkPreArbitration;
+    planPreArbitration;
+    transaction {
+        insertPreArbitration;
+        updateNetworkCase;
+    }
+}
+
+Scenario answerPreArbitration(NetworkCase, PreArbitration, NetworkDisputeTerms, PreArbitrationResponse, PreArbitrationAnswer) {
+    findNetworkCase;
+    identify(networkCase);
+    findPreArbitration by networkCase;
+    identify(preArbitration);
+    findNetworkDisputeTerms by networkCase;
+    identify(networkDisputeTerms);
+    checkPreArbitrationAnswer;
+    planPreArbitrationAnswer;
+    transaction {
+        insertPreArbitrationResponse;
+        updateNetworkCase;
+    }
+}
+
+Scenario fileArbitration(NetworkCase, PreArbitrationResponse, Arbitration, ArbitrationNotice) {
+    findNetworkCase;
+    identify(networkCase);
+    findPreArbitrationResponse by networkCase;
+    identify(preArbitrationResponse);
+    checkArbitration;
+    planArbitration;
+    transaction {
+        insertArbitration;
+        updateNetworkCase;
+    }
+}
+
+Scenario closeNetworkCase(NetworkCase, DisputeCase, DisputeOutcome, NetworkClosure, NetworkClosing,
+        DisputeSuspense, CardBalance, CardLine) {
+    findNetworkCase;
+    identify(networkCase);
+    findDisputeCase by networkCase;
+    identify(disputeCase);
+    findDisputeOutcome by networkCase;
+    checkNetworkClosing;
+    findCardBalance by disputeCase;
+    identify(cardBalance);
+    findCardLine by disputeCase;
+    identify(cardLine);
+    findDisputeSuspense;
+    identify(disputeSuspense);
+    planNetworkClosing;
+    recordNetworkClosure;
+    transaction {
+        insertNetworkClosure;
+        updateNetworkCase;
+        settleNetworkLoss bounds {
+            disputeSuspense.networkRecoverable: [0, null];
+            disputeSuspense.absorbed: [null, null];
+            cardBalance.billedPurchase: [0, null];
+            cardBalance.billedCash: [0, null];
+            cardBalance.billedTransfer: [0, null];
+            cardBalance.billedPromo: [0, null];
+            cardLine.available: [null, null];
+            cardLine.used: [0, null];
+        };
+    }
+}
+
+readonly Scenario viewNetworkCase(NetworkCase) {
+    findNetworkCase;
+    identify(networkCase);
 }

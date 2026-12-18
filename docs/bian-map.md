@@ -29,7 +29,7 @@ Conventions used below:
 | `cardledger` | Card Transaction Tracking | CreditCardPositionLog | CardTransactionEvent | P1 / P2 |
 | `cardbilling` | Credit Card; Correspondence | CreditCardFacility; CorrespondenceOperatingSession | Billing, Interest, Charge; Outbound | P2 / P3 |
 | `cardpayment` | Credit Card; Payment Order Initiation | CreditCardFacility; PaymentOrderInitiationTransaction | CardPayment, Repayment; OrderInitiation | P2 |
-| `carddispute` | Card Case | CardCaseProcedure | Resolution, Chargeback, Consolidation | P3 |
+| `carddispute` | Card Case | CardCaseProcedure | Resolution, Chargeback, Arbitration, Consolidation | P3 |
 | `carddelinquency` | Delinquent Account Handling, Card Collections | DelinquentAccountProcedure, CardCollectionsProcedure | Assessment, Contact, Resolution, PaymentTerms | P3 / P5 |
 | `cardclearing` | Card Clearing, Card Financial Settlement | CardClearingProcedure, CardFinancialSettlementProcedure | Capture, Matching, Reconciliation, FXConversion; Payment, Consolidation | P4 |
 | `cardautopay` | Payment Order Initiation | PaymentOrderInitiationTransaction | OrderInitiation | P3 |
@@ -86,6 +86,7 @@ transfer between two domains is a local transfer.
 | cardautopay | `planAutopay` (Scenario), `recordAutopayOutcome` (Scenario) | Payment Order Initiation / OrderInitiation / Execute, Update | SD |
 | carddispute | `openDispute`, `resolveDispute` (Scenario) | Card Case / Resolution / Initiate, Update | RZ §1026.13 |
 | carddispute | `raiseChargeback` (Scenario) | Card Case / Chargeback / Execute | SD |
+| carddispute | `openNetworkCase`, `receiveRepresentment`, `filePreArbitration`, `answerPreArbitration`, `fileArbitration`, `closeNetworkCase` (Scenario) | Card Case / Arbitration / Initiate, Update, Execute | network rule summaries |
 | carddelinquency | `ageAccounts` (Scenario, batch) | Delinquent Account Handling / Assessment / Execute | LR, SD |
 | carddelinquency | `chargeOff`, `recoverAfterChargeOff` (Scenario) | Card Collections / Resolution / Execute | FN charge-off |
 | cardledger | `ingestPresentment` (Scenario) | Card Clearing / Capture, Matching / Execute | SD |
@@ -270,7 +271,7 @@ quantum update in the owning domain (see the section on `CardBalance` above):
 
 | Domain | Owns | Plays | Update |
 | --- | --- | --- | --- |
-| `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` | `holdProvisional`, `settleDispute`, `holdIssuerClaim`, `restoreIssuerClaim`, `absorbIssuerClaim` |
+| `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` | `holdProvisional`, `settleDispute`, `settleNetworkLoss`, `holdIssuerClaim`, `restoreIssuerClaim`, `absorbIssuerClaim` |
 | `carddelinquency` | `ChargeOffLoss` (`total`, `recovered`) | `CardBalance`, `CardLine`, `IssuerPool` | `writeOff`, `recordRecovery` |
 | `cardledger` | `NetworkSettlement`, `PostingFunding`, `CardBalance` | `CardLine` | `bookPosting`, `bookFunding`, `unbookFunding`, `bookReversal`, `bookMerchantCredit` |
 | `cardrewards` | `PointsPool`, `PointsBalance` (points space), `RewardsExpense` | `CardBalance`, `CardLine` | `redeemForCredit` |

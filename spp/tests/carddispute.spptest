@@ -548,3 +548,330 @@ test "The suspense book is opened once" scenario openDisputeSuspense {
     request { disputeSuspense = { suspenseId = "S2" }; opening = { openedOn = "2026-12-02" } }
     expect rejected SUSPENSE_EXISTS;
 }
+
+// ---- Network dispute cycle after a chargeback (second presentment, pre-arbitration, arbitration) ----
+// Terms: the issuer has 10 days for a second presentment, the merchant side 20 days to answer a pre-arbitration, the
+// issuer 15 days to file arbitration. The numbers are test data; the platform fixes none of them.
+// The Reg Z case D1 is resolved and fully credited (12000), with a chargeback raised: the receivable from the network
+// is 12000 on the suspense, as resolveDispute leaves it.
+fixture networkTerms {
+    given NetworkDisputeTerms "T1" { termsId = "T1"; issuerReviewDays = 10; preArbitrationResponseDays = 20; arbitrationFilingDays = 15; reverseCreditOnLoss = false; effectiveOn = "2026-01-01" };
+}
+
+fixture resolvedBase {
+    use reads;
+    use networkTerms;
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 38000; interest = 800; fees = 300 };
+    given CardLine "A1" { accountId = "A1"; available = 112000; held = 0; used = 38000 };
+    given DisputeSuspense "SUSP" { suspenseId = "SUSP"; position = 0; networkRecoverable = 12000; absorbed = 0; openedOn = "2026-01-01" };
+    given DisputeCase "D1" {
+        disputeId = "D1"; accountId = "A1"; txnId = "T1"; kind = BILLING_ERROR; reason = WRONG_AMOUNT_OR_PARTY;
+        disputedAmount = 12000; statementOn = "2026-11-30"; noticeReceivedOn = "2026-12-10"; nextStatementOn = "2026-12-31";
+        relatedInterest = 150; relatedFees = 50; cardholderLiability = 0; provisionalAmount = 12000;
+        acknowledgeBy = "2027-01-09"; resolveBy = "2027-02-28"
+    };
+}
+
+fixture resolvedWithChargeback {
+    use resolvedBase;
+    given DisputeState "D1" { disputeId = "D1"; status = WON; acknowledgedLate = false; chargebackRaised = true; chargebackCaseId = "CB-1" };
+    given DisputeOutcome "D1" { disputeId = "D1"; resolvedOn = "2027-01-20"; creditedAmount = 12000; financeChargeBilled = 0; forfeited = 0 };
+}
+
+fixture networkOpened {
+    use resolvedWithChargeback;
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = CHARGEBACK_FILED; chargebackAmount = 12000; representedAmount = 0; reverseCreditOnLoss = false; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+test "Network terms need every window and are set once" scenario setNetworkDisputeTerms {
+    request {
+        networkDisputeTerms = { termsId = "T9"; issuerReviewDays = 0; preArbitrationResponseDays = 20; arbitrationFilingDays = 15 };
+        networkTermsSetting = { effectiveOn = "2027-01-01" }
+    }
+    expect rejected NETWORK_TERMS_INVALID;
+    request {
+        networkDisputeTerms = { termsId = "T9"; issuerReviewDays = 10; preArbitrationResponseDays = 20; arbitrationFilingDays = 15; reverseCreditOnLoss = false };
+        networkTermsSetting = { effectiveOn = "2027-01-01" }
+    }
+    expect accepted;
+    expect reply.networkDisputeTerms.effectiveOn == "2027-01-01";
+    request {
+        networkDisputeTerms = { termsId = "T9"; issuerReviewDays = 11; preArbitrationResponseDays = 20; arbitrationFilingDays = 15 };
+        networkTermsSetting = { effectiveOn = "2027-01-01" }
+    }
+    expect rejected NETWORK_TERMS_EXIST;
+}
+
+test "A network case opens only after a chargeback, within the provisional credit" scenario openNetworkCase {
+    use resolvedWithChargeback;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; networkCase = { disputeId = "D1"; termsId = "T1" };
+        networkOpening = { filedOn = "2027-01-22"; chargebackAmount = 12001 }
+    }
+    expect rejected NETWORK_AMOUNT_INVALID;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; networkCase = { disputeId = "D1"; termsId = "T1" };
+        networkOpening = { filedOn = "2027-01-22"; chargebackAmount = 12000 }
+    }
+    expect accepted;
+    expect reply.networkCase.stage == CHARGEBACK_FILED;
+    expect reply.networkCase.chargebackAmount == 12000;
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; networkCase = { disputeId = "D1"; termsId = "T1" };
+        networkOpening = { filedOn = "2027-01-23"; chargebackAmount = 12000 }
+    }
+    expect rejected NETWORK_CASE_EXISTS;
+}
+
+test "Without a chargeback there is no network case" scenario openNetworkCase {
+    use resolvedBase;
+    given DisputeState "D1" { disputeId = "D1"; status = WON; acknowledgedLate = false; chargebackRaised = false };
+    request {
+        disputeCase = { disputeId = "D1" }; disputeState = { disputeId = "D1" }; networkCase = { disputeId = "D1"; termsId = "T1" };
+        networkOpening = { filedOn = "2027-01-22"; chargebackAmount = 12000 }
+    }
+    expect rejected CHARGEBACK_REQUIRED;
+}
+
+// 2027-02-01 + 10 days = 2027-02-11 for the issuer's decision.
+test "A partial second presentment sets the issuer's decision deadline from the configured days" scenario receiveRepresentment {
+    use networkOpened;
+    request {
+        networkCase = { disputeId = "D1" };
+        representmentNotice = { receivedOn = "2027-02-01"; amount = 4000 }
+    }
+    expect accepted;
+    expect reply.networkCase.stage == REPRESENTED;
+    expect reply.networkCase.representedAmount == 4000;
+    expect reply.representment.issuerDecideBy == "2027-02-11";
+    request {
+        networkCase = { disputeId = "D1" };
+        representmentNotice = { receivedOn = "2027-02-02"; amount = 4000 }
+    }
+    expect rejected NETWORK_STAGE_INVALID;
+}
+
+test "A second presentment above the chargeback or before it is rejected" scenario receiveRepresentment {
+    use networkOpened;
+    request { networkCase = { disputeId = "D1" }; representmentNotice = { receivedOn = "2027-02-01"; amount = 12001 } }
+    expect rejected REPRESENTMENT_AMOUNT_INVALID;
+    request { networkCase = { disputeId = "D1" }; representmentNotice = { receivedOn = "2027-01-21"; amount = 100 } }
+    expect rejected NETWORK_DATE_INVALID;
+}
+
+// Full path to a lost arbitration. Second presentment 2027-02-01 (decide by 02-11); pre-arbitration filed 02-10
+// (response by 02-10 + 20 days = 03-02); declined 03-01 (arbitration by 03-01 + 15 days = 03-16); arbitration 03-10.
+test "The cycle runs from second presentment through pre-arbitration to arbitration" scenario viewNetworkCase {
+    use networkOpened;
+    request receiveRepresentment { networkCase = { disputeId = "D1" }; representmentNotice = { receivedOn = "2027-02-01"; amount = 4000 } }
+    expect accepted;
+    request filePreArbitration { networkCase = { disputeId = "D1" }; preArbitrationNotice = { filedOn = "2027-02-10" } }
+    expect accepted;
+    expect reply.preArbitration.responseBy == "2027-03-02";
+    expect reply.networkCase.stage == PRE_ARBITRATION;
+    request answerPreArbitration { networkCase = { disputeId = "D1" }; preArbitrationAnswer = { respondedOn = "2027-03-01"; merchantAccepts = false } }
+    expect accepted;
+    expect reply.preArbitrationResponse.late == false;
+    expect reply.preArbitrationResponse.arbitrationFileBy == "2027-03-16";
+    expect reply.networkCase.stage == PRE_ARBITRATION_DECLINED;
+    request fileArbitration { networkCase = { disputeId = "D1" }; arbitrationNotice = { filedOn = "2027-03-10" } }
+    expect accepted;
+    expect reply.arbitration.contestedAmount == 4000;
+    expect reply.networkCase.stage == ARBITRATION;
+    request { networkCase = { disputeId = "D1" } }
+    expect accepted;
+    expect reply.networkCase.stage == ARBITRATION;
+}
+
+test "Pre-arbitration must be filed inside the issuer's decision window" scenario filePreArbitration {
+    use networkOpened;
+    request receiveRepresentment { networkCase = { disputeId = "D1" }; representmentNotice = { receivedOn = "2027-02-01"; amount = 4000 } }
+    expect accepted;
+    request { networkCase = { disputeId = "D1" }; preArbitrationNotice = { filedOn = "2027-02-12" } }
+    expect rejected NETWORK_WINDOW_CLOSED;
+    request { networkCase = { disputeId = "D1" }; preArbitrationNotice = { filedOn = "2027-02-11" } }
+    expect accepted;
+}
+
+test "A pre-arbitration needs a second presentment first" scenario filePreArbitration {
+    use networkOpened;
+    request { networkCase = { disputeId = "D1" }; preArbitrationNotice = { filedOn = "2027-02-05" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "A late answer to pre-arbitration counts as the merchant side giving in" scenario answerPreArbitration {
+    use networkOpened;
+    request receiveRepresentment { networkCase = { disputeId = "D1" }; representmentNotice = { receivedOn = "2027-02-01"; amount = 4000 } }
+    expect accepted;
+    request filePreArbitration { networkCase = { disputeId = "D1" }; preArbitrationNotice = { filedOn = "2027-02-10" } }
+    expect accepted;
+    request { networkCase = { disputeId = "D1" }; preArbitrationAnswer = { respondedOn = "2027-03-03"; merchantAccepts = false } }
+    expect accepted;
+    expect reply.preArbitrationResponse.late == true;
+    expect reply.networkCase.stage == PRE_ARBITRATION_CONCEDED;
+}
+
+test "Arbitration is filed inside the configured window after a declined pre-arbitration only" scenario fileArbitration {
+    use networkOpened;
+    request receiveRepresentment { networkCase = { disputeId = "D1" }; representmentNotice = { receivedOn = "2027-02-01"; amount = 4000 } }
+    expect accepted;
+    request { networkCase = { disputeId = "D1" }; arbitrationNotice = { filedOn = "2027-02-05" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request filePreArbitration { networkCase = { disputeId = "D1" }; preArbitrationNotice = { filedOn = "2027-02-10" } }
+    expect accepted;
+    request answerPreArbitration { networkCase = { disputeId = "D1" }; preArbitrationAnswer = { respondedOn = "2027-03-01"; merchantAccepts = false } }
+    expect accepted;
+    request { networkCase = { disputeId = "D1" }; arbitrationNotice = { filedOn = "2027-03-17" } }
+    expect rejected NETWORK_WINDOW_CLOSED;
+    request { networkCase = { disputeId = "D1" }; arbitrationNotice = { filedOn = "2027-03-16" } }
+    expect accepted;
+}
+
+// Money. The suspense holds the 12000 receivable the resolution left; the second presentment took back 4000.
+fixture representedCase {
+    use resolvedWithChargeback;
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = REPRESENTED; chargebackAmount = 12000; representedAmount = 4000; reverseCreditOnLoss = false; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+test "Accepting the second presentment: the issuer absorbs the part taken back, the rest stays to recover" scenario closeNetworkCase {
+    use representedCase;
+    request {
+        networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" };
+        networkClosing = { closedOn = "2027-02-08"; outcome = ISSUER_ACCEPTED }
+    }
+    expect accepted;
+    expect reply.networkClosing.claimed == 12000;
+    expect reply.networkClosing.recovered == 8000;
+    expect reply.networkClosing.lost == 4000;
+    expect transfer DisputeSuspense "SUSP".networkRecoverable -> DisputeSuspense "SUSP".absorbed : 4000;
+    expect DisputeSuspense "SUSP".networkRecoverable == 8000;
+    expect DisputeSuspense "SUSP".absorbed == 4000;
+    // the cardholder keeps the credit: balance and line untouched
+    expect CardBalance "A1".billedPurchase == 38000;
+    expect CardLine "A1".used == 38000;
+    expect reply.networkCase.stage == CLOSED;
+    expect reply.networkCase.outcome == ISSUER_ACCEPTED;
+    expect reply.networkCase.recoveredAmount == 8000;
+}
+
+test "A closed network case closes only once" scenario closeNetworkCase {
+    use representedCase;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-02-08"; outcome = ISSUER_ACCEPTED } }
+    expect accepted;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-02-09"; outcome = ISSUER_ACCEPTED } }
+    expect rejected NETWORK_STAGE_INVALID;
+}
+
+test "The outcome has to fit the stage" scenario closeNetworkCase {
+    use representedCase;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-02-08"; outcome = ARBITRATION_WON } }
+    expect rejected NETWORK_OUTCOME_INVALID;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-02-08"; outcome = MERCHANT_CONCEDED } }
+    expect rejected NETWORK_OUTCOME_INVALID;
+}
+
+test "The case cannot close before the Reg Z resolution has credited the receivable" scenario closeNetworkCase {
+    use unresolvedRepresented;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-02-08"; outcome = ISSUER_ACCEPTED } }
+    expect rejected RESOLUTION_REQUIRED;
+}
+
+fixture arbitrationCase {
+    use resolvedWithChargeback;
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = ARBITRATION; chargebackAmount = 12000; representedAmount = 4000; reverseCreditOnLoss = false; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+fixture arbitrationReversing {
+    use resolvedWithChargeback;
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = ARBITRATION; chargebackAmount = 12000; representedAmount = 4000; reverseCreditOnLoss = true; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+fixture concededCase {
+    use resolvedWithChargeback;
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = PRE_ARBITRATION_CONCEDED; chargebackAmount = 12000; representedAmount = 4000; reverseCreditOnLoss = false; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+fixture unresolvedRepresented {
+    use resolvedBase;
+    given DisputeState "D1" { disputeId = "D1"; status = OPEN; acknowledgedLate = false; chargebackRaised = true; chargebackCaseId = "CB-1" };
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = REPRESENTED; chargebackAmount = 12000; representedAmount = 4000; reverseCreditOnLoss = false; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+fixture arbitrationSmallCredit {
+    use resolvedBase;
+    given DisputeState "D1" { disputeId = "D1"; status = PARTIALLY_WON; acknowledgedLate = false; chargebackRaised = true; chargebackCaseId = "CB-1" };
+    given DisputeOutcome "D1" { disputeId = "D1"; resolvedOn = "2027-01-20"; creditedAmount = 9000; financeChargeBilled = 0; forfeited = 0 };
+    given NetworkCase "D1" { disputeId = "D1"; termsId = "T1"; stage = ARBITRATION; chargebackAmount = 12000; representedAmount = 4000; reverseCreditOnLoss = false; recoveredAmount = 0; lostAmount = 0 };
+    given NetworkFiling "D1" { disputeId = "D1"; filedOn = "2027-01-22" };
+}
+
+
+test "Arbitration won: the whole receivable stays to recover, nothing is absorbed" scenario closeNetworkCase {
+    use arbitrationCase;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-04-01"; outcome = ARBITRATION_WON } }
+    expect accepted;
+    expect reply.networkClosing.recovered == 12000;
+    expect reply.networkClosing.lost == 0;
+    expect DisputeSuspense "SUSP".networkRecoverable == 12000;
+    expect DisputeSuspense "SUSP".absorbed == 0;
+    expect reply.networkCase.outcome == ARBITRATION_WON;
+}
+
+test "Arbitration lost: the issuer absorbs the loss and the cardholder keeps the credit" scenario closeNetworkCase {
+    use arbitrationCase;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-04-01"; outcome = ARBITRATION_LOST } }
+    expect accepted;
+    expect reply.networkClosing.lost == 4000;
+    expect reply.networkClosing.toAbsorb == 4000;
+    expect DisputeSuspense "SUSP".absorbed == 4000;
+    expect DisputeSuspense "SUSP".networkRecoverable == 8000;
+    expect CardBalance "A1".billedPurchase == 38000;
+}
+
+test "Arbitration withdrawn is a loss of the contested part" scenario closeNetworkCase {
+    use arbitrationCase;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-04-01"; outcome = ARBITRATION_WITHDRAWN } }
+    expect accepted;
+    expect reply.networkClosing.recovered == 8000;
+    expect DisputeSuspense "SUSP".absorbed == 4000;
+}
+
+test "With the reversal term on, a lost arbitration puts the lost part back on the cardholder" scenario closeNetworkCase {
+    use arbitrationReversing;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-04-01"; outcome = ARBITRATION_LOST } }
+    expect accepted;
+    expect reply.networkClosing.toReversed == 4000;
+    expect reply.networkClosing.toAbsorb == 0;
+    expect transfer DisputeSuspense "SUSP".networkRecoverable -> CardBalance "A1".billedPurchase : 4000;
+    expect CardBalance "A1".billedPurchase == 42000;
+    expect CardLine "A1".used == 42000;
+    expect CardLine "A1".available == 108000;
+    expect DisputeSuspense "SUSP".networkRecoverable == 8000;
+    expect DisputeSuspense "SUSP".absorbed == 0;
+}
+
+test "The receivable is the credit the resolution confirmed when that is smaller" scenario closeNetworkCase {
+    use arbitrationSmallCredit;
+    given DisputeSuspense "SUSP2" { suspenseId = "SUSP2"; position = 0; networkRecoverable = 9000; absorbed = 0; openedOn = "2026-01-01" };
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP2" }; networkClosing = { closedOn = "2027-04-01"; outcome = ARBITRATION_LOST } }
+    expect accepted;
+    expect reply.networkClosing.claimed == 9000;
+    expect reply.networkClosing.recovered == 8000;
+    expect reply.networkClosing.lost == 1000;
+    expect DisputeSuspense "SUSP2".networkRecoverable == 8000;
+    expect DisputeSuspense "SUSP2".absorbed == 1000;
+}
+
+test "A merchant that gives in at pre-arbitration leaves the whole receivable to recover" scenario closeNetworkCase {
+    use concededCase;
+    request { networkCase = { disputeId = "D1" }; disputeSuspense = { suspenseId = "SUSP" }; networkClosing = { closedOn = "2027-03-05"; outcome = MERCHANT_CONCEDED } }
+    expect accepted;
+    expect reply.networkClosing.lost == 0;
+    expect DisputeSuspense "SUSP".networkRecoverable == 12000;
+}

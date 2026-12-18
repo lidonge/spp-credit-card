@@ -59,6 +59,30 @@ tables entities {
     table DISPUTE_OUTCOME(DisputeOutcome) {
         primarykey(DisputeOutcome.disputeId);
     }
+    table NETWORK_DISPUTE_TERMS(NetworkDisputeTerms) {
+        primarykey(NetworkDisputeTerms.termsId);
+    }
+    table NETWORK_CASE(NetworkCase) {
+        primarykey(NetworkCase.disputeId);
+    }
+    table NETWORK_FILING(NetworkFiling) {
+        primarykey(NetworkFiling.disputeId);
+    }
+    table REPRESENTMENT(Representment) {
+        primarykey(Representment.disputeId);
+    }
+    table PRE_ARBITRATION(PreArbitration) {
+        primarykey(PreArbitration.disputeId);
+    }
+    table PRE_ARBITRATION_RESPONSE(PreArbitrationResponse) {
+        primarykey(PreArbitrationResponse.disputeId);
+    }
+    table ARBITRATION(Arbitration) {
+        primarykey(Arbitration.disputeId);
+    }
+    table NETWORK_CLOSURE(NetworkClosure) {
+        primarykey(NetworkClosure.disputeId);
+    }
 }
 
 scope {
