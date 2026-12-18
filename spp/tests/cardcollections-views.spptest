@@ -1,0 +1,77 @@
+domain carddelinquency;
+application cardplatform;
+
+fixture collectionRecords {
+    given DelinquencyContact "spp-composite:QTE.MjAyNi0xMS0yNQ.MTA" {
+        accountId = "A1"; oldestUnpaidDueOn = "2026-11-25"; milestoneDays = 10; contactKind = EARLY_REMINDER;
+        deliveredOn = "2026-12-05"; deliveryReference = "MAIL-1"
+    };
+    given DelinquencyContact "spp-composite:QTI.MjAyNi0xMS0yNQ.MTA" {
+        accountId = "A2"; oldestUnpaidDueOn = "2026-11-25"; milestoneDays = 10; contactKind = EARLY_REMINDER;
+        deliveredOn = "2026-12-06"; deliveryReference = "MAIL-2"
+    };
+    given PlanInstallment "P1" {
+        accountId = "A1"; paymentId = "P1"; amount = 2300; receivedOn = "2026-12-08"; dueOn = "2026-12-10"
+    };
+    given RecoveryEntry "spp-composite:QTE.MQ" {
+        accountId = "A1"; seqNo = 1; receivedOn = "2026-12-14"; amount = 1600
+    };
+    given RecoveryEntry "spp-composite:QTI.MQ" {
+        accountId = "A2"; seqNo = 1; receivedOn = "2026-12-15"; amount = 3700
+    };
+}
+
+test "Retrieve a delivered reminder by the due date and milestone within its account" scenario viewDelinquencyContact {
+    use collectionRecords;
+    request { contactSelection = { accountId = "A2"; contactRef = "2026-11-25:10" } }
+    expect accepted;
+    expect reply.delinquencyContact.contactKind == EARLY_REMINDER;
+    expect reply.delinquencyContact.oldestUnpaidDueOn == "2026-11-25";
+    expect reply.delinquencyContact.milestoneDays == 10;
+    expect reply.delinquencyContact.deliveredOn == "2026-12-06";
+    expect reply.delinquencyContact.deliveryReference == "MAIL-2";
+}
+
+test "An absent account or undelivered milestone has no contact record" scenario viewDelinquencyContact {
+    use collectionRecords;
+    request { contactSelection = { accountId = "A3"; contactRef = "2026-11-25:10" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { contactSelection = { accountId = "A1"; contactRef = "2026-11-25:30" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Retrieve the recorded delinquency installment and its due date" scenario viewDelinquencyPayment {
+    use collectionRecords;
+    request { installmentSelection = { accountId = "A1"; paymentId = "P1" } }
+    expect accepted;
+    expect reply.planInstallment.paymentId == "P1";
+    expect reply.planInstallment.receivedOn == "2026-12-08";
+    expect reply.planInstallment.dueOn == "2026-12-10";
+    expect reply.planInstallment.amount == 2300;
+}
+
+test "An installment owned by another account is rejected as missing" scenario viewDelinquencyPayment {
+    use collectionRecords;
+    request { installmentSelection = { accountId = "A2"; paymentId = "P1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { installmentSelection = { accountId = "A1"; paymentId = "MISSING" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Retrieve a recovery by sequence within the charged-off account" scenario viewCollectionsPayment {
+    use collectionRecords;
+    request { recoverySelection = { accountId = "A2"; seqNo = 1 } }
+    expect accepted;
+    expect reply.recoveryEntry.accountId == "A2";
+    expect reply.recoveryEntry.seqNo == 1;
+    expect reply.recoveryEntry.receivedOn == "2026-12-15";
+    expect reply.recoveryEntry.amount == 3700;
+}
+
+test "An unknown account or recovery sequence has no recovery record" scenario viewCollectionsPayment {
+    use collectionRecords;
+    request { recoverySelection = { accountId = "A3"; seqNo = 1 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { recoverySelection = { accountId = "A1"; seqNo = 2 } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

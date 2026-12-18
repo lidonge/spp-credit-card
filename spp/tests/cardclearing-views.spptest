@@ -1,0 +1,60 @@
+domain cardledger;
+application cardplatform;
+
+fixture clearingItems {
+    given ClearingRecord "spp-composite:TkVUMQ.UjE" {
+        networkId = "NET1"; fileId = "FILE1"; recordRef = "R1"; recordType = PRESENTMENT;
+        amount = 1175; merchantName = "Demo Merchant"; categoryCode = "5411"; authId = "AUTH1";
+        accountId = "A1"; outcome = MATCHED; reason = NONE; postedTxnId = "CLEARING:NET1:R1"; postedOn = "2026-12-16"
+    };
+    given ClearingRecord "spp-composite:TkVUMg.UjE" {
+        networkId = "NET2"; fileId = "FILE1"; recordRef = "R1"; recordType = PRESENTMENT;
+        amount = 3400; outcome = REJECTED; reason = UNKNOWN_CARD
+    };
+}
+
+test "Capture returns the submitted facts for the selected network file" scenario viewClearingCapture {
+    use clearingItems;
+    request { clearingItemSelection = { networkId = "NET1"; fileId = "FILE1"; recordRef = "R1" } }
+    expect accepted;
+    expect reply.clearingCapture.recordType == PRESENTMENT;
+    expect reply.clearingCapture.amount == 1175;
+    expect reply.clearingCapture.merchantName == "Demo Merchant";
+    expect reply.clearingCapture.categoryCode == "5411";
+    expect reply.clearingCapture.authId == "AUTH1";
+    request { clearingItemSelection = { networkId = "NET2"; fileId = "FILE1"; recordRef = "R1" } }
+    expect accepted;
+    expect reply.clearingCapture.amount == 3400;
+}
+
+test "Capture requires the record to belong to the requested file and network" scenario viewClearingCapture {
+    use clearingItems;
+    request { clearingItemSelection = { networkId = "NET1"; fileId = "OTHER"; recordRef = "R1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { clearingItemSelection = { networkId = "OTHER"; fileId = "FILE1"; recordRef = "R1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Matching reports the stored result after the authorization is gone" scenario viewClearingMatching {
+    use clearingItems;
+    request { clearingItemSelection = { networkId = "NET1"; fileId = "FILE1"; recordRef = "R1" } }
+    expect accepted;
+    expect reply.clearingMatching.accountId == "A1";
+    expect reply.clearingMatching.outcome == MATCHED;
+    expect reply.clearingMatching.reason == NONE;
+    expect reply.clearingMatching.postedTxnId == "CLEARING:NET1:R1";
+    expect reply.clearingMatching.postedOn == "2026-12-16";
+    request { clearingItemSelection = { networkId = "NET2"; fileId = "FILE1"; recordRef = "R1" } }
+    expect accepted;
+    expect reply.clearingMatching.outcome == REJECTED;
+    expect reply.clearingMatching.reason == UNKNOWN_CARD;
+    expect reply.clearingMatching.postedOn == null;
+}
+
+test "Matching rejects a record reference from a different file" scenario viewClearingMatching {
+    use clearingItems;
+    request { clearingItemSelection = { networkId = "NET1"; fileId = "OTHER"; recordRef = "R1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { clearingItemSelection = { networkId = "NET1"; fileId = "FILE1"; recordRef = "MISSING" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

@@ -69,6 +69,8 @@ scope {
         query clearingRecords using mybatis "mappers/cardclearing.xml#reversalHistory" findReversalHistory;
         repository cardTransactionArray where (accountId == cardTransaction.accountId) using records findTransactionsOfAccount;
         repository transactionTypeArray using records findAllTransactionTypes;
+        query clearingCapture using mybatis "mappers/cardledger.xml#clearingCapture" readClearingCapture;
+        query clearingMatching using mybatis "mappers/cardledger.xml#clearingMatching" readClearingMatching;
         query transactionPeriodTotals using mybatis "mappers/cardledger.xml#transactionPeriodTotals" summarizeTransactionPeriod;
     }
 }

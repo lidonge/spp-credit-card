@@ -12,4 +12,20 @@
       and status = 'POSTED'
   </select>
 
+  <select id="clearingCapture" resultType="result">
+    select networkId, fileId, recordRef, recordType, authId, categoryCode, merchantName, amount, originalRef
+    from CLEARING_RECORD
+    where networkId = #{clearingItemSelection.networkId}
+      and fileId = #{clearingItemSelection.fileId}
+      and recordRef = #{clearingItemSelection.recordRef}
+  </select>
+
+  <select id="clearingMatching" resultType="result">
+    select networkId, fileId, recordRef, authId, accountId, outcome, reason, postedTxnId, postedOn
+    from CLEARING_RECORD
+    where networkId = #{clearingItemSelection.networkId}
+      and fileId = #{clearingItemSelection.fileId}
+      and recordRef = #{clearingItemSelection.recordRef}
+  </select>
+
 </mapper>

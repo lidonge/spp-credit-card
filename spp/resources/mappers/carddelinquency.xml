@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="carddelinquency">
+
+  <select id="contact" resultType="result">
+    select accountId, oldestUnpaidDueOn, milestoneDays, contactKind, deliveredOn, deliveryReference
+    from DELINQUENCY_CONTACT
+    where accountId = #{contactSelection.accountId}
+      and concat(to_char(oldestUnpaidDueOn, 'YYYY-MM-DD'), ':', milestoneDays) = #{contactSelection.contactRef}
+  </select>
+
+  <select id="installment" resultType="result">
+    select accountId, paymentId, receivedOn, dueOn, amount
+    from PLAN_INSTALLMENT
+    where accountId = #{installmentSelection.accountId} and paymentId = #{installmentSelection.paymentId}
+  </select>
+
+  <select id="recovery" resultType="result">
+    select accountId, seqNo, receivedOn, amount
+    from RECOVERY_ENTRY
+    where accountId = #{recoverySelection.accountId} and seqNo = #{recoverySelection.seqNo}
+  </select>
+
+</mapper>
