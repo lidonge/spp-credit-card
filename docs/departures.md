@@ -46,7 +46,18 @@ in the first year; penalty fees never count.
 
 * The first year is measured from `BillingAccount.openedOn` (set by `openBillingAccount` from `bookOpening.openedOn`): from
   the opening date up to, not including, its first anniversary. A fee dated on the anniversary is outside the cap and does
-  not count toward it. An account without an opening date is treated as outside the first year.
+  not count toward it. Comment 52(a)(1)-4 starts the year on the date the account may first be used for transactions; the
+  model has no separate activation date, so `openedOn` is taken as that date (an issuer that opens an account before it can
+  be used must pass the usable date as the opening date).
+* A capped fee (annual, balance transfer, and a cash advance or foreign fee on the posting path) is rejected, not charged in
+  full, when the account has no `openedOn` or the fee has no `assessedOn` (`FIRST_YEAR_DATE_REQUIRED`), and when the fee is
+  dated before `openedOn` (`FEE_BEFORE_ACCOUNT_OPENED`).
+* The cap base is `BillingAccount.initialLimit`, the credit limit at opening (1026.52(a)(1)). It is fixed when the billing
+  account is opened; a later credit limit increase or decrease does not change the cap base, and fees already charged stay
+  counted in `firstYearFees`.
+* For regime `US-REGZ`, `configureRegulatoryLimits` rejects a `firstYearFeeCapBp` below 0 or above 2500
+  (`FIRST_YEAR_CAP_ABOVE_REGZ`); a lower cap, even 0, is allowed, and the fee calculation also holds a stored US-REGZ value to
+  2500. Other regimes are an explicit profile and are not checked.
 * A fee above the room left (initial limit times `firstYearFeeCapBp`, less `firstYearFees`) is reduced to the room and the
   excess is waived, down to zero; a zero fee is rejected by `assessFee` (`NO_FEE_DUE`) or simply not booked on the posting path.
 * The cash advance fee and the foreign transaction fee of one posting are capped in that order: the cash fee takes the room
@@ -57,7 +68,7 @@ in the first year; penalty fees never count.
   `quoteCardholderBilling` shows the foreign fee before the cap.
 
 Tests: spp/tests/cardbilling.spptest (annual and balance transfer, partial room, anniversary day), spp/tests/cardposting.spptest
-(cash advance cap and anniversary, cash plus foreign fee), spp/tests/cardclearing.spptest (clearing posting).
+(cash advance cap and anniversary, cash plus foreign fee, fee before opening), spp/tests/cardclearing.spptest (clearing posting).
 
 ## D4 late fee amounts have no platform default
 
