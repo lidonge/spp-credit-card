@@ -56,7 +56,7 @@ to dispute, chosen by value for that journey:
 The journey is ONE native test of the `cardplatform` deployment (account A1, limit 500000): every step requests the real scenario of
 its own domain and every cross-domain read and move runs for real, with no `fake` and no seeded row (Basic fix for sdk-notes G3).
 Finding: `openBillingAccount` leaves `initialLimit` to the caller, so the front end passes the credit limit (the first-year
-fee cap is a share of it); deriving it from the credit line would be a model change. The runner checks quantum
+fee cap is a share of it) and the governing `regimeCode` (departures D5); deriving it from the credit line would be a model change. The runner checks quantum
 conservation after every request; the steps assert the credit line invariant (available + held + used = limit)
 and that no bounded position went negative.
 

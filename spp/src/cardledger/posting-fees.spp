@@ -57,6 +57,7 @@ atomic calculate convertBillingAmount(FxQuote);
 atomic check checkConvertedAmount(FxQuote);
 atomic check checkAccountTerms(BillingAccount, BillingTerms, CardAgreement);
 atomic calculate pricePostingFees(FxQuote, BillingTerms, PostingFees);
+atomic check checkAccountRegime(BillingAccount, RegulatoryLimits);
 atomic check checkFirstYearDates(BillingAccount, FeeRequest);
 atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest);
 atomic check checkPostingFees(PostingFees);

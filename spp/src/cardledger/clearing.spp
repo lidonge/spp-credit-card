@@ -327,6 +327,7 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                 if (postingFees.total > 0) {
                     findRegulatoryLimits;
                     identify(regulatoryLimits);
+                    checkAccountRegime;
                     checkFirstYearDates;
                     capPostingFees;
                 }

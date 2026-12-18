@@ -30,7 +30,7 @@ fixture fundedAccount {
         minPaymentPctBp = 1000; minPaymentPlusCharges = true;
     }
     request cardbilling.openBillingAccount {
-        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 50000 };
+        billingAccount = { regimeCode = "US"; accountId = "A1"; productCode = "GOLD"; initialLimit = 50000 };
         billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-11-01" }
     }
     expect accepted;
@@ -303,4 +303,25 @@ test "A cash advance fee dated before the account opened is rejected" scenario p
         networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect rejected FEE_BEFORE_ACCOUNT_OPENED;
+}
+
+test "A posting cannot swap in the limits of another regime than the account's" scenario postTransaction {
+    use fundedAccount;
+    given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "CASH-TERMS" };
+    given BillingTerms "CASH-TERMS" { productCode = "CASH-TERMS"; cashFeeBp = 300; cashFeeMin = 500 };
+    given RegulatoryLimits "OTHER" { regimeCode = "OTHER"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 9000; effectiveFrom = "2026-11-01" }
+    request {
+        cardTransaction = { txnId = "CASHX"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
+            amount = 20000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "OTHER" }
+    }
+    expect rejected REGIME_MISMATCH;
+    expect CardBalance "A1".cycleCash == 0;
+    request {
+        cardTransaction = { txnId = "CASHY"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
+            amount = 20000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".cycleFees == 600;
 }

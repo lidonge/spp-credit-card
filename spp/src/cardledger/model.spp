@@ -96,6 +96,7 @@ Entity CardTransaction {
 Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
     String productCode;
+    String regimeCode;
     int cycleNo;
     Date lastStatementOn;
     long cycleFees;
@@ -776,6 +777,7 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 if (postingFees.total > 0) {
                     findRegulatoryLimits;
                     identify(regulatoryLimits);
+                    checkAccountRegime;
                     checkFirstYearDates;
                     capPostingFees;
                 }

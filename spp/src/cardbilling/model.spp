@@ -7,6 +7,8 @@ Enum RejectionCode {
     ACCOUNT_EXISTS,
     PRODUCT_REQUIRED,
     PRODUCT_MISMATCH,
+    REGIME_REQUIRED,
+    REGIME_MISMATCH,
     TERMS_EXIST,
     LIMITS_EXIST,
     APR_OUT_OF_RANGE,
@@ -165,6 +167,7 @@ Entity BillingAccount {
     Date lastDueOn;
     Date lastStatementOn;
     business("Card product that prices the account") String productCode;
+    business("Regime whose RegulatoryLimits govern the account, fixed at opening, for example US-REGZ") String regimeCode;
     business("Cardholder opted in to over-limit transactions, Reg Z 1026.56") boolean overLimitOptIn;
     business("Credit limit at opening, base of the first-year fee cap") long initialLimit;
     business("Date the account was opened, start of the first year of the fee cap") Date openedOn;
@@ -306,6 +309,7 @@ Contract CycleBuckets {
 atomic check checkOpeningInput(BillingAccount) {
     require(billingAccount.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
     require(billingAccount.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
+    require(billingAccount.regimeCode != BLANK, RejectionCode.REGIME_REQUIRED);
 }
 
 atomic check checkAccountAbsent(BillingAccount) {
@@ -398,6 +402,11 @@ atomic calculate initAccount(BillingAccount, BookOpening) {
 
 atomic check checkAccountTerms(BillingAccount, BillingTerms, CardAgreement) {
     require(((cardAgreement && cardAgreement.billingTermsCode != BLANK) ? cardAgreement.billingTermsCode : billingAccount.productCode) == billingTerms.productCode, RejectionCode.PRODUCT_MISMATCH);
+}
+
+// The limits a fee is held to are those of the regime the account was opened under, never a profile the request names.
+atomic check checkAccountRegime(BillingAccount, RegulatoryLimits) {
+    require(billingAccount.regimeCode == regulatoryLimits.regimeCode, RejectionCode.REGIME_MISMATCH);
 }
 
 atomic check checkDayNew(DayCapture) {
@@ -891,6 +900,7 @@ Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, Regulato
     identify(billingTerms);
     findRegulatoryLimits;
     identify(regulatoryLimits);
+    checkAccountRegime;
     findFeeIncome;
     identify(feeIncome);
     checkAccountTerms;
@@ -942,6 +952,7 @@ Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, Bi
     identify(billingTerms);
     findRegulatoryLimits;
     identify(regulatoryLimits);
+    checkAccountRegime;
     findFeeIncome;
     identify(feeIncome);
     checkAccountTerms;

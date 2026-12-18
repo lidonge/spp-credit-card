@@ -56,7 +56,7 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     request cardledger.openLedgerPosition { cardBalance = { accountId = "A1" }; positionOpening = { openedOn = "2026-12-01" } }
     expect accepted;
     request cardbilling.openBillingAccount {
-        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 500000 }; billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-12-01" }
+        billingAccount = { regimeCode = "US-REGZ"; accountId = "A1"; productCode = "GOLD"; initialLimit = 500000 }; billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-12-01" }
     }
     expect accepted;
     request cardpayment.openPaymentAccount { paymentAccount = { accountId = "A1" }; opening = { openedOn = "2026-12-01" } }

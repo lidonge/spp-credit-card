@@ -66,7 +66,7 @@ test "An over-limit fee caused by the new limit waits until day 45" scenario rec
     }
     expect accepted;
     request cardbilling.openBillingAccount {
-        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 5000 };
+        billingAccount = { regimeCode = "US"; accountId = "A1"; productCode = "GOLD"; initialLimit = 5000 };
         billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-01-01" }
     }
     expect accepted;

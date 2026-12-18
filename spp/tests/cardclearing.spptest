@@ -634,7 +634,7 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     given BillingTerms "BASE" { productCode = "BASE"; cashFeeBp = 100; cashFeeMin = 100; foreignFeeBp = 100 };
     given BillingTerms "FX" { productCode = "FX"; cashFeeBp = 300; cashFeeMin = 500; foreignFeeBp = 300 };
     given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "FX" };
-    given BillingAccount "A1" { accountId = "A1"; productCode = "BASE"; cycleNo = 2; openedOn = "2026-12-01"; initialLimit = 100000; cycleFees = 0; ytdFees = 0 };
+    given BillingAccount "A1" { regimeCode = "US"; accountId = "A1"; productCode = "BASE"; cycleNo = 2; openedOn = "2026-12-01"; initialLimit = 100000; cycleFees = 0; ytdFees = 0 };
     given RegulatoryLimits "US" { regimeCode = "US"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500; effectiveFrom = "2026-12-01" };
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;

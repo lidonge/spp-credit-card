@@ -62,7 +62,7 @@ fixture activeArrangement {
 test "A payment posted through cardpayment on the promised date completes the arrangement" scenario recordPlanInstallment {
     use activeArrangement;
     given BillingTerms "GOLD" { productCode = "GOLD"; purchaseAprBp = 2000; cashAprBp = 3000; transferAprBp = 1000 };
-    given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 3000 };
+    given BillingAccount "A1" { regimeCode = "US"; accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 3000 };
     given CardBalance "A1" { accountId = "A1"; billedPurchase = 9000 };
     given CardLine "A1" { accountId = "A1"; available = 41000; held = 0; used = 9000 };
     request cardpayment.openPaymentClearing { paymentClearing = { clearingId = "MAIN" }; opening = { openedOn = "2026-12-10" } }

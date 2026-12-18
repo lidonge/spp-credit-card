@@ -78,7 +78,7 @@ fixture agreedAccount {
     }
     expect accepted;
     request cardbilling.openBillingAccount {
-        billingAccount = { accountId = "A1"; productCode = "GOLD"; initialLimit = 50000 };
+        billingAccount = { regimeCode = "US"; accountId = "A1"; productCode = "GOLD"; initialLimit = 50000 };
         bookOpening = { openedOn = "2026-01-02" }
     }
     expect accepted;

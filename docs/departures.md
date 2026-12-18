@@ -77,3 +77,23 @@ The safe-harbour late fee amounts of Reg Z 1026.52(b)(1)(ii) are not fixed in th
 are configuration with no default, so an unset value is 0 and no late fee is charged. A configuration sets them explicitly; the test
 fixtures do (for example 3200 and 4300 as caps). After the 2025-04-15 vacatur of the 2024 late fee rule the current safe-harbour
 amounts are not verified here, so a demo or sandbox configuration should set late fees to 0 unless the issuer supplies a verified figure.
+
+## D5 the fee regime is bound to the account
+
+`assessFee`, `settleDueDate` and the posting paths (`postTransaction`, `ingestPresentment`) used to look up `RegulatoryLimits` by
+the `regimeCode` of the request, while `checkAccountTerms` only compared the product. A request could therefore charge an
+account under a looser regime profile than the one that governs it (for example a US-REGZ account under a profile with a 50
+percent first-year cap).
+
+`BillingAccount.regimeCode` now carries the governing regime. `openBillingAccount` requires it (`REGIME_REQUIRED`) and it is
+not changed afterwards. The new check `checkAccountRegime` runs right after `RegulatoryLimits` is found on each path and rejects
+a request regime that differs from the account's (`REGIME_MISMATCH`).
+
+Choice: reject, not ignore (not `findRegulatoryLimits by billingAccount`). A mismatch is a caller error or an attack and should
+be visible in the outcome; silently replacing the request value would hide it. The check is the smallest change: no new entity,
+no change to how limits are configured, and other regimes keep their own caps (multi-jurisdiction design unchanged). A posting
+that owes no fee never looks up the limits, so the check applies only where a limit is used.
+
+Tests: spp/tests/cardbilling.spptest (US-REGZ account with a 400.00 initial limit against OTHER, another-regime account keeps
+its cap, regime required at opening), spp/tests/cardposting.spptest (posting path). Existing test fixtures gained `regimeCode`.
+Demo data only; this is not a statement of regulatory compliance.
