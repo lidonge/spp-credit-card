@@ -210,3 +210,30 @@ test "Reversing a fully paid posting leaves the cleared funds as cardholder cred
     expect CardLine "A1".held == 0;
     expect CardLine "A1".used == 0;
 }
+
+test "A standalone cash posting charges the percentage or minimum fee with its principal" scenario postTransaction {
+    use fundedAccount;
+    given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "CASH-TERMS" };
+    given BillingTerms "CASH-TERMS" { productCode = "CASH-TERMS"; cashFeeBp = 300; cashFeeMin = 500 };
+    request {
+        cardTransaction = { txnId = "CASH1"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
+            amount = 20000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".cycleFees == 600;
+    request {
+        cardTransaction = { txnId = "CASH2"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
+            amount = 5000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }
+    }
+    expect accepted;
+    expect CardBalance "A1".cycleCash == 25000;
+    expect CardBalance "A1".fees == 1100;
+    expect CardLine "A1".used == 26100;
+    expect CardLine "A1".available == 23900;
+    expect BillingAccount "A1".cycleFees == 1100;
+    expect BillingAccount "A1".ytdFees == 1100;
+    expect FeeIncome "FEES".total == -1100;
+    expect NetworkSettlement "NET1".position == -25000;
+}

@@ -585,3 +585,102 @@ test "Standalone posting cannot bypass the clearing total for a managed network"
     expect NetworkClearing "VISA".cleared == 0;
     expect NetworkSettlement "VISA".position == 0;
 }
+
+test "A stand-in presentment waits for recovery and settles against the recovered hold" scenario cardledger.ingestPresentment {
+    use ledger;
+    given CardLine "A1" { accountId = "A1"; available = 2000 };
+    request cardstandin.openStandInAllowance {
+        allowanceOpening = { accountId = "A1"; businessDate = "2026-12-01"; transactionCap = 1500; dailyCap = 1500 }
+    }
+    expect accepted;
+    request cardstandin.authorizeStandIn {
+        standInRequest = { authId = "STAND-IN"; accountId = "A1"; cardToken = "TOKEN"; businessDate = "2026-12-01";
+            amount = 1500; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    request cardledger.ingestPresentment {
+        clearingRecord = { networkId = "VISA"; recordRef = "RECOVERED"; recordType = PRESENTMENT;
+            cardNumber = "4000"; authId = "STAND-IN"; amount = 1400; postedOn = "2026-12-02" }
+    }
+    expect rejected STAND_IN_HOLD_REQUIRED;
+    expect NetworkClearing "VISA".cleared == 0;
+    request cardauth.recoverStandInHold {
+        standInRecovery = { authId = "STAND-IN"; cardToken = "TOKEN"; cardNumber = "4000"; recoveredOn = "2026-12-02" }
+    }
+    expect accepted;
+    request cardledger.ingestPresentment {
+        clearingRecord = { networkId = "VISA"; recordRef = "RECOVERED"; recordType = PRESENTMENT;
+            cardNumber = "4000"; authId = "STAND-IN"; amount = 1400; postedOn = "2026-12-02" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == POST_MATCHED;
+    expect CardTransaction "CLEARING:4:VISARECOVERED".fromHold == 1400;
+    expect CardTransaction "CLEARING:4:VISARECOVERED".releasedHold == 100;
+    expect CardTransaction "CLEARING:4:VISARECOVERED".fromAvailable == 0;
+    expect PendingAuthorization "STAND-IN".holdStatus == MATCHED;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".used == 1400;
+    expect CardLine "A1".available == 600;
+    request cardauth.recoverStandInHold {
+        standInRecovery = { authId = "STAND-IN"; cardToken = "TOKEN"; cardNumber = "4000"; recoveredOn = "2026-12-02" }
+    }
+    expect accepted;
+    expect PendingAuthorization "STAND-IN".holdStatus == MATCHED;
+    expect CardLine "A1".held == 0;
+}
+
+test "A missing fee book rolls back foreign cash posting and an identical presentment can be retried" scenario cardledger.ingestPresentment {
+    use network;
+    given BillingTerms "BASE" { productCode = "BASE"; cashFeeBp = 100; cashFeeMin = 100; foreignFeeBp = 100 };
+    given BillingTerms "FX" { productCode = "FX"; cashFeeBp = 300; cashFeeMin = 500; foreignFeeBp = 300 };
+    given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "FX" };
+    given BillingAccount "A1" { accountId = "A1"; productCode = "BASE"; cycleNo = 2; cycleFees = 0; ytdFees = 0 };
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
+            cardNumber = "4000"; authId = "AUTH1"; amount = 11000; postedOn = "2026-12-02" };
+        fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1100050 };
+        feeIncome = { bookId = "FEES" }
+    }
+    expect rejected FX_POSTING_AMOUNT_MISMATCH;
+    request {
+        clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
+            cardNumber = "4000"; authId = "AUTH1"; amount = 11001; postedOn = "2026-12-02" };
+        fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1100050 };
+        feeIncome = { bookId = "FEES" }
+    }
+    expect rejected FEE_INCOME_REQUIRED;
+    expect NetworkClearing "VISA".cleared == 0;
+    expect NetworkSettlement "VISA".position == 0;
+    expect CardBalance "A1".cycleCash == 0;
+    expect CardBalance "A1".fees == 0;
+    expect CardLine "A1".held == 10000;
+    expect CardLine "A1".available == 20000;
+    expect PendingAuthorization "AUTH1".holdStatus == OPEN;
+    expect BillingAccount "A1".cycleFees == 0;
+    request cardbilling.openIncomeBooks {
+        interestIncome = { bookId = "INT" }; feeIncome = { bookId = "FEES" }; bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    request cardledger.ingestPresentment {
+        clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
+            cardNumber = "4000"; authId = "AUTH1"; amount = 11001; postedOn = "2026-12-02" };
+        fxQuote = { transactionCurrency = "EUR"; billingCurrency = "USD"; sourceAmount = 10000; minorRatePpm = 1100050 };
+        feeIncome = { bookId = "FEES" }
+    }
+    expect accepted;
+    expect reply.postingRequest.kind == POST_MATCHED;
+    expect reply.fxQuote.billingAmount == 11001;
+    expect reply.fxQuote.foreignFee == 330;
+    expect PendingAuthorization "AUTH1".holdStatus == MATCHED;
+    expect CardBalance "A1".cycleCash == 11001;
+    expect CardBalance "A1".fees == 830;
+    expect CardLine "A1".used == 11831;
+    expect CardLine "A1".available == 18169;
+    expect FeeIncome "FEES".total == -830;
+    expect BillingAccount "A1".cycleFees == 830;
+    expect BillingAccount "A1".ytdFees == 830;
+    expect NetworkClearing "VISA".cleared == 11001;
+    expect NetworkSettlement "VISA".position == -11001;
+    request reconcileNetwork { networkClearing = { networkId = "VISA" } }
+    expect accepted;
+}

@@ -6,6 +6,7 @@ Enum StandInOutcome {
     NO_ALLOWANCE, TRANSACTION_LIMIT, DAILY_LIMIT
 }
 Enum StandInRejection { INVALID_ALLOWANCE, ALLOWANCE_EXISTS, INVALID_REQUEST, AUTHORIZATION_KEY_REUSED }
+const String BUDGET_KEY_SEPARATOR = ":";
 
 Contract AllowanceOpening {
     business("Card account number") String accountId;
@@ -19,7 +20,13 @@ Entity StandInAllowance {
     Date businessDate;
     long transactionCap;
     long dailyCap;
-    long authorizedAmount;
+    business("Authorized amount recorded before quantum budgeting was enabled") long authorizedAmount;
+}
+
+Entity StandInBudget {
+    business("Daily budget identifier derived from the account and business date") String budgetId;
+    business("Offset for the amount transferred into the daily authorized position") quantum long issued;
+    business("Daily approvals made through the quantum budget") quantum long drawn;
 }
 
 // The trusted switch supplies issuer availability, business date and cached eligibility.
@@ -41,6 +48,11 @@ Entity StandInDecision {
     Date businessDate;
     long amount;
     boolean cash;
+    StandInOutcome outcome;
+}
+
+Contract StandInRecoveryDay {
+    Date businessDate;
     StandInOutcome outcome;
 }
 
@@ -75,7 +87,12 @@ atomic check checkRetry(StandInRequest, StandInDecision) {
         && standInRequest.cash == standInDecision.cash, StandInRejection.AUTHORIZATION_KEY_REUSED);
 }
 
-atomic calculate assessStandIn(StandInRequest, StandInAllowance, StandInDecision) {
+atomic calculate selectDailyBudget(StandInAllowance, StandInBudget) {
+    standInBudget.budgetId = standInAllowance.accountId.length + BUDGET_KEY_SEPARATOR
+        + standInAllowance.accountId + standInAllowance.businessDate;
+}
+
+atomic calculate assessStandIn(StandInRequest, StandInAllowance, StandInBudget, StandInDecision) {
     standInDecision = standInRequest;
     if (standInRequest.issuerAvailability == IssuerAvailability.AVAILABLE) {
         standInDecision.outcome = StandInOutcome.HOST_AVAILABLE;
@@ -87,37 +104,72 @@ atomic calculate assessStandIn(StandInRequest, StandInAllowance, StandInDecision
         standInDecision.outcome = StandInOutcome.NO_ALLOWANCE;
     } else if (standInRequest.amount > standInAllowance.transactionCap) {
         standInDecision.outcome = StandInOutcome.TRANSACTION_LIMIT;
-    } else if (standInRequest.amount > standInAllowance.dailyCap - standInAllowance.authorizedAmount) {
+    } else if (standInRequest.amount > standInAllowance.dailyCap - standInAllowance.authorizedAmount
+            - (standInBudget ? standInBudget.drawn : 0)) {
         standInDecision.outcome = StandInOutcome.DAILY_LIMIT;
     } else {
         standInDecision.outcome = StandInOutcome.APPROVED;
-        standInAllowance.authorizedAmount += standInDecision.amount;
     }
 }
 
-Scenario openStandInAllowance(AllowanceOpening, StandInAllowance) {
+quantum update useDailyAllowance(StandInBudget, StandInDecision) {
+    standInBudget.issued -> standInBudget.drawn : standInDecision.amount;
+}
+
+atomic calculate reportDailyUsage(StandInAllowance, StandInBudget) {
+    standInAllowance.authorizedAmount += standInBudget.drawn;
+}
+
+atomic calculate selectApproved(StandInRecoveryDay) {
+    standInRecoveryDay.outcome = StandInOutcome.APPROVED;
+}
+
+atomic query findApprovedForDay(StandInRecoveryDay, StandInDecision[]);
+
+readonly Scenario listApprovedStandIn(StandInRecoveryDay, StandInDecision[]) {
+    selectApproved;
+    findApprovedForDay;
+}
+
+Scenario openStandInAllowance(AllowanceOpening, StandInAllowance, StandInBudget) {
     checkAllowanceOpening;
     findStandInAllowance by allowanceOpening;
     checkAllowanceAbsent;
     prepareAllowance;
+    selectDailyBudget;
     transaction {
         insertStandInAllowance;
+        insertStandInBudget;
     }
 }
 
-Scenario authorizeStandIn(StandInRequest, StandInAllowance, StandInDecision) {
+Scenario authorizeStandIn(StandInRequest, StandInAllowance, StandInDecision, StandInBudget) {
     checkStandInRequest;
     findStandInDecision by standInRequest;
     if (standInDecision) {
         checkRetry;
     } else {
         findStandInAllowance by standInRequest;
+        if (standInAllowance) {
+            selectDailyBudget;
+            findStandInBudget;
+        }
         assessStandIn;
         transaction {
             insertStandInDecision;
             if (standInDecision.outcome == StandInOutcome.APPROVED) {
-                updateStandInAllowance;
+                if (!standInBudget) {
+                    selectDailyBudget;
+                    insertStandInBudget;
+                }
+                useDailyAllowance bounds {
+                    standInBudget.issued: [null, null];
+                    standInBudget.drawn: [0, standInAllowance.dailyCap - standInAllowance.authorizedAmount];
+                };
             }
+        }
+        if (standInAllowance && (standInDecision.outcome == StandInOutcome.APPROVED || standInBudget)) {
+            reportDailyUsage;
         }
     }
 }

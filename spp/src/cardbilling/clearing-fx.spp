@@ -15,6 +15,14 @@ Contract FxQuote {
     business("Converted amount before narrowing to a long") decimal(38,0) converted;
 }
 
+Contract PostingFees {
+    long principal;
+    boolean cash;
+    decimal(38,0) cashFee;
+    decimal(38,0) foreignFee;
+    decimal(38,0) total;
+}
+
 take FxQuote as BillingAccount { mapsame; }
 take BillingAccount as BillingTerms { mapsame; }
 
@@ -39,24 +47,44 @@ atomic check checkConvertedAmount(FxQuote) {
     require(fxQuote.converted > 0 && fxQuote.converted <= MAX_MINOR_UNITS, RejectionCode.BILLING_AMOUNT_OUT_OF_RANGE);
 }
 
-atomic calculate prepareForeignFee(FxQuote, FeeRequest) {
+atomic calculate pricePostingFees(FxQuote, BillingTerms, PostingFees) {
+    postingFees.cashFee = 0;
+    postingFees.foreignFee = 0;
+    if (postingFees.cash) {
+        decimal(38,0) cashBase = postingFees.principal;
+        postingFees.cashFee = max(billingTerms.cashFeeMin,
+            (cashBase * billingTerms.cashFeeBp / BASIS_POINT_DIVISOR).roundDown(0));
+    }
+    if (fxQuote.transactionCurrency != fxQuote.billingCurrency) {
+        postingFees.foreignFee = (fxQuote.converted * billingTerms.foreignFeeBp / BASIS_POINT_DIVISOR).roundDown(0);
+    }
+    postingFees.total = postingFees.cashFee + postingFees.foreignFee;
+}
+
+atomic check checkPostingFees(PostingFees) {
+    require(postingFees.cashFee >= 0 && postingFees.foreignFee >= 0 && postingFees.total <= MAX_MINOR_UNITS,
+        RejectionCode.FEE_AMOUNT_OUT_OF_RANGE);
+}
+
+atomic calculate priceForeignOnly(FxQuote, BillingTerms, PostingFees) {
+    postingFees.cash = false;
+    pricePostingFees;
+}
+
+atomic calculate prepareForeignFee(FxQuote, PostingFees, FeeRequest) {
     fxQuote.billingAmount = fxQuote.converted;
-    fxQuote.foreignFee = 0;
+    fxQuote.foreignFee = postingFees.foreignFee;
     feeRequest.baseAmount = fxQuote.billingAmount;
     feeRequest.feeType = FeeType.FOREIGN;
+    feeRequest.feeAmount = fxQuote.foreignFee;
 }
 
-atomic calculate returnForeignFee(FxQuote, FeeRequest) {
-    fxQuote.foreignFee = feeRequest.feeAmount;
-}
-
-readonly Scenario quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, FeeRequest, CardAgreement) {
+readonly Scenario quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, FeeRequest, CardAgreement, PostingFees) {
     checkFxQuote;
     findBillingAccount by fxQuote;
     identify(billingAccount);
     convertBillingAmount;
     checkConvertedAmount;
-    prepareForeignFee;
     if (fxQuote.transactionCurrency != fxQuote.billingCurrency) {
         findCardAgreement by billingAccount;
         if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
@@ -66,7 +94,8 @@ readonly Scenario quoteCardholderBilling(FxQuote, BillingAccount, BillingTerms, 
         }
         identify(billingTerms);
         checkAccountTerms;
-        computeForeignFee;
-        returnForeignFee;
     }
+    priceForeignOnly;
+    checkPostingFees;
+    prepareForeignFee;
 }

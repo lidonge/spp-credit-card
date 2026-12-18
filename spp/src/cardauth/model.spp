@@ -75,6 +75,7 @@ Entity PendingAuthorization {
     HoldStatus holdStatus;
     Date expiresOn;
     business("Set when the cardholder or an analyst reports the authorization as fraudulent") boolean fraud;
+    business("Authorization approved by the switch during host unavailability") boolean standIn;
 }
 
 Entity OverLimitConsent {
@@ -195,6 +196,7 @@ atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverL
 
 atomic calculate decideAuthorization(PendingAuthorization, HoldPolicy, LineMove) {
     lineMove.amount = 0;
+    pendingAuthorization.standIn = false;
     pendingAuthorization.heldAmount = 0;
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         pendingAuthorization.outcome = AuthOutcome.APPROVED;

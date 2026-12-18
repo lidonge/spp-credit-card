@@ -14,6 +14,7 @@ application cardglapp {
         deploy cardproduct;
         deploy cardaccount;
         deploy cardauth;
+        deploy cardstandin;
         deploy carddevice;
         transactions {
             mode: LOCAL;

@@ -120,3 +120,62 @@ test "Stand-in request requires an explicit issuer state and positive amount" sc
     }
     expect rejected INVALID_REQUEST;
 }
+
+test "Recovery honors an outage approval once even if open to buy has fallen" scenario cardauth.recoverStandInHold {
+    use allowance;
+    given CardAccount "A1" { accountId = "A1"; status = FROZEN };
+    given Card "CARD" { cardNumber = "CARD"; accountId = "A1"; expiresOn = "2029-12-01" };
+    given CardLine "A1" { accountId = "A1"; available = 100 };
+    request authorizeStandIn {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 600; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == APPROVED;
+    expect CardLine "A1".available == 100;
+    request listApprovedStandIn { standInRecoveryDay = { businessDate = "2026-12-12" } }
+    expect accepted;
+    expect reply.standInDecisions[0].authId == "S1";
+    request cardauth.recoverStandInHold {
+        standInRecovery = { authId = "S1"; cardToken = "WRONG"; cardNumber = "CARD"; recoveredOn = "2026-12-21" }
+    }
+    expect rejected INVALID_STAND_IN_RECOVERY;
+    request cardauth.recoverStandInHold {
+        standInRecovery = { authId = "S1"; cardToken = "T1"; cardNumber = "CARD"; recoveredOn = "2026-12-21" }
+    }
+    expect accepted;
+    expect PendingAuthorization "S1".authorizedOn == "2026-12-12";
+    expect PendingAuthorization "S1".expiresOn == "2026-12-28";
+    expect PendingAuthorization "S1".outcome == APPROVED;
+    expect PendingAuthorization "S1".holdStatus == OPEN;
+    expect PendingAuthorization "S1".heldAmount == 600;
+    expect CardLine "A1".held == 600;
+    expect CardLine "A1".available == -500;
+    request cardauth.recoverStandInHold {
+        standInRecovery = { authId = "S1"; cardToken = "T1"; cardNumber = "CARD"; recoveredOn = "2026-12-22" }
+    }
+    expect accepted;
+    expect PendingAuthorization "S1".expiresOn == "2026-12-28";
+    expect CardLine "A1".held == 600;
+    expect CardLine "A1".available == -500;
+}
+
+test "An allowance opened before quantum budgeting keeps the amounts already authorized" scenario authorizeStandIn {
+    given StandInAllowance "spp-composite:QTE.MjAyNi0xMi0xMg" {
+        accountId = "A1"; businessDate = "2026-12-12"; transactionCap = 600; dailyCap = 1000; authorizedAmount = 700
+    }
+    request {
+        standInRequest = { authId = "S1"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 300; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == APPROVED;
+    expect reply.standInAllowance.authorizedAmount == 1000;
+    request {
+        standInRequest = { authId = "S2"; accountId = "A1"; cardToken = "T1"; businessDate = "2026-12-12";
+            amount = 1; eligibleCard = true; issuerAvailability = UNAVAILABLE }
+    }
+    expect accepted;
+    expect reply.standInDecision.outcome == DAILY_LIMIT;
+    expect reply.standInAllowance.authorizedAmount == 1000;
+}
