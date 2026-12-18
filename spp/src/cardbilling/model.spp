@@ -41,6 +41,10 @@ Enum FeeType { LATE, RETURNED_PAYMENT, OVER_LIMIT, ANNUAL, CASH_ADVANCE, BALANCE
 const int BASIS_POINT_DIVISOR = 10000;
 const int DAILY_RATE_DIVISOR = 3650000;
 const int YEAR_CYCLES = 12;
+const int MONTHLY_RATE_DIVISOR = 120000;
+const int PAYOFF_MONTHS = 36;
+const int MAX_PAYOFF_MONTHS = 1200;
+const int WARNING_ROUNDED_YEARS_LIMIT_MONTHS = 42;
 const String US_REGZ = "US-REGZ";
 const int REGZ_FIRST_YEAR_CAP_BP = 2500;
 
@@ -187,6 +191,7 @@ Entity BillingAccount {
     business("New balance of the last statement") long lastStatementBalance;
     business("Minimum payment of the last statement") long lastMinimumDue;
     business("The last statement balance was paid in full by its due date, so purchases have a grace period") boolean graceRestored;
+    business("Consecutive statements paid in full by their due date (a zero or credit balance counts), for the 1026.7(b)(12)(v)(B) exemption") int fullPaidCycles;
     business("Purchases of the last cycle bore interest, so a trailing balance still does") boolean lastCycleRevolved;
     boolean cashRevolved;
     boolean transferRevolved;
@@ -252,6 +257,14 @@ Entity Statement {
     boolean transferGraceApplied;
     boolean promoGraceApplied;
     business("Late fee that applies if the minimum payment is not made by the due date, Reg Z 1026.7(b)(11)") long lateFeeIfLate;
+    business("The minimum payment warning applies to this statement, Reg Z 1026.7(b)(12); false when exempt or no balance") boolean minPayWarning;
+    business("Only minimum payments never pay the balance off: the payment does not cover the monthly interest, Reg Z 1026.7(b)(12)(ii)") boolean minPayNeverPaysOff;
+    business("Months to pay off the new balance with minimum payments only, Reg Z 1026.7(b)(12)(i)(B), Appendix M1; 0 when never") int minPayMonths;
+    business("Total of the payments over those months, minor units, Reg Z 1026.7(b)(12)(i)(C)") long minPayTotalCost;
+    business("The 36-month figures are disclosed, Reg Z 1026.7(b)(12)(i)(F)") boolean payoff36Shown;
+    business("Monthly payment that pays the new balance off in 36 months, minor units, Reg Z 1026.7(b)(12)(i)(F)") long payoff36Payment;
+    business("Total of 36 such payments, minor units") long payoff36TotalCost;
+    business("Minimum payment total cost less the 36-month total cost, minor units") long payoff36Savings;
     business("Interest charged year to date, Reg Z 1026.7(b)(6)") long ytdInterest;
     business("Fees charged year to date, Reg Z 1026.7(b)(6)") long ytdFees;
 }
@@ -397,6 +410,7 @@ atomic calculate initAccount(BillingAccount, BookOpening) {
     billingAccount.ytdFees = 0;
     billingAccount.overLimitOptIn = false;
     billingAccount.graceRestored = true;
+    billingAccount.fullPaidCycles = 0;
     billingAccount.lastCycleRevolved = false;
 }
 
@@ -548,6 +562,87 @@ atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleCl
     } else {
         statement.ytdInterest = billingAccount.ytdInterest + statement.interestTotal;
         statement.ytdFees = billingAccount.ytdFees + billingAccount.cycleFees;
+    }
+}
+
+// Minimum payment warning, Reg Z 1026.7(b)(12), figures by the Appendix M1 method with
+// the simplifications of docs/departures.md D6: one blended APR (balance weighted
+// over the buckets, the penalty rate if in effect), no promotional expiry, balance
+// as on this statement, no new charges, 30/360 months (monthly rate = APR / 12),
+// interest and payment rounded to the minor unit each month, the product's own
+// minimum payment formula each month. The final payment clears the balance.
+// Not required (1026.7(b)(12)(v)): nothing owed, the minimum clears the balance,
+// or two straight statements paid in full. Without amortization (b)(12)(ii) only the
+// 36-month payment is shown; the 36-month figures are left out when the minimum
+// payment repays within 3 years after rounding (under 42 months) or the 36-month
+// payment is below the minimum payment (b)(12)(i)(F)(2).
+atomic calculate computeMinimumPaymentWarning(Statement, BillingAccount, BillingTerms, CardBalance) {
+    statement.minPayWarning = false;
+    statement.minPayNeverPaysOff = false;
+    statement.minPayMonths = 0;
+    statement.minPayTotalCost = 0;
+    statement.payoff36Shown = false;
+    statement.payoff36Payment = 0;
+    statement.payoff36TotalCost = 0;
+    statement.payoff36Savings = 0;
+    boolean exempt = statement.newBalance <= 0 || statement.minimumDue >= statement.newBalance || billingAccount.fullPaidCycles >= 2;
+    if (!exempt) {
+        statement.minPayWarning = true;
+        long purchaseBase = cardBalance.cyclePurchase + cardBalance.billedPurchase;
+        long cashBase = cardBalance.cycleCash + cardBalance.billedCash;
+        long transferBase = cardBalance.cycleTransfer + cardBalance.billedTransfer;
+        long promoBase = cardBalance.cyclePromo + cardBalance.billedPromo;
+        long base = purchaseBase + cashBase + transferBase + promoBase;
+        decimal(12,6,HALF_UP) aprBp = statement.aprPurchaseBp;
+        if (base > 0) {
+            aprBp = (purchaseBase * statement.aprPurchaseBp + cashBase * statement.aprCashBp
+                + transferBase * statement.aprTransferBp + promoBase * statement.aprPromoBp) / base;
+        }
+        decimal(18,0,HALF_UP) balance = statement.newBalance;
+        long months = 0;
+        long total = 0;
+        boolean stuck = false;
+        while (balance > 0 && !stuck) {
+            decimal(18,0,HALF_UP) interest = balance * aprBp / MONTHLY_RATE_DIVISOR;
+            decimal(18,0,HALF_UP) payment = balance * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR;
+            if (billingTerms.minPaymentPlusCharges) {
+                payment = payment + interest;
+            }
+            payment = max(payment, billingTerms.minPaymentFloor);
+            if (payment >= balance + interest) {
+                total += balance + interest;
+                months += 1;
+                balance = 0;
+            } else {
+                if (payment <= interest || months >= MAX_PAYOFF_MONTHS) {
+                    stuck = true;
+                } else {
+                    total += payment;
+                    months += 1;
+                    balance = balance + interest - payment;
+                }
+            }
+        }
+        if (stuck) {
+            statement.minPayNeverPaysOff = true;
+        } else {
+            statement.minPayMonths = months;
+            statement.minPayTotalCost = total;
+        }
+        decimal(24,12,HALF_UP) rate = aprBp / MONTHLY_RATE_DIVISOR;
+        decimal(18,0,HALF_UP) pay36 = statement.newBalance / PAYOFF_MONTHS;
+        if (rate > 0) {
+            pay36 = statement.newBalance * rate / (1 - 1 / ((1 + rate) ^ PAYOFF_MONTHS));
+        }
+        boolean show36 = pay36 >= statement.minimumDue && (stuck || months >= WARNING_ROUNDED_YEARS_LIMIT_MONTHS);
+        if (show36) {
+            statement.payoff36Shown = true;
+            statement.payoff36Payment = pay36;
+            statement.payoff36TotalCost = pay36 * PAYOFF_MONTHS;
+            if (!stuck) {
+                statement.payoff36Savings = total - statement.payoff36TotalCost;
+            }
+        }
     }
 }
 
@@ -742,6 +837,11 @@ atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
 atomic calculate evaluateDueDate(BillingAccount, PaymentAccount, FeeRequest) {
     long paid = paymentAccount.statementId == billingAccount.lastStatementId ? paymentAccount.paidOnStatement - paymentAccount.paidAfterDue : 0;
     billingAccount.graceRestored = paid >= billingAccount.lastStatementBalance;
+    if (billingAccount.graceRestored) {
+        billingAccount.fullPaidCycles += 1;
+    } else {
+        billingAccount.fullPaidCycles = 0;
+    }
     feeRequest.feeType = FeeType.LATE;
     feeRequest.minimumDue = billingAccount.lastMinimumDue;
     if (paid >= billingAccount.lastMinimumDue) {
@@ -866,6 +966,7 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
     computeMinimumPayment;
     checkActivityReconciles;
     buildStatement;
+    computeMinimumPaymentWarning;
     rollCycle;
     captureBuckets;
     transaction {
