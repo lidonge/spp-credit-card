@@ -1,0 +1,159 @@
+domain carddevice;
+application cardplatform;
+
+fixture openAccount {
+    fake cardaccount.findCardAccount returns { accountId = "A1"; status = ACTIVE; expiresOn = "2030-12-01" }
+}
+
+fixture issuedCard {
+    use openAccount;
+    request issueCard {
+        card = { accountId = "A1"; holderName = "A HOLDER" };
+        cardIssue = { bin = 411111; cardSerial = 1; issuedOn = "2026-12-01" };
+        cardAccount = { accountId = "A1" }
+    }
+    expect accepted;
+}
+
+fixture dispatchedCard {
+    use issuedCard;
+    request updateCardTracking {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED; updatedOn = "2026-12-02" }
+    }
+    expect accepted;
+}
+
+test "Tracking starts at dispatch and moves forward to delivery" scenario updateCardTracking {
+    use issuedCard;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED; updatedOn = "2026-12-02" }
+    }
+    expect accepted;
+    expect CardDelivery "4111110000000013".deliveryStatus == DISPATCHED;
+    expect CardDelivery "4111110000000013".dispatchedOn == "2026-12-02";
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-04" }
+    }
+    expect accepted;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DELIVERED; updatedOn = "2026-12-06" }
+    }
+    expect accepted;
+    expect CardDelivery "4111110000000013".deliveryStatus == DELIVERED;
+    expect CardDelivery "4111110000000013".dispatchedOn == "2026-12-02";
+    expect CardDelivery "4111110000000013".updatedOn == "2026-12-06";
+    expect Card "4111110000000013".status == ISSUED;
+}
+
+test "A package can be delivered without an in-transit scan and keeps its carrier reference" scenario updateCardTracking {
+    use dispatchedCard;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-2"; deliveryStatus = DELIVERED; updatedOn = "2026-12-02" }
+    }
+    expect accepted;
+    expect CardDelivery "4111110000000013".carrierRef == "CR-2";
+    expect CardDelivery "4111110000000013".deliveryStatus == DELIVERED;
+}
+
+test "The first event must be a dispatch and the request must be complete" scenario updateCardTracking {
+    use issuedCard;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-02" }
+    }
+    expect rejected FIRST_EVENT_NOT_DISPATCH;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = ""; deliveryStatus = DISPATCHED; updatedOn = "2026-12-02" }
+    }
+    expect rejected CARRIER_REQUIRED;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = RETURNED; updatedOn = "2026-12-02" }
+    }
+    expect rejected DELIVERY_STATUS_INVALID;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED }
+    }
+    expect rejected UPDATE_DATE_REQUIRED;
+    request {
+        trackingUpdate = { cardNumber = "4000000000000000"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED; updatedOn = "2026-12-02" }
+    }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Tracking cannot repeat, go back, move earlier in time or change after delivery" scenario updateCardTracking {
+    use dispatchedCard;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED; updatedOn = "2026-12-03" }
+    }
+    expect rejected DELIVERY_NOT_FORWARD;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-04" }
+    }
+    expect accepted;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-05" }
+    }
+    expect rejected DELIVERY_NOT_FORWARD;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED; updatedOn = "2026-12-05" }
+    }
+    expect rejected DELIVERY_NOT_FORWARD;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DELIVERED; updatedOn = "2026-12-03" }
+    }
+    expect rejected UPDATE_BEFORE_LAST_EVENT;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DELIVERED; updatedOn = "2026-12-04" }
+    }
+    expect accepted;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-09" }
+    }
+    expect rejected DELIVERY_CLOSED;
+    expect CardDelivery "4111110000000013".deliveryStatus == DELIVERED;
+}
+
+test "An activated card is no longer in the mail" scenario updateCardTracking {
+    use dispatchedCard;
+    request activateCard { card = { cardNumber = "4111110000000013" }; activation = { activatedOn = "2026-12-08" } }
+    expect accepted;
+    request {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-09" }
+    }
+    expect rejected CARD_NOT_AWAITING_DELIVERY;
+}
+
+test "A card the carrier returns is blocked and its delivery is closed" scenario returnCardToIssuer {
+    use dispatchedCard;
+    request { returnReport = { cardNumber = "4111110000000013"; returnedOn = "2026-12-05" } }
+    expect accepted;
+    expect Card "4111110000000013".status == BLOCKED;
+    expect CardDelivery "4111110000000013".deliveryStatus == RETURNED;
+    expect CardDelivery "4111110000000013".updatedOn == "2026-12-05";
+    request { returnReport = { cardNumber = "4111110000000013"; returnedOn = "2026-12-06" } }
+    expect rejected CARD_NOT_AWAITING_DELIVERY;
+    request updateCardTracking {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = IN_TRANSIT; updatedOn = "2026-12-06" }
+    }
+    expect rejected CARD_NOT_AWAITING_DELIVERY;
+}
+
+test "A return needs a tracked in-transit card and a date that is not before the last event" scenario returnCardToIssuer {
+    use issuedCard;
+    request { returnReport = { cardNumber = "4111110000000013"; returnedOn = "2026-12-05" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request updateCardTracking {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DISPATCHED; updatedOn = "2026-12-02" }
+    }
+    expect accepted;
+    request { returnReport = { cardNumber = "4111110000000013"; returnedOn = "2026-12-01" } }
+    expect rejected UPDATE_BEFORE_LAST_EVENT;
+    request { returnReport = { cardNumber = "4111110000000013" } }
+    expect rejected UPDATE_BEFORE_LAST_EVENT;
+    request updateCardTracking {
+        trackingUpdate = { cardNumber = "4111110000000013"; carrierRef = "CR-1"; deliveryStatus = DELIVERED; updatedOn = "2026-12-03" }
+    }
+    expect accepted;
+    request returnCardToIssuer { returnReport = { cardNumber = "4111110000000013"; returnedOn = "2026-12-05" } }
+    expect rejected NOT_IN_TRANSIT;
+    expect Card "4111110000000013".status == ISSUED;
+}

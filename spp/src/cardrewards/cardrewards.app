@@ -33,6 +33,9 @@ tables entities {
     table POINTS_BALANCE(PointsBalance) {
         primarykey(PointsBalance.accountId);
     }
+    table POINTS_ACCOUNT_CONTROL(PointsAccountControl) {
+        primarykey(PointsAccountControl.accountId);
+    }
     table POINTS_POOL(PointsPool) {
         primarykey(PointsPool.poolId);
     }

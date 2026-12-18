@@ -1,0 +1,78 @@
+domain cardrating;
+application cardplatform;
+
+fixture registeredRatingParty {
+    request party.registerParty {
+        partyRegistration = { partyId = "P-RATING"; kind = PERSON; contactRef = "CONTACT" }
+    }
+    expect accepted;
+}
+
+fixture existingCreditRating {
+    use registeredRatingParty;
+    request assessCustomerCredit {
+        creditRatingInput = { assessmentRef = "R-WATCH"; partyId = "P-RATING"; assessedOn = "2026-12-01"; daysPastDue = 12; delinquentAtDays = 30 }
+    }
+    expect accepted;
+}
+
+fixture requestedReview {
+    use existingCreditRating;
+    request requestRatingReview {
+        ratingReviewRequest = { assessmentRef = "R-WATCH"; reasonRef = "DISPUTE-77"; requestedOn = "2026-12-03" }
+    }
+    expect accepted;
+}
+
+test "A review of an existing assessment is recorded as requested" scenario requestRatingReview {
+    use existingCreditRating;
+    request { ratingReviewRequest = { assessmentRef = "R-WATCH"; reasonRef = "DISPUTE-77"; requestedOn = "2026-12-03" } }
+    expect accepted;
+    expect RatingReview "R-WATCH".reviewState == REQUESTED;
+    expect RatingReview "R-WATCH".reasonRef == "DISPUTE-77";
+    expect RatingReview "R-WATCH".requestedOn == "2026-12-03";
+}
+
+test "A review needs a known assessment, a reason and a date, and only one review per assessment" scenario requestRatingReview {
+    use existingCreditRating;
+    request { ratingReviewRequest = { assessmentRef = "UNKNOWN"; reasonRef = "DISPUTE-77"; requestedOn = "2026-12-03" } }
+    expect rejected RATING_NOT_FOUND;
+    request { ratingReviewRequest = { assessmentRef = "R-WATCH"; reasonRef = ""; requestedOn = "2026-12-03" } }
+    expect rejected INVALID_REVIEW_REQUEST;
+    request { ratingReviewRequest = { assessmentRef = "R-WATCH"; reasonRef = "DISPUTE-77" } }
+    expect rejected INVALID_REVIEW_REQUEST;
+    request { ratingReviewRequest = { assessmentRef = ""; reasonRef = "DISPUTE-77"; requestedOn = "2026-12-03" } }
+    expect rejected INVALID_REVIEW_REQUEST;
+    request { ratingReviewRequest = { assessmentRef = "R-WATCH"; reasonRef = "DISPUTE-77"; requestedOn = "2026-12-03" } }
+    expect accepted;
+    request { ratingReviewRequest = { assessmentRef = "R-WATCH"; reasonRef = "OTHER"; requestedOn = "2026-12-04" } }
+    expect rejected REVIEW_EXISTS;
+    expect RatingReview "R-WATCH".reasonRef == "DISPUTE-77";
+}
+
+test "Closing a review confirms or withdraws the assessment and is final" scenario closeRatingReview {
+    use requestedReview;
+    request { ratingReviewClosure = { assessmentRef = "R-WATCH"; reviewState = WITHDRAWN; closedOn = "2026-12-03" } }
+    expect accepted;
+    expect RatingReview "R-WATCH".reviewState == WITHDRAWN;
+    expect RatingReview "R-WATCH".closedOn == "2026-12-03";
+    expect RatingReview "R-WATCH".reasonRef == "DISPUTE-77";
+    request { ratingReviewClosure = { assessmentRef = "R-WATCH"; reviewState = CONFIRMED; closedOn = "2026-12-05" } }
+    expect rejected REVIEW_ALREADY_CLOSED;
+    expect RatingReview "R-WATCH".reviewState == WITHDRAWN;
+}
+
+test "A review closes only with an outcome, a date not before the request, and an existing review" scenario closeRatingReview {
+    use requestedReview;
+    request { ratingReviewClosure = { assessmentRef = "R-WATCH"; reviewState = REQUESTED; closedOn = "2026-12-04" } }
+    expect rejected REVIEW_OUTCOME_INVALID;
+    request { ratingReviewClosure = { assessmentRef = "R-WATCH"; reviewState = CONFIRMED; closedOn = "2026-12-02" } }
+    expect rejected REVIEW_CLOSED_BEFORE_REQUEST;
+    request { ratingReviewClosure = { assessmentRef = "R-WATCH"; reviewState = CONFIRMED } }
+    expect rejected REVIEW_CLOSED_BEFORE_REQUEST;
+    request { ratingReviewClosure = { assessmentRef = "NONE"; reviewState = CONFIRMED; closedOn = "2026-12-04" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { ratingReviewClosure = { assessmentRef = "R-WATCH"; reviewState = CONFIRMED; closedOn = "2026-12-04" } }
+    expect accepted;
+    expect RatingReview "R-WATCH".reviewState == CONFIRMED;
+}

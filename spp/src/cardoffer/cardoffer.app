@@ -16,6 +16,12 @@ tables entities {
     table OFFER_RESPONSE(OfferResponse) {
         primarykey(OfferResponse.offerId);
     }
+    table OFFER_FULFILMENT(OfferFulfilment) {
+        primarykey(OfferFulfilment.offerId);
+    }
+    table OFFER_DISCLOSURE_ACK(OfferDisclosureAck) {
+        primarykey(OfferDisclosureAck.offerId, OfferDisclosureAck.disclosureRef);
+    }
 }
 
 scope {

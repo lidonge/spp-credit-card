@@ -7,6 +7,9 @@ tables entities {
     table INTERNAL_CREDIT_REPORT(InternalCreditReport) {
         primarykey(InternalCreditReport.assessmentRef, InternalCreditReport.reportRef);
     }
+    table RATING_REVIEW(RatingReview) {
+        primarykey(RatingReview.assessmentRef);
+    }
     table CUSTOMER_CREDIT_RATING(CustomerCreditRating) {
         primarykey(CustomerCreditRating.assessmentRef);
     }
@@ -21,6 +24,8 @@ blank CreditAlertInput.sourceEventRef { read: null, "", spaces; write: ""; }
 blank InternalCreditReportInput.assessmentRef { read: null, "", spaces; write: ""; }
 blank InternalCreditReportInput.reportRef { read: null, "", spaces; write: ""; }
 blank InternalCreditReportInput.sourceReportRef { read: null, "", spaces; write: ""; }
+blank RatingReviewRequest.assessmentRef { read: null, "", spaces; write: ""; }
+blank RatingReviewRequest.reasonRef { read: null, "", spaces; write: ""; }
 
 scope {
     local {

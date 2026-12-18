@@ -37,7 +37,9 @@ Enum RejectionCode {
     AWARD_CODE_REQUIRED,
     AWARD_UNAVAILABLE,
     REDEMPTION_DATE_REQUIRED,
-    REWARD_TRANSACTION_KIND_REQUIRED
+    REWARD_TRANSACTION_KIND_REQUIRED,
+    BONUS_DATE_REQUIRED,
+    ACCOUNT_FROZEN
 }
 
 Role CardBalance;
@@ -473,11 +475,13 @@ Scenario reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, Po
 }
 
 Scenario redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram,
-        RewardsExpense, CardBalance, CardLine, PointsMove) {
+        RewardsExpense, CardBalance, CardLine, PointsMove, PointsAccountControl) {
     findRewardRedemption;
     checkRedemptionAbsent;
     findPointsBalance by rewardRedemption;
     identify(pointsBalance);
+    findPointsAccountControl by rewardRedemption;
+    checkNotFrozen;
     findPointsPool;
     identify(pointsPool);
     findRewardProgram;

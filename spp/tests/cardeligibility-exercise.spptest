@@ -1,0 +1,39 @@
+domain cardeligibility;
+application cardplatform;
+
+fixture grantedEligibility {
+    request registerEligibilityPolicy {
+        policyRegistration = { policyId = "GOLD-1"; productCode = "GOLD"; minimumRelationshipMonths = 6 }
+    }
+    expect accepted;
+    request assessCardEligibility {
+        eligibilityRequest = { assessmentId = "E1"; policyId = "GOLD-1"; partyId = "P1"; relationshipMonths = 8 }
+    }
+    expect accepted;
+    request grantCardEligibility { eligibilityGrantRequest = { assessmentId = "E1"; grantedOn = "2026-12-01"; validThrough = "2026-12-31" } }
+    expect accepted;
+}
+
+test "A grant is exercised once on a day inside its inclusive validity window" scenario exerciseCardEligibility {
+    use grantedEligibility;
+    request { eligibilityUseRequest = { assessmentId = "E1"; usedOn = "2026-12-31" } }
+    expect accepted;
+    expect EligibilityUse "E1".usedOn == "2026-12-31";
+    request { eligibilityUseRequest = { assessmentId = "E1"; usedOn = "2026-12-10" } }
+    expect rejected GRANT_ALREADY_USED;
+    expect EligibilityUse "E1".usedOn == "2026-12-31";
+}
+
+test "A grant cannot be exercised before it starts, after it ends, without a date or when it does not exist" scenario exerciseCardEligibility {
+    use grantedEligibility;
+    request { eligibilityUseRequest = { assessmentId = "E1"; usedOn = "2026-11-30" } }
+    expect rejected GRANT_NOT_VALID_ON_DATE;
+    request { eligibilityUseRequest = { assessmentId = "E1"; usedOn = "2027-01-01" } }
+    expect rejected GRANT_NOT_VALID_ON_DATE;
+    request { eligibilityUseRequest = { assessmentId = "E1" } }
+    expect rejected USE_DATE_REQUIRED;
+    request { eligibilityUseRequest = { assessmentId = "NONE"; usedOn = "2026-12-10" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { eligibilityUseRequest = { assessmentId = "E1"; usedOn = "2026-12-01" } }
+    expect accepted;
+}

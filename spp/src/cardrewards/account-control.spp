@@ -1,0 +1,109 @@
+domain cardrewards;
+
+const String BONUS_CATEGORY = "BONUS";
+
+// Issuer hold on the redemption of a points account (fraud review, dispute, legal request). Points keep being earned
+// and keep ageing; only redemption is blocked.
+Entity PointsAccountControl {
+    business("Card account number") String accountId;
+    boolean frozen;
+    Date changedOn;
+}
+
+Contract PointsAccountInstruction {
+    business("Card account number") String accountId;
+    boolean frozen;
+    Date changedOn;
+}
+
+// A goodwill or promotional award that is not tied to a posted purchase.
+Contract BonusGrant {
+    business("Card account number") String accountId;
+    business("Issuer promotion or goodwill reference, unique per account") String bonusRef;
+    business("Points granted") long points;
+    Date grantedOn;
+}
+
+take PointsAccountInstruction as PointsAccountControl { mapsame; }
+take PointsAccountInstruction as PointsBalance { mapsame; }
+take RewardRedemption as PointsAccountControl { mapsame; }
+take BonusGrant as PointsBalance { mapsame; }
+take BonusGrant as RewardLot { mapsame; String txnId = bonusRef; }
+take PointsBalance as RewardProgram { mapsame; }
+
+atomic check checkAccountInstruction(PointsAccountInstruction) {
+    require(pointsAccountInstruction.changedOn != null, RejectionCode.BONUS_DATE_REQUIRED);
+}
+
+atomic calculate applyAccountInstruction(PointsAccountControl, PointsAccountInstruction) {
+    pointsAccountControl = pointsAccountInstruction;
+}
+
+atomic check checkNotFrozen(PointsAccountControl) {
+    require(!(pointsAccountControl && pointsAccountControl.frozen), RejectionCode.ACCOUNT_FROZEN);
+}
+
+atomic check checkBonusGrant(BonusGrant) {
+    require(bonusGrant.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
+    require(bonusGrant.bonusRef != BLANK, RejectionCode.TXN_ID_REQUIRED);
+    require(bonusGrant.points > 0, RejectionCode.POINTS_NOT_POSITIVE);
+    require(bonusGrant.grantedOn != null, RejectionCode.BONUS_DATE_REQUIRED);
+}
+
+atomic calculate stageBonusLot(RewardLot, BonusGrant) {
+    rewardLot = bonusGrant;
+}
+
+// A bonus lot ages like an earned lot: it expires with the program's expiry months. It earned no multiplier on a
+// purchase, so its purchase amount is zero and a later refund cannot claw it back.
+atomic calculate planBonus(RewardLot, RewardProgram, BonusGrant, PointsMove) {
+    rewardLot.categoryCode = BONUS_CATEGORY;
+    rewardLot.amount = 0;
+    rewardLot.multiplierPct = 0;
+    rewardLot.earned = bonusGrant.points;
+    rewardLot.remaining = bonusGrant.points;
+    rewardLot.refunded = 0;
+    rewardLot.clawed = 0;
+    rewardLot.unrecovered = 0;
+    Date expiry = bonusGrant.grantedOn + rewardProgram.expiryMonths months;
+    rewardLot.expiryDay = expiry.year * 10000 + expiry.month * 100 + expiry.day;
+    rewardLot.status = LotStatus.OPEN;
+    pointsMove.points = bonusGrant.points;
+}
+
+Scenario controlPointsAccount(PointsAccountControl, PointsBalance, PointsAccountInstruction) {
+    checkAccountInstruction;
+    findPointsBalance by pointsAccountInstruction;
+    identify(pointsBalance);
+    findPointsAccountControl by pointsAccountInstruction;
+    applyAccountInstruction;
+    if (!pointsAccountControl) {
+        transaction {
+            insertPointsAccountControl;
+        }
+    } else {
+        transaction {
+            updatePointsAccountControl;
+        }
+    }
+}
+
+Scenario grantBonusPoints(RewardLot, RewardLot[], PointsBalance, PointsPool, RewardProgram, BonusGrant, PointsMove) {
+    checkBonusGrant;
+    findPointsBalance by bonusGrant;
+    identify(pointsBalance);
+    findPointsPool;
+    identify(pointsPool);
+    findRewardProgram by pointsBalance;
+    identify(rewardProgram);
+    stageBonusLot;
+    findLotsOfAccount;
+    checkNotAwarded;
+    planBonus;
+    transaction {
+        insertRewardLot(rewardLot);
+        earnPoints bounds {
+            pointsPool.issued: [null, null];
+        };
+    }
+}
