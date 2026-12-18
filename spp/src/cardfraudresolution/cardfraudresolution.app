@@ -7,6 +7,9 @@ tables entities {
     table ISSUER_FRAUD_CASE(IssuerFraudCase) {
         primarykey(IssuerFraudCase.evaluationRef);
     }
+    table FRAUD_CASE_DETERMINATION(FraudCaseDetermination) {
+        primarykey(FraudCaseDetermination.evaluationRef);
+    }
 }
 
 scope {

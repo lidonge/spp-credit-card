@@ -1,0 +1,86 @@
+domain cardfraudevaluation;
+
+// Customer confirmation of a flagged evaluation: the issuer alerts the cardholder once through a
+// channel, and the cardholder's answer (recognised or not) is recorded once.
+
+Enum AlertChannel { SMS, PUSH, CALL }
+Enum CustomerAnswer { RECOGNISED, NOT_RECOGNISED }
+Enum AlertRejection { ALERT_CHANNEL_REQUIRED, ASSESSMENT_NOT_FOUND, NO_FRAUD_SIGNAL, INVALID_ALERT_DATE, ALERT_EXISTS, ALERT_NOT_FOUND, ANSWER_REQUIRED, INVALID_RESPONSE_DATE, RESPONSE_EXISTS }
+
+Entity FraudCustomerAlert {
+    String evaluationRef;
+    Date alertedOn;
+    AlertChannel channel;
+}
+
+Entity FraudCustomerResponse {
+    String evaluationRef;
+    Date respondedOn;
+    CustomerAnswer answer;
+}
+
+Contract FraudAlertRequest {
+    String evaluationRef;
+    Date alertedOn;
+    AlertChannel channel;
+}
+
+Contract FraudAlertReply {
+    String evaluationRef;
+    Date respondedOn;
+    CustomerAnswer answer;
+}
+
+take FraudAlertRequest as FraudAssessment { mapsame; }
+take FraudAlertRequest as FraudCustomerAlert { mapsame; }
+take FraudAlertReply as FraudCustomerAlert { mapsame; }
+take FraudAlertReply as FraudCustomerResponse { mapsame; }
+
+atomic check checkAlertable(FraudAssessment, FraudAlertRequest) {
+    require(fraudAlertRequest.channel != null, AlertRejection.ALERT_CHANNEL_REQUIRED);
+    require(fraudAssessment, AlertRejection.ASSESSMENT_NOT_FOUND);
+    require(fraudAssessment.signal != FraudSignal.CLEAR, AlertRejection.NO_FRAUD_SIGNAL);
+    require(fraudAlertRequest.alertedOn != null && fraudAlertRequest.alertedOn >= fraudAssessment.evaluatedOn,
+        AlertRejection.INVALID_ALERT_DATE);
+}
+
+atomic check checkAlertAbsent(FraudCustomerAlert) {
+    require(!fraudCustomerAlert, AlertRejection.ALERT_EXISTS);
+}
+
+atomic calculate prepareAlert(FraudAlertRequest, FraudCustomerAlert) {
+    fraudCustomerAlert = fraudAlertRequest;
+}
+
+atomic check checkAnswerable(FraudCustomerAlert, FraudAlertReply) {
+    require(fraudCustomerAlert, AlertRejection.ALERT_NOT_FOUND);
+    require(fraudAlertReply.answer != null, AlertRejection.ANSWER_REQUIRED);
+    require(fraudAlertReply.respondedOn != null && fraudAlertReply.respondedOn >= fraudCustomerAlert.alertedOn,
+        AlertRejection.INVALID_RESPONSE_DATE);
+}
+
+atomic check checkResponseAbsent(FraudCustomerResponse) {
+    require(!fraudCustomerResponse, AlertRejection.RESPONSE_EXISTS);
+}
+
+atomic calculate prepareResponse(FraudAlertReply, FraudCustomerResponse) {
+    fraudCustomerResponse = fraudAlertReply;
+}
+
+Scenario requestFraudConfirmation(FraudAlertRequest, FraudAssessment, FraudCustomerAlert) {
+    findFraudAssessment by fraudAlertRequest;
+    checkAlertable;
+    findFraudCustomerAlert by fraudAlertRequest;
+    checkAlertAbsent;
+    prepareAlert;
+    transaction { insertFraudCustomerAlert; }
+}
+
+Scenario recordFraudConfirmation(FraudAlertReply, FraudCustomerAlert, FraudCustomerResponse) {
+    findFraudCustomerAlert by fraudAlertReply;
+    checkAnswerable;
+    findFraudCustomerResponse by fraudAlertReply;
+    checkResponseAbsent;
+    prepareResponse;
+    transaction { insertFraudCustomerResponse; }
+}

@@ -1,0 +1,62 @@
+domain party;
+application cardplatform;
+
+fixture registeredParty {
+    request registerParty {
+        partyRegistration = { partyId = "P-1"; kind = PERSON; contactRef = "CONTACT" }
+    }
+    expect accepted;
+}
+
+fixture restrictedParty {
+    use registeredParty;
+    request restrictParty {
+        partyRestrictionOrder = { partyId = "P-1"; reason = LEGAL_HOLD; restrictedOn = "2026-12-05" }
+    }
+    expect accepted;
+}
+
+test "A registered party can be restricted once" scenario restrictParty {
+    use registeredParty;
+    request { partyRestrictionOrder = { partyId = "P-1"; reason = DECEASED; restrictedOn = "2026-12-05" } }
+    expect accepted;
+    expect PartyRestriction "P-1".reason == DECEASED;
+    expect PartyRestriction "P-1".restrictedOn == "2026-12-05";
+    request { partyRestrictionOrder = { partyId = "P-1"; reason = LEGAL_HOLD; restrictedOn = "2026-12-06" } }
+    expect rejected PARTY_ALREADY_RESTRICTED;
+    expect PartyRestriction "P-1".reason == DECEASED;
+}
+
+test "A restriction needs the party, a reason and a day" scenario restrictParty {
+    use registeredParty;
+    request { partyRestrictionOrder = { reason = DECEASED; restrictedOn = "2026-12-05" } }
+    expect rejected RESTRICTION_INPUT_REQUIRED;
+    request { partyRestrictionOrder = { partyId = "P-1"; restrictedOn = "2026-12-05" } }
+    expect rejected RESTRICTION_INPUT_REQUIRED;
+    request { partyRestrictionOrder = { partyId = "P-1"; reason = DECEASED } }
+    expect rejected RESTRICTION_INPUT_REQUIRED;
+    request { partyRestrictionOrder = { partyId = "UNKNOWN"; reason = DECEASED; restrictedOn = "2026-12-05" } }
+    expect rejected PARTY_NOT_FOUND;
+}
+
+test "Lifting a restriction allows it to be set again" scenario liftPartyRestriction {
+    use restrictedParty;
+    request { partyRestrictionLift = { partyId = "P-1"; liftedOn = "2026-12-05" } }
+    expect accepted;
+    request restrictParty { partyRestrictionOrder = { partyId = "P-1"; reason = FRAUD_SUSPECTED; restrictedOn = "2026-12-06" } }
+    expect accepted;
+    expect PartyRestriction "P-1".reason == FRAUD_SUSPECTED;
+}
+
+test "Only a restricted party can be lifted and not before the restriction" scenario liftPartyRestriction {
+    use registeredParty;
+    request { partyRestrictionLift = { partyId = "P-1"; liftedOn = "2026-12-05" } }
+    expect rejected PARTY_NOT_RESTRICTED;
+    request restrictParty { partyRestrictionOrder = { partyId = "P-1"; reason = LEGAL_HOLD; restrictedOn = "2026-12-05" } }
+    expect accepted;
+    request liftPartyRestriction { partyRestrictionLift = { partyId = "P-1"; liftedOn = "2026-12-04" } }
+    expect rejected INVALID_LIFT_DATE;
+    request liftPartyRestriction { partyRestrictionLift = { partyId = "P-1" } }
+    expect rejected INVALID_LIFT_DATE;
+    expect PartyRestriction "P-1".reason == LEGAL_HOLD;
+}

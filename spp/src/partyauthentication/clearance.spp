@@ -1,0 +1,58 @@
+domain partyauthentication;
+
+// A verified assessment can be turned into a time-limited clearance to service the party's
+// cards. A restricted party is never cleared.
+
+Reference PartyRestriction from party.PartyRestriction {
+    business("Issuer party reference") String partyId;
+}
+
+Entity AuthenticationClearance {
+    String assessmentRef;
+    business("Issuer party reference") String partyId;
+    Date grantedOn;
+    business("Last day the clearance can be relied on") Date validThrough;
+}
+
+Contract ClearanceRequest {
+    String assessmentRef;
+    Date grantedOn;
+    business("Days the clearance lasts after the day it is granted") int validDays;
+}
+
+take ClearanceRequest as PartyAuthenticationAssessment { mapsame; }
+take ClearanceRequest as AuthenticationClearance { mapsame; }
+take PartyAuthenticationAssessment as PartyRestriction { mapsame; }
+take PartyAuthenticationAssessment as AuthenticationClearance { mapsame; }
+
+atomic check checkClearable(PartyAuthenticationAssessment, ClearanceRequest) {
+    require(partyAuthenticationAssessment, AuthenticationRejection.ASSESSMENT_NOT_FOUND);
+    require(partyAuthenticationAssessment.verdict == AuthenticationVerdict.VERIFIED, AuthenticationRejection.AUTHENTICATION_NOT_VERIFIED);
+    require(clearanceRequest.validDays > 0 && clearanceRequest.grantedOn != null
+        && clearanceRequest.grantedOn >= partyAuthenticationAssessment.assessedOn, AuthenticationRejection.INVALID_CLEARANCE);
+}
+
+atomic check requireUnrestrictedParty(PartyRestriction) {
+    require(!partyRestriction, AuthenticationRejection.PARTY_RESTRICTED);
+}
+
+atomic check requireNewClearance(AuthenticationClearance) {
+    require(!authenticationClearance, AuthenticationRejection.CLEARANCE_EXISTS);
+}
+
+atomic calculate prepareClearance(PartyAuthenticationAssessment, ClearanceRequest, AuthenticationClearance) {
+    authenticationClearance = partyAuthenticationAssessment;
+    authenticationClearance = clearanceRequest;
+    authenticationClearance.validThrough = clearanceRequest.grantedOn + clearanceRequest.validDays days;
+}
+
+Scenario grantAuthenticationClearance(ClearanceRequest, PartyAuthenticationAssessment, PartyRestriction, AuthenticationClearance) {
+    findPartyAuthenticationAssessment by clearanceRequest;
+    checkClearable;
+    findPartyRestriction by partyAuthenticationAssessment;
+    requireUnrestrictedParty;
+    findAuthenticationClearance by clearanceRequest;
+    requireNewClearance;
+    prepareClearance;
+    transaction { insertAuthenticationClearance; }
+}

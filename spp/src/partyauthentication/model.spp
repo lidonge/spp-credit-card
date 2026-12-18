@@ -2,7 +2,7 @@ domain partyauthentication;
 
 Enum AuthenticationChannel { CONTACT_CENTER, BRANCH, DIGITAL }
 Enum AuthenticationVerdict { VERIFIED, DENIED }
-Enum AuthenticationRejection { INVALID_AUTHENTICATION_INPUT, UNKNOWN_PARTY, ASSESSMENT_EXISTS }
+Enum AuthenticationRejection { INVALID_AUTHENTICATION_INPUT, UNKNOWN_PARTY, ASSESSMENT_EXISTS, ASSESSMENT_NOT_FOUND, AUTHENTICATION_NOT_VERIFIED, INVALID_CLEARANCE, PARTY_RESTRICTED, CLEARANCE_EXISTS }
 
 Entity PartyAuthenticationAssessment {
     String assessmentRef;

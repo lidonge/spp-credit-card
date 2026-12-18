@@ -1,0 +1,52 @@
+domain cardfrauddiagnosis;
+
+// Review queue priority for a flagged evaluation: a reported authorization is reviewed the next
+// day, a high-value cash flag within three days (self-designed service levels).
+
+Enum FraudPriority { URGENT, STANDARD }
+
+Entity FraudTriage {
+    String evaluationRef;
+    Date triagedOn;
+    FraudPriority priority;
+    business("Last day on which the analyst review is due") Date reviewDueOn;
+}
+
+Contract FraudTriageRequest {
+    String evaluationRef;
+    Date triagedOn;
+}
+
+take FraudTriageRequest as FraudAssessment { mapsame; }
+take FraudTriageRequest as FraudTriage { mapsame; }
+
+atomic check checkTriageable(FraudAssessment, FraudTriageRequest) {
+    require(fraudAssessment, DiagnosisRejection.ASSESSMENT_NOT_FOUND);
+    require(fraudAssessment.signal != FraudSignal.CLEAR, DiagnosisRejection.NO_FRAUD_SIGNAL);
+    require(fraudTriageRequest.triagedOn != null && fraudTriageRequest.triagedOn >= fraudAssessment.evaluatedOn,
+        DiagnosisRejection.INVALID_TRIAGE_DATE);
+}
+
+atomic check checkTriageAbsent(FraudTriage) {
+    require(!fraudTriage, DiagnosisRejection.TRIAGE_EXISTS);
+}
+
+atomic calculate prepareTriage(FraudAssessment, FraudTriageRequest, FraudTriage) {
+    fraudTriage = fraudTriageRequest;
+    if (fraudAssessment.signal == FraudSignal.REPORTED) {
+        fraudTriage.priority = FraudPriority.URGENT;
+        fraudTriage.reviewDueOn = fraudTriageRequest.triagedOn + 1 day;
+    } else {
+        fraudTriage.priority = FraudPriority.STANDARD;
+        fraudTriage.reviewDueOn = fraudTriageRequest.triagedOn + 3 days;
+    }
+}
+
+Scenario triageFraudSignal(FraudTriageRequest, FraudAssessment, FraudTriage) {
+    findFraudAssessment by fraudTriageRequest;
+    checkTriageable;
+    findFraudTriage by fraudTriageRequest;
+    checkTriageAbsent;
+    prepareTriage;
+    transaction { insertFraudTriage; }
+}

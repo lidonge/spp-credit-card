@@ -2,7 +2,7 @@ domain cardfrauddiagnosis;
 
 Enum FraudSignal { CLEAR, REPORTED, HIGH_VALUE_CASH }
 Enum FraudVerdict { CONFIRMED, CLEARED }
-Enum DiagnosisRejection { ASSESSMENT_NOT_FOUND, NO_FRAUD_SIGNAL, DIAGNOSIS_EXISTS, REVIEW_EVIDENCE_REQUIRED, INVALID_REVIEW_DATE }
+Enum DiagnosisRejection { ASSESSMENT_NOT_FOUND, NO_FRAUD_SIGNAL, DIAGNOSIS_EXISTS, REVIEW_EVIDENCE_REQUIRED, INVALID_REVIEW_DATE, TRIAGE_EXISTS, INVALID_TRIAGE_DATE }
 
 Reference FraudAssessment from cardfraudevaluation.FraudAssessment {
     String evaluationRef;
