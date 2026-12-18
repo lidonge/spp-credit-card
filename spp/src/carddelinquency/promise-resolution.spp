@@ -1,0 +1,148 @@
+domain carddelinquency;
+
+// A promise to pay is a dated commitment from the cardholder to a collector; it is kept only by a real posted
+// payment of at least the promised amount received between the day it was taken and its due day. A delinquency
+// episode ends with a recorded resolution that the account state supports.
+
+Enum PromiseOutcome { KEPT, BROKEN }
+Enum ResolutionKind { CURED, CHARGED_OFF }
+Enum PromiseRejection {
+    INVALID_PROMISE, PROMISE_EXISTS, PROMISE_NOT_FOUND, PROMISE_ALREADY_SETTLED, PROMISE_PAYMENT_NOT_QUALIFYING,
+    INVALID_RESOLUTION, RESOLUTION_EXISTS, RESOLUTION_NOT_SUPPORTED
+}
+
+Entity PaymentPromise {
+    business("Card account number") String accountId;
+    business("Reference of the promise within the account") String promiseRef;
+    business("Amount promised, minor units") long amount;
+    Date recordedOn;
+    business("Last day the payment can arrive for the promise to be kept") Date dueOn;
+}
+
+Entity PromiseResult {
+    business("Card account number") String accountId;
+    business("Reference of the promise within the account") String promiseRef;
+    business("Posted payment that settled the promise") String paymentId;
+    PromiseOutcome outcome;
+    Date settledOn;
+}
+
+Entity DelinquencyResolution {
+    business("Card account number") String accountId;
+    business("Reference of the resolution within the account") String resolutionRef;
+    ResolutionKind kind;
+    Date resolvedOn;
+}
+
+Contract PromiseTerms {
+    business("Card account number") String accountId;
+    business("Reference of the promise within the account") String promiseRef;
+    business("Amount promised, minor units") long amount;
+    Date recordedOn;
+    Date dueOn;
+}
+
+Contract PromiseSettlement {
+    business("Card account number") String accountId;
+    business("Reference of the promise within the account") String promiseRef;
+    Date settledOn;
+}
+
+Contract ResolutionRecord {
+    business("Card account number") String accountId;
+    business("Reference of the resolution within the account") String resolutionRef;
+    ResolutionKind kind;
+    Date resolvedOn;
+}
+
+take PromiseTerms as DelinquencyState { mapsame; }
+take PromiseTerms as PaymentPromise { mapsame; }
+take PromiseSettlement as PaymentPromise { mapsame; }
+take PromiseSettlement as PromiseResult { mapsame; }
+take Payment as PromiseResult { mapsame; }
+take ResolutionRecord as DelinquencyState { mapsame; }
+take ResolutionRecord as DelinquencyResolution { mapsame; }
+
+atomic check checkPromiseTerms(PromiseTerms) {
+    require(promiseTerms.promiseRef != BLANK && promiseTerms.amount > 0 && promiseTerms.recordedOn != null
+        && promiseTerms.dueOn != null && promiseTerms.dueOn >= promiseTerms.recordedOn, PromiseRejection.INVALID_PROMISE);
+}
+
+atomic check requireNewPromise(PaymentPromise) {
+    require(!paymentPromise, PromiseRejection.PROMISE_EXISTS);
+}
+
+atomic calculate preparePromise(PromiseTerms, PaymentPromise) {
+    paymentPromise = promiseTerms;
+}
+
+atomic check checkPromiseSettlement(PaymentPromise, Payment, PromiseSettlement) {
+    require(paymentPromise, PromiseRejection.PROMISE_NOT_FOUND);
+    require(payment.accountId == paymentPromise.accountId && !payment.returned && payment.receivedOn != null
+        && payment.receivedOn >= paymentPromise.recordedOn && promiseSettlement.settledOn != null
+        && promiseSettlement.settledOn >= payment.receivedOn, PromiseRejection.PROMISE_PAYMENT_NOT_QUALIFYING);
+}
+
+atomic check requirePromiseUnsettled(PromiseResult) {
+    require(!promiseResult, PromiseRejection.PROMISE_ALREADY_SETTLED);
+}
+
+atomic calculate preparePromiseResult(PaymentPromise, Payment, PromiseSettlement, PromiseResult) {
+    promiseResult = promiseSettlement;
+    promiseResult.paymentId = payment.paymentId;
+    if (payment.amount >= paymentPromise.amount && payment.receivedOn <= paymentPromise.dueOn) {
+        promiseResult.outcome = PromiseOutcome.KEPT;
+    } else {
+        promiseResult.outcome = PromiseOutcome.BROKEN;
+    }
+}
+
+atomic check checkResolution(DelinquencyState, ResolutionRecord) {
+    require(delinquencyState, RejectionCode.ACCOUNT_ID_REQUIRED);
+    require(resolutionRecord.resolutionRef != BLANK && resolutionRecord.kind != null && resolutionRecord.resolvedOn != null,
+        PromiseRejection.INVALID_RESOLUTION);
+    require((resolutionRecord.kind == ResolutionKind.CURED && delinquencyState.stage == DelinquencyStage.CURRENT
+            && delinquencyState.dpd == 0)
+        || (resolutionRecord.kind == ResolutionKind.CHARGED_OFF && delinquencyState.stage == DelinquencyStage.CHARGED_OFF),
+        PromiseRejection.RESOLUTION_NOT_SUPPORTED);
+}
+
+atomic check requireNewResolution(DelinquencyResolution) {
+    require(!delinquencyResolution, PromiseRejection.RESOLUTION_EXISTS);
+}
+
+atomic calculate prepareResolution(ResolutionRecord, DelinquencyResolution) {
+    delinquencyResolution = resolutionRecord;
+}
+
+Scenario recordPromiseToPay(PromiseTerms, DelinquencyState, PaymentPromise) {
+    findDelinquencyState by promiseTerms;
+    identify(delinquencyState);
+    checkAgeable;
+    checkDelinquent;
+    checkPromiseTerms;
+    findPaymentPromise by promiseTerms;
+    requireNewPromise;
+    preparePromise;
+    transaction { insertPaymentPromise; }
+}
+
+Scenario settlePaymentPromise(PromiseSettlement, PaymentPromise, Payment, PromiseResult) {
+    findPaymentPromise by promiseSettlement;
+    findPayment;
+    identify(payment);
+    checkPromiseSettlement;
+    findPromiseResult by promiseSettlement;
+    requirePromiseUnsettled;
+    preparePromiseResult;
+    transaction { insertPromiseResult; }
+}
+
+Scenario recordDelinquencyResolution(ResolutionRecord, DelinquencyState, DelinquencyResolution) {
+    findDelinquencyState by resolutionRecord;
+    checkResolution;
+    findDelinquencyResolution by resolutionRecord;
+    requireNewResolution;
+    prepareResolution;
+    transaction { insertDelinquencyResolution; }
+}

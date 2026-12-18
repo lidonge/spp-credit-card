@@ -134,3 +134,22 @@
 @payload(request = "DelinquencyState.accountId=path.correspondenceid, DelinquencyState.accountId=path.outboundid, AgeingRun.asOf=query.asOf",
          response = "SppProfile.AccountReference=DelinquencyContact.accountId, SppProfile.OldestUnpaidDueOn=DelinquencyContact.oldestUnpaidDueOn, SppProfile.MilestoneDays=DelinquencyContact.milestoneDays, SppProfile.ContactKind=DelinquencyContact.contactKind")
 { planDelinquencyContact; }
+
+// ---- Promise to pay and resolution (bianbehH) ----
+
+@parameter(path="CardCollections/{cardcollectionsid}/PaymentTerms/{paymenttermsid}/Exchange", method="PUT", tag="BIAN CardCollections")
+@payload(request = "PromiseTerms.accountId=path.cardcollectionsid, PromiseTerms.promiseRef=path.paymenttermsid, PromiseTerms.recordedOn=body.ContactDate.TimeIndication, PromiseTerms.dueOn=body.SppProfile.PromisedDueOn, PromiseTerms.amount=body.SppProfile.PromisedMinorUnits",
+         response = "SppProfile.AccountReference=PaymentPromise.accountId, SppProfile.PromiseReference=PaymentPromise.promiseRef, ContactDate.TimeIndication=PaymentPromise.recordedOn, SppProfile.PromisedDueOn=PaymentPromise.dueOn, SppProfile.PromisedMinorUnits=PaymentPromise.amount")
+{ recordPromiseToPay; }
+
+@parameter(path="CardCollections/{cardcollectionsid}/Payment/{paymentid}/Update", method="PUT", tag="BIAN CardCollections")
+@payload(request = "PromiseSettlement.accountId=path.cardcollectionsid, Payment.paymentId=path.paymentid, PromiseSettlement.promiseRef=body.SppProfile.PromiseReference, PromiseSettlement.settledOn=body.PaymentTransaction.TransactionDate.TransactionDate.DateTimeContent",
+         response = "PaymentTransaction.PaymentTransactionIdentification.PaymentIdentification.IdentifierValue=PromiseResult.paymentId, SppProfile.PromiseReference=PromiseResult.promiseRef, SppProfile.PromiseOutcome=PromiseResult.outcome, PaymentTransaction.TransactionDate.TransactionDate.DateTimeContent=PromiseResult.settledOn")
+{ settlePaymentPromise; }
+
+@parameter(path="DelinquentAccountHandling/{delinquentaccounthandlingid}/Resolution/{resolutionid}/Update", method="PUT", tag="BIAN DelinquentAccountHandling")
+@payload(request = "ResolutionRecord.accountId=path.delinquentaccounthandlingid, ResolutionRecord.resolutionRef=path.resolutionid, ResolutionRecord.kind=body.DelinquentAccountResolutionTaskResult.Task, ResolutionRecord.resolvedOn=body.DelinquentAccountResolutionActionPlan.AgreementDate.DateTimeContent",
+         response = "SppProfile.AccountReference=DelinquencyResolution.accountId, SppProfile.ResolutionReference=DelinquencyResolution.resolutionRef, DelinquentAccountResolutionTaskResult.Task=DelinquencyResolution.kind, DelinquentAccountResolutionActionPlan.AgreementDate.DateTimeContent=DelinquencyResolution.resolvedOn")
+{ recordDelinquencyResolution; }
+
+@rejectionStatus(PROMISE_NOT_FOUND="404", PROMISE_EXISTS="409", PROMISE_ALREADY_SETTLED="409", PROMISE_PAYMENT_NOT_QUALIFYING="409", RESOLUTION_EXISTS="409", RESOLUTION_NOT_SUPPORTED="409", ACCOUNT_NOT_DELINQUENT="409", ALREADY_CHARGED_OFF="409", fallback="400") { }

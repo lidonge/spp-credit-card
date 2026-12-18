@@ -1,0 +1,98 @@
+domain cardauth;
+application cardplatform;
+
+fixture authorizations {
+    given PendingAuthorization "AU-CASH" { authId = "AU-CASH"; amount = 50000; cash = true; authorizedOn = "2026-12-01" }
+}
+
+fixture openedCase {
+    use authorizations;
+    request cardfraudevaluation.evaluateCardFraud {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-02"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CONFIRMED }
+    }
+    expect accepted;
+    request cardfraudresolution.openFraudCase { fraudCaseOpening = { evaluationRef = "E1"; openedOn = "2026-12-02" } }
+    expect accepted;
+}
+
+fixture determinedCase {
+    use openedCase;
+    request cardfraudresolution.determineFraudCase {
+        fraudDeterminationRequest = { evaluationRef = "E1"; determinedOn = "2026-12-03"; liabilityCap = 5000 }
+    }
+    expect accepted;
+}
+
+test "A determination can be revised while the case is open and liabilities follow the new cap" scenario cardfraudresolution.amendFraudDetermination {
+    use determinedCase;
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; amendedOn = "2026-12-04"; liabilityCap = 0 } }
+    expect accepted;
+    expect FraudCaseDetermination "E1".customerLiability == 0;
+    expect FraudCaseDetermination "E1".issuerLiability == 50000;
+    expect FraudCaseDetermination "E1".amendedOn == "2026-12-04";
+    expect FraudCaseDetermination "E1".determinedOn == "2026-12-03";
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; amendedOn = "2026-12-05"; liabilityCap = 80000 } }
+    expect accepted;
+    expect FraudCaseDetermination "E1".customerLiability == 50000;
+    expect FraudCaseDetermination "E1".issuerLiability == 0;
+}
+
+test "A revision needs a determination, a valid cap and day and an open case" scenario cardfraudresolution.amendFraudDetermination {
+    use openedCase;
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; amendedOn = "2026-12-04"; liabilityCap = 0 } }
+    expect rejected DETERMINATION_NOT_FOUND;
+    request cardfraudresolution.determineFraudCase {
+        fraudDeterminationRequest = { evaluationRef = "E1"; determinedOn = "2026-12-03"; liabilityCap = 5000 }
+    }
+    expect accepted;
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; amendedOn = "2026-12-04"; liabilityCap = -1 } }
+    expect rejected INVALID_LIABILITY_CAP;
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; amendedOn = "2026-12-02"; liabilityCap = 100 } }
+    expect rejected INVALID_AMENDMENT_DATE;
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; liabilityCap = 100 } }
+    expect rejected INVALID_AMENDMENT_DATE;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-04"; action = CARD_SECURED; actionRef = "BLOCK-1" }
+    }
+    expect accepted;
+    request { fraudDeterminationAmendment = { evaluationRef = "E1"; amendedOn = "2026-12-05"; liabilityCap = 100 } }
+    expect rejected CASE_ALREADY_CLOSED;
+    expect FraudCaseDetermination "E1".customerLiability == 5000;
+}
+
+test "The case analysis follows the case from open to determined to closed" scenario cardfraudresolution.viewFraudCaseAnalysis {
+    use openedCase;
+    request { fraudCaseSelection = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.fraudCaseAnalysis.status == OPEN;
+    expect reply.fraudCaseAnalysis.openedOn == "2026-12-02";
+    expect reply.fraudCaseAnalysis.observedAmount == 0;
+    request cardfraudresolution.determineFraudCase {
+        fraudDeterminationRequest = { evaluationRef = "E1"; determinedOn = "2026-12-03"; liabilityCap = 5000 }
+    }
+    expect accepted;
+    request { fraudCaseSelection = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.fraudCaseAnalysis.status == DETERMINED;
+    expect reply.fraudCaseAnalysis.observedAmount == 50000;
+    expect reply.fraudCaseAnalysis.customerLiability == 5000;
+    expect reply.fraudCaseAnalysis.issuerLiability == 45000;
+    request cardfraudresolution.closeFraudCase {
+        fraudCaseClosing = { evaluationRef = "E1"; closedOn = "2026-12-04"; action = CARD_SECURED; actionRef = "BLOCK-1" }
+    }
+    expect accepted;
+    request { fraudCaseSelection = { evaluationRef = "E1" } }
+    expect accepted;
+    expect reply.fraudCaseAnalysis.status == CLOSED;
+    expect reply.fraudCaseAnalysis.closedOn == "2026-12-04";
+}
+
+test "Analysing a missing case is rejected" scenario cardfraudresolution.viewFraudCaseAnalysis {
+    use openedCase;
+    request { fraudCaseSelection = { evaluationRef = "MISSING" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

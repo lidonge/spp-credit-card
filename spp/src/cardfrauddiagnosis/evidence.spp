@@ -1,0 +1,145 @@
+domain cardfrauddiagnosis;
+
+// Analyst handling of a flagged evaluation before the verdict: escalate the review, ask the cardholder for
+// evidence and note what came back (self-designed service levels; the verdict itself stays in recordFraudDiagnosis).
+
+Enum EvidenceKind { CARDHOLDER_STATEMENT, TRANSACTION_RECORDS, POLICE_REPORT }
+Enum EvidenceRejection {
+    TRIAGE_NOT_FOUND, ALREADY_DIAGNOSED, ESCALATION_REASON_REQUIRED, INVALID_ESCALATION_DATE, ESCALATION_EXISTS,
+    INVALID_EVIDENCE_REQUEST, EVIDENCE_REQUEST_EXISTS, EVIDENCE_REQUEST_NOT_FOUND, EVIDENCE_REFERENCE_REQUIRED,
+    INVALID_RECEIPT_DATE, EVIDENCE_ALREADY_RECEIVED
+}
+
+const int EVIDENCE_DUE_DAYS = 10;
+
+Entity TriageEscalation {
+    String evaluationRef;
+    Date escalatedOn;
+    String reason;
+    business("Last day on which the analyst review is now due") Date reviewDueOn;
+}
+
+Entity FraudEvidenceRequest {
+    String evaluationRef;
+    Date requestedOn;
+    EvidenceKind kind;
+    business("Last day the cardholder can supply the evidence without being late") Date dueOn;
+}
+
+Entity FraudEvidenceReceipt {
+    String evaluationRef;
+    Date receivedOn;
+    String evidenceRef;
+    boolean late;
+}
+
+Contract TriageEscalationRequest {
+    String evaluationRef;
+    Date escalatedOn;
+    String reason;
+}
+
+Contract EvidenceRequestOrder {
+    String evaluationRef;
+    Date requestedOn;
+    EvidenceKind kind;
+}
+
+Contract EvidenceReceiptNote {
+    String evaluationRef;
+    Date receivedOn;
+    String evidenceRef;
+}
+
+take TriageEscalationRequest as FraudTriage { mapsame; }
+take TriageEscalationRequest as FraudFinding { mapsame; }
+take TriageEscalationRequest as TriageEscalation { mapsame; }
+take EvidenceRequestOrder as FraudAssessment { mapsame; }
+take EvidenceRequestOrder as FraudFinding { mapsame; }
+take EvidenceRequestOrder as FraudEvidenceRequest { mapsame; }
+take EvidenceReceiptNote as FraudEvidenceRequest { mapsame; }
+take EvidenceReceiptNote as FraudEvidenceReceipt { mapsame; }
+
+atomic check checkEscalatable(FraudTriage, FraudFinding, TriageEscalationRequest) {
+    require(fraudTriage, EvidenceRejection.TRIAGE_NOT_FOUND);
+    require(!fraudFinding, EvidenceRejection.ALREADY_DIAGNOSED);
+    require(triageEscalationRequest.reason != BLANK, EvidenceRejection.ESCALATION_REASON_REQUIRED);
+    require(triageEscalationRequest.escalatedOn != null && triageEscalationRequest.escalatedOn >= fraudTriage.triagedOn,
+        EvidenceRejection.INVALID_ESCALATION_DATE);
+}
+
+atomic check checkEscalationAbsent(TriageEscalation) {
+    require(!triageEscalation, EvidenceRejection.ESCALATION_EXISTS);
+}
+
+// The escalated review is due the next day, or on the original day when that is sooner (an urgent triage keeps its day).
+atomic calculate prepareEscalation(FraudTriage, TriageEscalationRequest, TriageEscalation) {
+    triageEscalation = triageEscalationRequest;
+    if (triageEscalationRequest.escalatedOn + 1 day < fraudTriage.reviewDueOn) {
+        triageEscalation.reviewDueOn = triageEscalationRequest.escalatedOn + 1 day;
+    } else {
+        triageEscalation.reviewDueOn = fraudTriage.reviewDueOn;
+    }
+}
+
+atomic check checkEvidenceRequestable(FraudAssessment, FraudFinding, EvidenceRequestOrder) {
+    require(fraudAssessment, DiagnosisRejection.ASSESSMENT_NOT_FOUND);
+    require(fraudAssessment.signal != FraudSignal.CLEAR, DiagnosisRejection.NO_FRAUD_SIGNAL);
+    require(!fraudFinding, EvidenceRejection.ALREADY_DIAGNOSED);
+    require(evidenceRequestOrder.kind != null && evidenceRequestOrder.requestedOn != null
+        && evidenceRequestOrder.requestedOn >= fraudAssessment.evaluatedOn, EvidenceRejection.INVALID_EVIDENCE_REQUEST);
+}
+
+atomic check checkEvidenceRequestAbsent(FraudEvidenceRequest) {
+    require(!fraudEvidenceRequest, EvidenceRejection.EVIDENCE_REQUEST_EXISTS);
+}
+
+atomic calculate prepareEvidenceRequest(EvidenceRequestOrder, FraudEvidenceRequest) {
+    fraudEvidenceRequest = evidenceRequestOrder;
+    fraudEvidenceRequest.dueOn = evidenceRequestOrder.requestedOn + EVIDENCE_DUE_DAYS days;
+}
+
+atomic check checkEvidenceReceivable(FraudEvidenceRequest, EvidenceReceiptNote) {
+    require(fraudEvidenceRequest, EvidenceRejection.EVIDENCE_REQUEST_NOT_FOUND);
+    require(evidenceReceiptNote.evidenceRef != BLANK, EvidenceRejection.EVIDENCE_REFERENCE_REQUIRED);
+    require(evidenceReceiptNote.receivedOn != null && evidenceReceiptNote.receivedOn >= fraudEvidenceRequest.requestedOn,
+        EvidenceRejection.INVALID_RECEIPT_DATE);
+}
+
+atomic check checkEvidenceReceiptAbsent(FraudEvidenceReceipt) {
+    require(!fraudEvidenceReceipt, EvidenceRejection.EVIDENCE_ALREADY_RECEIVED);
+}
+
+atomic calculate prepareEvidenceReceipt(FraudEvidenceRequest, EvidenceReceiptNote, FraudEvidenceReceipt) {
+    fraudEvidenceReceipt = evidenceReceiptNote;
+    fraudEvidenceReceipt.late = evidenceReceiptNote.receivedOn > fraudEvidenceRequest.dueOn;
+}
+
+Scenario escalateFraudTriage(TriageEscalationRequest, FraudTriage, FraudFinding, TriageEscalation) {
+    findFraudTriage by triageEscalationRequest;
+    findFraudFinding by triageEscalationRequest;
+    checkEscalatable;
+    findTriageEscalation by triageEscalationRequest;
+    checkEscalationAbsent;
+    prepareEscalation;
+    transaction { insertTriageEscalation; }
+}
+
+Scenario requestFraudEvidence(EvidenceRequestOrder, FraudAssessment, FraudFinding, FraudEvidenceRequest) {
+    findFraudAssessment by evidenceRequestOrder;
+    findFraudFinding by evidenceRequestOrder;
+    checkEvidenceRequestable;
+    findFraudEvidenceRequest by evidenceRequestOrder;
+    checkEvidenceRequestAbsent;
+    prepareEvidenceRequest;
+    transaction { insertFraudEvidenceRequest; }
+}
+
+Scenario recordFraudEvidence(EvidenceReceiptNote, FraudEvidenceRequest, FraudEvidenceReceipt) {
+    findFraudEvidenceRequest by evidenceReceiptNote;
+    checkEvidenceReceivable;
+    findFraudEvidenceReceipt by evidenceReceiptNote;
+    checkEvidenceReceiptAbsent;
+    prepareEvidenceReceipt;
+    transaction { insertFraudEvidenceReceipt; }
+}

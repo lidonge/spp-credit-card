@@ -1,0 +1,109 @@
+domain cardentitlement;
+application cardplatform;
+
+fixture registeredApplicant {
+    request party.registerParty {
+        partyRegistration = { partyId = "P-APP"; kind = PERSON; contactRef = "CONTACT" }
+    }
+    expect accepted;
+}
+
+fixture pendingApplication {
+    use registeredApplicant;
+    request requestCardAccess {
+        cardAccessApplicationTerms = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01"; validDays = 30 }
+    }
+    expect accepted;
+}
+
+test "An access request waits for the issuer decision" scenario requestCardAccess {
+    use registeredApplicant;
+    request { cardAccessApplicationTerms = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01"; validDays = 30 } }
+    expect accepted;
+    expect CardAccessApplication "G-APP".status == PENDING;
+    expect CardAccessApplication "G-APP".validDays == 30;
+    expect CardAccessApplication "G-APP".decidedOn == null;
+    request checkCardAccess { cardAccessRequest = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01" } }
+    expect rejected ACCESS_NOT_ALLOWED;
+}
+
+test "An access request needs complete terms, a registered unrestricted party and is made once" scenario requestCardAccess {
+    use registeredApplicant;
+    request { cardAccessApplicationTerms = { partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01"; validDays = 30 } }
+    expect rejected INVALID_APPLICATION;
+    request { cardAccessApplicationTerms = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01"; validDays = 0 } }
+    expect rejected INVALID_APPLICATION;
+    request { cardAccessApplicationTerms = { grantRef = "G-APP"; partyId = "NOBODY"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01"; validDays = 30 } }
+    expect rejected UNKNOWN_PARTY;
+    request { cardAccessApplicationTerms = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-01"; validDays = 30 } }
+    expect accepted;
+    request { cardAccessApplicationTerms = { grantRef = "G-APP"; partyId = "P-APP"; channel = WEB; deviceRef = "OTHER"; requestedOn = "2026-12-02"; validDays = 10 } }
+    expect rejected APPLICATION_EXISTS;
+    expect CardAccessApplication "G-APP".channel == MOBILE;
+}
+
+test "A restricted party or an existing grant blocks a request" scenario requestCardAccess {
+    use registeredApplicant;
+    request grantCardAccess {
+        cardAccessTerms = { grantRef = "G-OLD"; partyId = "P-APP"; channel = WEB; deviceRef = "BROWSER"; validFrom = "2026-12-01"; validThrough = "2026-12-31" }
+    }
+    expect accepted;
+    request { cardAccessApplicationTerms = { grantRef = "G-OLD"; partyId = "P-APP"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-02"; validDays = 30 } }
+    expect rejected ACCESS_GRANT_EXISTS;
+    request party.restrictParty { partyRestrictionOrder = { partyId = "P-APP"; reason = LEGAL_HOLD; restrictedOn = "2026-12-03" } }
+    expect accepted;
+    request { cardAccessApplicationTerms = { grantRef = "G-NEW"; partyId = "P-APP"; channel = WEB; deviceRef = "BROWSER"; requestedOn = "2026-12-04"; validDays = 30 } }
+    expect rejected PARTY_RESTRICTED;
+}
+
+test "Approval opens a grant that works on the requested channel and device for the granted days" scenario decideCardAccessRequest {
+    use pendingApplication;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = APPROVE; decidedOn = "2026-12-05" } }
+    expect accepted;
+    expect CardAccessApplication "G-APP".status == APPROVED;
+    expect CardAccessApplication "G-APP".decidedOn == "2026-12-05";
+    expect CardAccessGrant "G-APP".validFrom == "2026-12-05";
+    expect CardAccessGrant "G-APP".validThrough == "2027-01-04";
+    request checkCardAccess { cardAccessRequest = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-05" } }
+    expect accepted;
+    request checkCardAccess { cardAccessRequest = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2027-01-05" } }
+    expect rejected ACCESS_NOT_ALLOWED;
+}
+
+test "Decline records the decision and opens no grant" scenario decideCardAccessRequest {
+    use pendingApplication;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = DECLINE; decidedOn = "2026-12-05" } }
+    expect accepted;
+    expect CardAccessApplication "G-APP".status == DECLINED;
+    request checkCardAccess { cardAccessRequest = { grantRef = "G-APP"; partyId = "P-APP"; channel = MOBILE; deviceRef = "PHONE"; requestedOn = "2026-12-05" } }
+    expect rejected ACCESS_NOT_ALLOWED;
+}
+
+test "A decision needs a pending request, a decision and a day not before the request, and is final" scenario decideCardAccessRequest {
+    use pendingApplication;
+    request { cardAccessDecisionOrder = { grantRef = "MISSING"; decision = APPROVE; decidedOn = "2026-12-05" } }
+    expect rejected APPLICATION_NOT_FOUND;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decidedOn = "2026-12-05" } }
+    expect rejected INVALID_DECISION;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = APPROVE; decidedOn = "2026-11-30" } }
+    expect rejected INVALID_DECISION;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = APPROVE } }
+    expect rejected INVALID_DECISION;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = DECLINE; decidedOn = "2026-12-05" } }
+    expect accepted;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = APPROVE; decidedOn = "2026-12-06" } }
+    expect rejected APPLICATION_DECIDED;
+    expect CardAccessApplication "G-APP".status == DECLINED;
+}
+
+test "A party restricted after the request is not approved but can be declined" scenario decideCardAccessRequest {
+    use pendingApplication;
+    request party.restrictParty { partyRestrictionOrder = { partyId = "P-APP"; reason = DECEASED; restrictedOn = "2026-12-03" } }
+    expect accepted;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = APPROVE; decidedOn = "2026-12-05" } }
+    expect rejected PARTY_RESTRICTED;
+    expect CardAccessApplication "G-APP".status == PENDING;
+    request { cardAccessDecisionOrder = { grantRef = "G-APP"; decision = DECLINE; decidedOn = "2026-12-05" } }
+    expect accepted;
+    expect CardAccessApplication "G-APP".status == DECLINED;
+}

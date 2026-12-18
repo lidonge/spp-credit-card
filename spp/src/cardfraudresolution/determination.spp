@@ -15,6 +15,7 @@ Entity FraudCaseDetermination {
     long observedAmount;
     business("Part of the observed amount the cardholder bears, minor units") long customerLiability;
     business("Part of the observed amount the issuer bears, minor units") long issuerLiability;
+    business("Day the liability cap was last revised, empty when never revised") Date amendedOn;
 }
 
 Contract FraudDeterminationRequest {

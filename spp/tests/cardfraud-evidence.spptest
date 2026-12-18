@@ -1,0 +1,151 @@
+domain cardauth;
+application cardplatform;
+
+fixture authorizations {
+    given PendingAuthorization "AU-CASH" { authId = "AU-CASH"; amount = 50000; cash = true; authorizedOn = "2026-12-01" }
+    given PendingAuthorization "AU-REPORTED" { authId = "AU-REPORTED"; amount = 30000; cash = false; fraud = true; authorizedOn = "2026-12-01" }
+    given PendingAuthorization "AU-PURCHASE" { authId = "AU-PURCHASE"; amount = 1000; cash = false; authorizedOn = "2026-12-01" }
+}
+
+fixture triagedCash {
+    use authorizations;
+    request cardfraudevaluation.evaluateCardFraud {
+        fraudScreening = { evaluationRef = "E1"; authId = "AU-CASH"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    request cardfrauddiagnosis.triageFraudSignal { fraudTriageRequest = { evaluationRef = "E1"; triagedOn = "2026-12-01" } }
+    expect accepted;
+}
+
+test "A standard triage can be escalated to a next-day review" scenario cardfrauddiagnosis.escalateFraudTriage {
+    use triagedCash;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-02"; reason = "Customer reported the card lost" } }
+    expect accepted;
+    expect TriageEscalation "E1".reviewDueOn == "2026-12-03";
+    expect TriageEscalation "E1".escalatedOn == "2026-12-02";
+}
+
+test "An escalation never moves the due day later" scenario cardfrauddiagnosis.escalateFraudTriage {
+    use triagedCash;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-03"; reason = "Second report" } }
+    expect accepted;
+    expect TriageEscalation "E1".reviewDueOn == "2026-12-04";
+}
+
+test "An escalation after the original due day keeps that day" scenario cardfrauddiagnosis.escalateFraudTriage {
+    use triagedCash;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-10"; reason = "Overdue review" } }
+    expect accepted;
+    expect TriageEscalation "E1".reviewDueOn == "2026-12-04";
+}
+
+test "Only a standard, undiagnosed triage is escalated, once, with a reason and a valid day" scenario cardfrauddiagnosis.escalateFraudTriage {
+    use triagedCash;
+    request { triageEscalationRequest = { evaluationRef = "MISSING"; escalatedOn = "2026-12-02"; reason = "x" } }
+    expect rejected TRIAGE_NOT_FOUND;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-02" } }
+    expect rejected ESCALATION_REASON_REQUIRED;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-11-30"; reason = "x" } }
+    expect rejected INVALID_ESCALATION_DATE;
+    request { triageEscalationRequest = { evaluationRef = "E1"; reason = "x" } }
+    expect rejected INVALID_ESCALATION_DATE;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-02"; reason = "x" } }
+    expect accepted;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-03"; reason = "y" } }
+    expect rejected ESCALATION_EXISTS;
+    expect TriageEscalation "E1".reason == "x";
+}
+
+test "An urgent triage keeps its earlier due day when escalated" scenario cardfrauddiagnosis.escalateFraudTriage {
+    use authorizations;
+    request cardfraudevaluation.evaluateCardFraud {
+        fraudScreening = { evaluationRef = "E2"; authId = "AU-REPORTED"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    request cardfrauddiagnosis.triageFraudSignal { fraudTriageRequest = { evaluationRef = "E2"; triagedOn = "2026-12-01" } }
+    expect accepted;
+    request { triageEscalationRequest = { evaluationRef = "E2"; escalatedOn = "2026-12-01"; reason = "Customer called" } }
+    expect accepted;
+    expect TriageEscalation "E2".reviewDueOn == "2026-12-02";
+}
+
+test "A diagnosed evaluation cannot be escalated" scenario cardfrauddiagnosis.escalateFraudTriage {
+    use triagedCash;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-02"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CONFIRMED }
+    }
+    expect accepted;
+    request { triageEscalationRequest = { evaluationRef = "E1"; escalatedOn = "2026-12-03"; reason = "x" } }
+    expect rejected ALREADY_DIAGNOSED;
+}
+
+test "Evidence is requested with a ten-day due day and received on time or late" scenario cardfrauddiagnosis.requestFraudEvidence {
+    use triagedCash;
+    request { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-02"; kind = POLICE_REPORT } }
+    expect accepted;
+    expect FraudEvidenceRequest "E1".dueOn == "2026-12-12";
+    expect FraudEvidenceRequest "E1".kind == POLICE_REPORT;
+    request cardfrauddiagnosis.recordFraudEvidence { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-12"; evidenceRef = "REPORT-1" } }
+    expect accepted;
+    expect FraudEvidenceReceipt "E1".late == false;
+    expect FraudEvidenceReceipt "E1".evidenceRef == "REPORT-1";
+}
+
+test "Evidence received after the due day is marked late" scenario cardfrauddiagnosis.recordFraudEvidence {
+    use triagedCash;
+    request cardfrauddiagnosis.requestFraudEvidence { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-02"; kind = CARDHOLDER_STATEMENT } }
+    expect accepted;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-13"; evidenceRef = "STATEMENT-1" } }
+    expect accepted;
+    expect FraudEvidenceReceipt "E1".late == true;
+}
+
+test "An evidence request needs a flagged undiagnosed evaluation, a kind, a valid day and happens once" scenario cardfrauddiagnosis.requestFraudEvidence {
+    use triagedCash;
+    request { evidenceRequestOrder = { evaluationRef = "MISSING"; requestedOn = "2026-12-02"; kind = POLICE_REPORT } }
+    expect rejected ASSESSMENT_NOT_FOUND;
+    request { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-02" } }
+    expect rejected INVALID_EVIDENCE_REQUEST;
+    request { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-11-30"; kind = POLICE_REPORT } }
+    expect rejected INVALID_EVIDENCE_REQUEST;
+    request { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-02"; kind = POLICE_REPORT } }
+    expect accepted;
+    request { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-03"; kind = TRANSACTION_RECORDS } }
+    expect rejected EVIDENCE_REQUEST_EXISTS;
+    expect FraudEvidenceRequest "E1".kind == POLICE_REPORT;
+    request cardfraudevaluation.evaluateCardFraud {
+        fraudScreening = { evaluationRef = "E3"; authId = "AU-PURCHASE"; evaluatedOn = "2026-12-01"; cashThreshold = 50000 }
+    }
+    expect accepted;
+    request { evidenceRequestOrder = { evaluationRef = "E3"; requestedOn = "2026-12-02"; kind = POLICE_REPORT } }
+    expect rejected NO_FRAUD_SIGNAL;
+}
+
+test "Evidence is recorded only for a request, with a reference, a valid day and once" scenario cardfrauddiagnosis.recordFraudEvidence {
+    use triagedCash;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-03"; evidenceRef = "R" } }
+    expect rejected EVIDENCE_REQUEST_NOT_FOUND;
+    request cardfrauddiagnosis.requestFraudEvidence { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-02"; kind = POLICE_REPORT } }
+    expect accepted;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-03" } }
+    expect rejected EVIDENCE_REFERENCE_REQUIRED;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-01"; evidenceRef = "R" } }
+    expect rejected INVALID_RECEIPT_DATE;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; evidenceRef = "R" } }
+    expect rejected INVALID_RECEIPT_DATE;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-03"; evidenceRef = "R" } }
+    expect accepted;
+    request { evidenceReceiptNote = { evaluationRef = "E1"; receivedOn = "2026-12-04"; evidenceRef = "R2" } }
+    expect rejected EVIDENCE_ALREADY_RECEIVED;
+    expect FraudEvidenceReceipt "E1".evidenceRef == "R";
+}
+
+test "Evidence cannot be requested after the verdict" scenario cardfrauddiagnosis.requestFraudEvidence {
+    use triagedCash;
+    request cardfrauddiagnosis.recordFraudDiagnosis {
+        fraudReview = { evaluationRef = "E1"; reviewedOn = "2026-12-02"; analystRef = "ANALYST"; evidenceRef = "EVIDENCE"; verdict = CLEARED }
+    }
+    expect accepted;
+    request { evidenceRequestOrder = { evaluationRef = "E1"; requestedOn = "2026-12-03"; kind = POLICE_REPORT } }
+    expect rejected ALREADY_DIAGNOSED;
+}

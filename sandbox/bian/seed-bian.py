@@ -207,6 +207,8 @@ def seed_party(api):
     api.bian("partyauthentication.evaluatePartyAuthentication", **{"AUTHENTICATION-NEW": "AUTHENTICATION-DEMO"})
     for grant in ("ACCESS-DEMO", "ACCESS-REVOKE"):
         api.bian("cardentitlement.grantCardAccess", **{"ACCESS-NEW": grant})
+    api.bian("cardentitlement.requestCardAccess", **{"ACCESS-APP-NEW": "ACCESS-APP"})
+    api.bian("partyauthentication.issueAuthenticationChallenge", **{"CHALLENGE-NEW": "CHALLENGE-DEMO"})
 
 
 def reward_award(api, account, txn, earned_on, amount):
@@ -288,17 +290,22 @@ def seed_authorizations(api):
                                  "transactionCap": 20000})
     api.bian("cardstandin.authorizeStandIn", **{"STANDIN-NEW": "STANDIN-READY"})
     api.bian("cardauth.flagFraud", **{"AUTH-FLAG": "AUTH-FRAUD"})
-    for key in ("fraud_assessment", "fraud_confirmation", "fraud_to_open", "fraud_case", "fraud_determined"):
+    for key in ("fraud_assessment", "fraud_confirmation", "fraud_to_open", "fraud_case", "fraud_determined",
+                "fraud_amend", "fraud_escalate", "fraud_evidence", "fraud_evidence_sent"):
         result = api.bian("cardfraudevaluation.evaluateCardFraud")
         ref = api.ids[key] = result["x-spp-evaluation-reference"]
-        if key in ("fraud_to_open", "fraud_case", "fraud_determined"):
+        if key in ("fraud_to_open", "fraud_case", "fraud_determined", "fraud_amend"):
             api.native("/fraud-findings", fraudReview={"evaluationRef": ref, "analystRef": "DEMO-ANALYST",
                        "evidenceRef": "DEMO-EVIDENCE", "reviewedOn": DAY, "verdict": "CONFIRMED"})
     api.bian("cardfraudevaluation.requestFraudConfirmation",
              variables={"fraud_assessment": api.ids["fraud_confirmation"]})
-    for key in ("fraud_case", "fraud_determined"):
+    for key in ("fraud_case", "fraud_determined", "fraud_amend"):
         api.bian("cardfraudresolution.openFraudCase", variables={"fraud_to_open": api.ids[key]})
-    api.bian("cardfraudresolution.determineFraudCase", variables={"fraud_case": api.ids["fraud_determined"]})
+    for key in ("fraud_determined", "fraud_amend"):
+        api.bian("cardfraudresolution.determineFraudCase", variables={"fraud_case": api.ids[key]})
+    # Analyst handling before a verdict: one flagged evaluation is triaged (to escalate), one has an evidence request (to receive).
+    api.bian("cardfrauddiagnosis.triageFraudSignal", variables={"fraud_assessment": api.ids["fraud_escalate"]})
+    api.bian("cardfrauddiagnosis.requestFraudEvidence", variables={"fraud_evidence": api.ids["fraud_evidence_sent"]})
 
 
 def seed_disputes(api):
@@ -385,6 +392,7 @@ def seed_collections(api):
         api.bian("carddelinquency.openCollectionPlan", **{"PASTDUE-DEMO": account})
     api.bian("carddelinquency.placeWithAgency", **{"AGENCY-READY": "AGENCY-RECALL"})
     payment(api, "PLAN-PAY", "PLAN-PAYMENT", 1000, day_after(60), day_after(61), "SWEEP-DEMO")
+    api.bian("carddelinquency.recordPromiseToPay", **{"PASTDUE-DEMO": "PLAN-PAY", "PTP-NEW": "PTP-DEMO"})
 
     op, request = api.describe("carddelinquency.openCollectionPlan", **{"PASTDUE-DEMO": "PLAN-REAGE"})
     request["body"]["SppProfile"] = {"InstallmentCount": 3, "PlanKind": "WORKOUT"}

@@ -1,0 +1,113 @@
+domain partyauthentication;
+
+// Step-up challenge for a party who must prove identity before a sensitive servicing action. The issuer
+// opens a time-limited challenge with a bounded number of attempts. A trusted caller reports each attempt
+// (the issuer never sees the secret); a match passes the challenge and too many misses lock it.
+
+Enum ChallengeStatus { OPEN, PASSED, LOCKED }
+Enum ChallengeRejection {
+    INVALID_CHALLENGE, CHALLENGE_EXISTS, CHALLENGE_NOT_FOUND, CHALLENGE_NOT_OPEN, CHALLENGE_EXPIRED, INVALID_ATTEMPT_DATE
+}
+
+const int MAX_CHALLENGE_DAYS = 30;
+const int MAX_CHALLENGE_ATTEMPTS = 10;
+
+Entity AuthenticationChallenge {
+    String challengeRef;
+    business("Issuer party reference") String partyId;
+    AuthenticationChannel channel;
+    Date issuedOn;
+    business("Last day the challenge can be answered") Date expiresOn;
+    int maxAttempts;
+    int attempts;
+    ChallengeStatus status;
+    Date lastAttemptOn;
+}
+
+Contract ChallengeOrder {
+    String challengeRef;
+    business("Issuer party reference") String partyId;
+    AuthenticationChannel channel;
+    Date issuedOn;
+    business("Days the challenge stays open after the day it is issued") int validDays;
+    business("Wrong answers allowed before the challenge locks") int maxAttempts;
+}
+
+Contract ChallengeAttempt {
+    String challengeRef;
+    Date attemptedOn;
+    business("Whether the trusted caller matched the party answer") boolean evidenceMatched;
+}
+
+Role ChallengeProgress {
+    int maxAttempts;
+    int attempts;
+    ChallengeStatus status;
+    Date lastAttemptOn;
+}
+
+take ChallengeOrder as PartyReference { mapsame; }
+take ChallengeOrder as PartyRestriction { mapsame; }
+take ChallengeOrder as AuthenticationChallenge { mapsame; }
+take ChallengeAttempt as AuthenticationChallenge { mapsame; }
+take AuthenticationChallenge as ChallengeProgress { mapsame; }
+
+atomic check validateChallengeOrder(ChallengeOrder) {
+    require(challengeOrder.challengeRef != BLANK && challengeOrder.partyId != BLANK && challengeOrder.channel != null
+        && challengeOrder.issuedOn != null && challengeOrder.validDays > 0 && challengeOrder.validDays <= MAX_CHALLENGE_DAYS
+        && challengeOrder.maxAttempts > 0 && challengeOrder.maxAttempts <= MAX_CHALLENGE_ATTEMPTS,
+        ChallengeRejection.INVALID_CHALLENGE);
+}
+
+atomic check requireNewChallenge(AuthenticationChallenge) {
+    require(!authenticationChallenge, ChallengeRejection.CHALLENGE_EXISTS);
+}
+
+atomic calculate prepareChallenge(ChallengeOrder, AuthenticationChallenge) {
+    authenticationChallenge = challengeOrder;
+    authenticationChallenge.expiresOn = challengeOrder.issuedOn + challengeOrder.validDays days;
+    authenticationChallenge.attempts = 0;
+    authenticationChallenge.status = ChallengeStatus.OPEN;
+    authenticationChallenge.lastAttemptOn = null;
+}
+
+atomic check checkAnswerable(AuthenticationChallenge, ChallengeAttempt) {
+    require(authenticationChallenge, ChallengeRejection.CHALLENGE_NOT_FOUND);
+    require(authenticationChallenge.status == ChallengeStatus.OPEN, ChallengeRejection.CHALLENGE_NOT_OPEN);
+    require(challengeAttempt.attemptedOn != null && challengeAttempt.attemptedOn >= authenticationChallenge.issuedOn,
+        ChallengeRejection.INVALID_ATTEMPT_DATE);
+    require(challengeAttempt.attemptedOn <= authenticationChallenge.expiresOn, ChallengeRejection.CHALLENGE_EXPIRED);
+}
+
+atomic calculate applyAttempt(ChallengeAttempt, ChallengeProgress) {
+    challengeProgress.attempts += 1;
+    challengeProgress.lastAttemptOn = challengeAttempt.attemptedOn;
+    if (challengeAttempt.evidenceMatched) {
+        challengeProgress.status = ChallengeStatus.PASSED;
+    } else if (challengeProgress.attempts >= challengeProgress.maxAttempts) {
+        challengeProgress.status = ChallengeStatus.LOCKED;
+    } else {
+        challengeProgress.status = ChallengeStatus.OPEN;
+    }
+}
+
+Scenario issueAuthenticationChallenge(ChallengeOrder, PartyReference, PartyRestriction, AuthenticationChallenge) {
+    validateChallengeOrder;
+    findPartyReference by challengeOrder;
+    requireAuthenticationParty;
+    findPartyRestriction by challengeOrder;
+    requireUnrestrictedParty;
+    findAuthenticationChallenge by challengeOrder;
+    requireNewChallenge;
+    prepareChallenge;
+    transaction { insertAuthenticationChallenge; }
+}
+
+Scenario recordChallengeAttempt(ChallengeAttempt, AuthenticationChallenge) {
+    transaction {
+        findAuthenticationChallenge by challengeAttempt;
+        checkAnswerable;
+        applyAttempt(challengeAttempt, authenticationChallenge);
+        updateAuthenticationChallenge;
+    }
+}

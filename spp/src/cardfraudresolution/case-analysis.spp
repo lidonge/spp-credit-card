@@ -1,0 +1,91 @@
+domain cardfraudresolution;
+
+// Revising a liability determination while the case is open (cardholder liability cap, 12 CFR 1026.12(b)) and the
+// one-page analysis of a case: where it stands and who bears what.
+
+Enum CaseStatus { OPEN, DETERMINED, CLOSED }
+
+Contract FraudDeterminationAmendment {
+    String evaluationRef;
+    Date amendedOn;
+    business("New most the cardholder can bear for unauthorized use, minor units") long liabilityCap;
+}
+
+Contract FraudCaseSelection {
+    String evaluationRef;
+}
+
+Contract FraudCaseAnalysis {
+    String evaluationRef;
+    Date openedOn;
+    CaseStatus status;
+    long observedAmount;
+    long customerLiability;
+    long issuerLiability;
+    Date closedOn;
+}
+
+Role DeterminationTerms {
+    Date amendedOn;
+    long observedAmount;
+    long customerLiability;
+    long issuerLiability;
+}
+
+take FraudCaseDetermination as DeterminationTerms { mapsame; }
+take FraudDeterminationAmendment as FraudCaseDetermination { mapsame; }
+take FraudDeterminationAmendment as FraudCaseClosure { mapsame; }
+take FraudCaseSelection as IssuerFraudCase { mapsame; }
+take FraudCaseSelection as FraudCaseDetermination { mapsame; }
+take FraudCaseSelection as FraudCaseClosure { mapsame; }
+
+atomic check checkAmendable(FraudCaseDetermination, FraudCaseClosure, FraudDeterminationAmendment) {
+    require(fraudCaseDetermination, ResolutionRejection.DETERMINATION_NOT_FOUND);
+    require(!fraudCaseClosure, ResolutionRejection.CASE_ALREADY_CLOSED);
+    require(fraudDeterminationAmendment.liabilityCap >= 0, ResolutionRejection.INVALID_LIABILITY_CAP);
+    require(fraudDeterminationAmendment.amendedOn != null
+        && fraudDeterminationAmendment.amendedOn >= fraudCaseDetermination.determinedOn, ResolutionRejection.INVALID_AMENDMENT_DATE);
+}
+
+atomic calculate applyAmendment(FraudDeterminationAmendment, DeterminationTerms) {
+    determinationTerms.amendedOn = fraudDeterminationAmendment.amendedOn;
+    determinationTerms.customerLiability = min(determinationTerms.observedAmount, fraudDeterminationAmendment.liabilityCap);
+    determinationTerms.issuerLiability = determinationTerms.observedAmount - determinationTerms.customerLiability;
+}
+
+atomic calculate summarizeCase(IssuerFraudCase, FraudCaseDetermination, FraudCaseClosure, FraudCaseAnalysis) {
+    fraudCaseAnalysis.evaluationRef = issuerFraudCase.evaluationRef;
+    fraudCaseAnalysis.openedOn = issuerFraudCase.openedOn;
+    fraudCaseAnalysis.status = CaseStatus.OPEN;
+    fraudCaseAnalysis.observedAmount = 0;
+    fraudCaseAnalysis.customerLiability = 0;
+    fraudCaseAnalysis.issuerLiability = 0;
+    if (fraudCaseDetermination) {
+        fraudCaseAnalysis.status = CaseStatus.DETERMINED;
+        fraudCaseAnalysis.observedAmount = fraudCaseDetermination.observedAmount;
+        fraudCaseAnalysis.customerLiability = fraudCaseDetermination.customerLiability;
+        fraudCaseAnalysis.issuerLiability = fraudCaseDetermination.issuerLiability;
+    }
+    if (fraudCaseClosure) {
+        fraudCaseAnalysis.status = CaseStatus.CLOSED;
+        fraudCaseAnalysis.closedOn = fraudCaseClosure.closedOn;
+    }
+}
+
+Scenario amendFraudDetermination(FraudDeterminationAmendment, FraudCaseDetermination, FraudCaseClosure) {
+    transaction {
+        findFraudCaseDetermination by fraudDeterminationAmendment;
+        findFraudCaseClosure by fraudDeterminationAmendment;
+        checkAmendable;
+        applyAmendment(fraudDeterminationAmendment, fraudCaseDetermination);
+        updateFraudCaseDetermination;
+    }
+}
+
+readonly Scenario viewFraudCaseAnalysis(FraudCaseSelection, IssuerFraudCase, FraudCaseDetermination, FraudCaseClosure, FraudCaseAnalysis) {
+    findIssuerFraudCase by fraudCaseSelection;
+    identify(issuerFraudCase);
+    findFraudCaseDetermination by fraudCaseSelection;
+    findFraudCaseClosure by fraudCaseSelection;
+    summarizeCase;
+}

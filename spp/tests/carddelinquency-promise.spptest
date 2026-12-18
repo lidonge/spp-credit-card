@@ -1,0 +1,119 @@
+domain carddelinquency;
+application cardplatform;
+
+fixture lateAccount {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 45; bucket = DPD_30_59; stage = COLLECTIONS; stageChanges = 2 };
+}
+
+fixture promised {
+    use lateAccount;
+    request recordPromiseToPay { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect accepted;
+}
+
+test "A delinquent account can record a dated promise to pay" scenario recordPromiseToPay {
+    use lateAccount;
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect accepted;
+    expect PaymentPromise "spp-composite:QTE.UFRQLTE".amount == 4000;
+    expect PaymentPromise "spp-composite:QTE.UFRQLTE".dueOn == "2026-12-15";
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-2"; amount = 1000; recordedOn = "2026-12-11"; dueOn = "2026-12-11" } }
+    expect accepted;
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 500; recordedOn = "2026-12-12"; dueOn = "2026-12-20" } }
+    expect rejected PROMISE_EXISTS;
+    expect PaymentPromise "spp-composite:QTE.UFRQLTE".amount == 4000;
+}
+
+test "A promise needs a reference, a positive amount and a due day not before the day it is taken" scenario recordPromiseToPay {
+    use lateAccount;
+    request { promiseTerms = { accountId = "A1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect rejected INVALID_PROMISE;
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 0; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect rejected INVALID_PROMISE;
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-09" } }
+    expect rejected INVALID_PROMISE;
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10" } }
+    expect rejected INVALID_PROMISE;
+}
+
+test "Current and charged-off accounts take no promise to pay" scenario recordPromiseToPay {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 0; stage = CURRENT };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect rejected ACCOUNT_NOT_DELINQUENT;
+    request { promiseTerms = { accountId = "A2"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect rejected ALREADY_CHARGED_OFF;
+}
+
+test "A full payment by the due day keeps the promise" scenario settlePaymentPromise {
+    use promised;
+    fake cardpayment.findPayment returns { paymentId = "P1"; accountId = "A1"; amount = 4000; receivedOn = "2026-12-15"; returned = false }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-16" }; payment = { paymentId = "P1" } }
+    expect accepted;
+    expect PromiseResult "spp-composite:QTE.UFRQLTE".outcome == KEPT;
+    expect PromiseResult "spp-composite:QTE.UFRQLTE".paymentId == "P1";
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-17" }; payment = { paymentId = "P1" } }
+    expect rejected PROMISE_ALREADY_SETTLED;
+}
+
+test "A short or late payment breaks the promise" scenario settlePaymentPromise {
+    use promised;
+    request recordPromiseToPay { promiseTerms = { accountId = "A1"; promiseRef = "PTP-2"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
+    expect accepted;
+    fake cardpayment.findPayment returns { paymentId = "P1"; accountId = "A1"; amount = 3999; receivedOn = "2026-12-15"; returned = false }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-16" }; payment = { paymentId = "P1" } }
+    expect accepted;
+    expect PromiseResult "spp-composite:QTE.UFRQLTE".outcome == BROKEN;
+    fake cardpayment.findPayment returns { paymentId = "P2"; accountId = "A1"; amount = 4000; receivedOn = "2026-12-16"; returned = false }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-2"; settledOn = "2026-12-16" }; payment = { paymentId = "P2" } }
+    expect accepted;
+    expect PromiseResult "spp-composite:QTE.UFRQLTI".outcome == BROKEN;
+}
+
+test "Returned, earlier or other-account payments cannot settle a promise" scenario settlePaymentPromise {
+    use promised;
+    fake cardpayment.findPayment returns { paymentId = "P1"; accountId = "A1"; amount = 4000; receivedOn = "2026-12-12"; returned = true }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-16" }; payment = { paymentId = "P1" } }
+    expect rejected PROMISE_PAYMENT_NOT_QUALIFYING;
+    fake cardpayment.findPayment returns { paymentId = "P2"; accountId = "A1"; amount = 4000; receivedOn = "2026-12-09"; returned = false }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-16" }; payment = { paymentId = "P2" } }
+    expect rejected PROMISE_PAYMENT_NOT_QUALIFYING;
+    fake cardpayment.findPayment returns { paymentId = "P3"; accountId = "A2"; amount = 4000; receivedOn = "2026-12-12"; returned = false }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-16" }; payment = { paymentId = "P3" } }
+    expect rejected PROMISE_PAYMENT_NOT_QUALIFYING;
+    fake cardpayment.findPayment returns { paymentId = "P4"; accountId = "A1"; amount = 4000; receivedOn = "2026-12-12"; returned = false }
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "PTP-1"; settledOn = "2026-12-11" }; payment = { paymentId = "P4" } }
+    expect rejected PROMISE_PAYMENT_NOT_QUALIFYING;
+    request { promiseSettlement = { accountId = "A1"; promiseRef = "NOPE"; settledOn = "2026-12-16" }; payment = { paymentId = "P4" } }
+    expect rejected PROMISE_NOT_FOUND;
+}
+
+test "A cured account records a cure and a charged-off account a charge-off resolution" scenario recordDelinquencyResolution {
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 0; stage = CURRENT };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CURED; resolvedOn = "2026-12-20" } }
+    expect accepted;
+    expect DelinquencyResolution "spp-composite:QTE.UkVTLTE".kind == CURED;
+    request { resolutionRecord = { accountId = "A2"; resolutionRef = "RES-1"; kind = CHARGED_OFF; resolvedOn = "2026-12-20" } }
+    expect accepted;
+    expect DelinquencyResolution "spp-composite:QTI.UkVTLTE".resolvedOn == "2026-12-20";
+    request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CURED; resolvedOn = "2026-12-21" } }
+    expect rejected RESOLUTION_EXISTS;
+}
+
+test "A resolution must match the account state and be complete" scenario recordDelinquencyResolution {
+    use lateAccount;
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CURED; resolvedOn = "2026-12-20" } }
+    expect rejected RESOLUTION_NOT_SUPPORTED;
+    request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CHARGED_OFF; resolvedOn = "2026-12-20" } }
+    expect rejected RESOLUTION_NOT_SUPPORTED;
+    request { resolutionRecord = { accountId = "A2"; resolutionRef = "RES-1"; kind = CURED; resolvedOn = "2026-12-20" } }
+    expect rejected RESOLUTION_NOT_SUPPORTED;
+    request { resolutionRecord = { accountId = "A1"; kind = CURED; resolvedOn = "2026-12-20" } }
+    expect rejected INVALID_RESOLUTION;
+    request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; resolvedOn = "2026-12-20" } }
+    expect rejected INVALID_RESOLUTION;
+    request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CURED } }
+    expect rejected INVALID_RESOLUTION;
+}

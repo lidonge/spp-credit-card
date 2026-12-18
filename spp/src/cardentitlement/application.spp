@@ -1,0 +1,120 @@
+domain cardentitlement;
+
+// A party asks for servicing access to the card account and the issuer decides. Approval opens the same
+// time-limited grant that grantCardAccess creates directly; a restricted party is never approved.
+
+Enum ApplicationStatus { PENDING, APPROVED, DECLINED }
+Enum ApplicationDecision { APPROVE, DECLINE }
+Enum ApplicationRejection { INVALID_APPLICATION, APPLICATION_EXISTS, APPLICATION_NOT_FOUND, APPLICATION_DECIDED, INVALID_DECISION }
+
+Entity CardAccessApplication {
+    String grantRef;
+    business("Issuer party reference") String partyId;
+    ServicingChannel channel;
+    String deviceRef;
+    Date requestedOn;
+    business("Days the grant lasts from the day it is approved") int validDays;
+    ApplicationStatus status;
+    Date decidedOn;
+}
+
+Contract CardAccessApplicationTerms {
+    String grantRef;
+    business("Issuer party reference") String partyId;
+    ServicingChannel channel;
+    String deviceRef;
+    Date requestedOn;
+    business("Days the grant lasts from the day it is approved") int validDays;
+}
+
+Contract CardAccessDecisionOrder {
+    String grantRef;
+    ApplicationDecision decision;
+    Date decidedOn;
+}
+
+Role ApplicationOutcome {
+    ApplicationStatus status;
+    Date decidedOn;
+}
+
+take CardAccessApplicationTerms as PartyReference { mapsame; }
+take CardAccessApplicationTerms as PartyRestriction { mapsame; }
+take CardAccessApplicationTerms as CardAccessGrant { mapsame; }
+take CardAccessApplicationTerms as CardAccessApplication { mapsame; }
+take CardAccessDecisionOrder as CardAccessApplication { mapsame; }
+take CardAccessApplication as ApplicationOutcome { mapsame; }
+take CardAccessApplication as PartyRestriction { mapsame; }
+take CardAccessApplication as CardAccessGrant { mapsame; }
+
+atomic check validateApplicationTerms(CardAccessApplicationTerms) {
+    require(!cardAccessApplicationTerms.grantRef.isBlank && !cardAccessApplicationTerms.partyId.isBlank &&
+        cardAccessApplicationTerms.channel != null && !cardAccessApplicationTerms.deviceRef.isBlank &&
+        cardAccessApplicationTerms.requestedOn != null && cardAccessApplicationTerms.validDays > 0,
+        ApplicationRejection.INVALID_APPLICATION);
+}
+
+atomic check requireNewApplication(CardAccessApplication) {
+    require(!cardAccessApplication, ApplicationRejection.APPLICATION_EXISTS);
+}
+
+atomic calculate prepareApplication(CardAccessApplicationTerms, CardAccessApplication) {
+    cardAccessApplication = cardAccessApplicationTerms;
+    cardAccessApplication.status = ApplicationStatus.PENDING;
+    cardAccessApplication.decidedOn = null;
+}
+
+atomic check checkDecidable(CardAccessApplication, CardAccessDecisionOrder) {
+    require(cardAccessApplication, ApplicationRejection.APPLICATION_NOT_FOUND);
+    require(cardAccessApplication.status == ApplicationStatus.PENDING, ApplicationRejection.APPLICATION_DECIDED);
+    require(cardAccessDecisionOrder.decision != null && cardAccessDecisionOrder.decidedOn != null
+        && cardAccessDecisionOrder.decidedOn >= cardAccessApplication.requestedOn, ApplicationRejection.INVALID_DECISION);
+}
+
+atomic calculate applyDecision(CardAccessDecisionOrder, ApplicationOutcome) {
+    applicationOutcome.decidedOn = cardAccessDecisionOrder.decidedOn;
+    if (cardAccessDecisionOrder.decision == ApplicationDecision.APPROVE) {
+        applicationOutcome.status = ApplicationStatus.APPROVED;
+    } else {
+        applicationOutcome.status = ApplicationStatus.DECLINED;
+    }
+}
+
+atomic calculate prepareApprovedGrant(CardAccessApplication, CardAccessDecisionOrder, CardAccessGrant) {
+    cardAccessGrant = cardAccessApplication;
+    cardAccessGrant.validFrom = cardAccessDecisionOrder.decidedOn;
+    cardAccessGrant.validThrough = cardAccessDecisionOrder.decidedOn + cardAccessApplication.validDays days;
+}
+
+Scenario requestCardAccess(CardAccessApplicationTerms, PartyReference, PartyRestriction, CardAccessGrant, CardAccessApplication) {
+    validateApplicationTerms;
+    findPartyReference by cardAccessApplicationTerms;
+    requireAccessParty;
+    findPartyRestriction by cardAccessApplicationTerms;
+    requireUnrestrictedAccessParty;
+    findCardAccessGrant by cardAccessApplicationTerms;
+    requireNewAccessGrant;
+    findCardAccessApplication by cardAccessApplicationTerms;
+    requireNewApplication;
+    prepareApplication;
+    transaction { insertCardAccessApplication; }
+}
+
+Scenario decideCardAccessRequest(CardAccessDecisionOrder, CardAccessApplication, PartyRestriction, CardAccessGrant) {
+    findCardAccessApplication by cardAccessDecisionOrder;
+    checkDecidable;
+    applyDecision(cardAccessDecisionOrder, cardAccessApplication);
+    if (cardAccessDecisionOrder.decision == ApplicationDecision.APPROVE) {
+        findPartyRestriction by cardAccessApplication;
+        requireUnrestrictedAccessParty;
+        findCardAccessGrant by cardAccessApplication;
+        requireNewAccessGrant;
+        prepareApprovedGrant;
+        transaction {
+            insertCardAccessGrant;
+            updateCardAccessApplication;
+        }
+    } else {
+        transaction { updateCardAccessApplication; }
+    }
+}

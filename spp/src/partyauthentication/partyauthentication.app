@@ -7,6 +7,9 @@ tables entities {
     table AUTHENTICATION_CLEARANCE(AuthenticationClearance) {
         primarykey(AuthenticationClearance.assessmentRef);
     }
+    table AUTHENTICATION_CHALLENGE(AuthenticationChallenge) {
+        primarykey(AuthenticationChallenge.challengeRef);
+    }
 }
 
 blank AuthenticationInput.assessmentRef { read: null, "", spaces; write: ""; }

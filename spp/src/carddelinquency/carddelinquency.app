@@ -77,6 +77,15 @@ tables entities {
     table RECOVERY_ENTRY(RecoveryEntry) {
         primarykey(RecoveryEntry.accountId, RecoveryEntry.seqNo);
     }
+    table PAYMENT_PROMISE(PaymentPromise) {
+        primarykey(PaymentPromise.accountId, PaymentPromise.promiseRef);
+    }
+    table PROMISE_RESULT(PromiseResult) {
+        primarykey(PromiseResult.accountId, PromiseResult.promiseRef);
+    }
+    table DELINQUENCY_RESOLUTION(DelinquencyResolution) {
+        primarykey(DelinquencyResolution.accountId, DelinquencyResolution.resolutionRef);
+    }
 }
 
 scope {
