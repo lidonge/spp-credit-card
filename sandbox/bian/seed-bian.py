@@ -220,12 +220,14 @@ def seed_products(api):
     api.bian("cardproduct.registerCardProduct", **{"NEW-PRODUCT": "DEMO-PRODUCT"})
     api.bian("cardeligibility.registerEligibilityPolicy", **{"POLICY-NEW": "POLICY-DEMO"})
     api.bian("cardeligibility.assessCardEligibility", **{"ELIGIBILITY-NEW": "ELIGIBILITY-DEMO"})
-    for assessment in ("ELIGIBILITY-GRANT", "ELIGIBILITY-USE"):
+    for assessment in ("ELIGIBILITY-GRANT", "ELIGIBILITY-USE", "ELIGIBILITY-REVIEW", "ELIGIBILITY-DECIDE"):
         api.bian("cardeligibility.assessCardEligibility", **{"ELIGIBILITY-NEW": assessment, "6": "24"})
     api.bian("cardeligibility.grantCardEligibility", **{"ELIGIBILITY-GRANT": "ELIGIBILITY-USE"})
-    for offer in ("OFFER-DEMO", "OFFER-TERMINATE", "OFFER-FULFIL", "OFFER-ALIAS"):
+    api.bian("cardeligibility.requestEligibilityReview", **{"ELIGIBILITY-REVIEW": "ELIGIBILITY-DECIDE"})
+    for offer in ("OFFER-DEMO", "OFFER-TERMINATE", "OFFER-FULFIL", "OFFER-ALIAS", "OFFER-VIEW", "OFFER-REFER"):
         api.bian("cardoffer.proposeCardOffer", **{"OFFER-NEW": offer})
-    api.bian("cardoffer.respondToCardOffer", **{"OFFER-DEMO": "OFFER-FULFIL"})
+    for offer in ("OFFER-FULFIL", "OFFER-VIEW"):
+        api.bian("cardoffer.respondToCardOffer", **{"OFFER-DEMO": offer})
     api.bian("cardoffer.acknowledgeOfferDisclosure", **{"DISCLOSURE-NEW": "DISCLOSURE-DEMO"})
     for revision in ("1", "2"):
         api.bian("cardproduct.publishProductRevision", **{"3": revision})
@@ -236,6 +238,9 @@ def seed_products(api):
             api.bian("cardproduct.recordCardAgreement", **{"TERMS-GRANT": account})
         if account in ("TERMS-APPLY", "TERMS-REJECT"):
             api.bian("cardproduct.scheduleTermsChange", **{"TERMS-SCHEDULE": account})
+    api.bian("cardoffer.fulfilCardOffer", **{"OFFER-FULFIL": "OFFER-VIEW"})
+    for product in ("LISTING-UPDATE", "LISTING-REQUEST"):
+        api.bian("cardproduct.registerCardProduct", **{"NEW-PRODUCT": product})
     api.bian("cardrewards.maintainRewardProgram")
     api.bian("cardrewards.openPointsAccount", **{"REWARDS-NEW": "REWARDS-DEMO"})
     api.native("/points-pools", pointsPool={"poolId": "REWARD-POOL"}, poolOpening={"openedOn": BOOK_DAY})
@@ -418,6 +423,26 @@ def seed_clearing(api):
                                                    "SWEEP-DEMO": "SWEEP-RETRIEVE"})
 
 
+def seed_behaviour_i(api):
+    # An autopay whose account has a closed statement (AUTO-PREVIEW-STMT) for the order preview.
+    account = "AUTO-PREVIEW"
+    card = trading_account(api, account, 970)
+    purchase(api, account, card, account + "-TXN", 30000)
+    api.native(f"/billing-accounts/{account}/capture-daily-balance",
+               cardBalance={"accountId": account},
+               dayCapture={"accountId": account, "captureId": account + "-CAP", "asOf": DAY},
+               dailyCapture={"asOf": DAY})
+    close_cycle(api, account)
+    api.bian("cardautopay.setupAutopay", **{"AUTO-NEW": account})
+    # A points account on the card account DEMO1 (purchases posted): the redemption quote reads its card balance.
+    api.bian("cardrewards.openPointsAccount", **{"REWARDS-NEW": "DEMO1"})
+    reward_award(api, "DEMO1", "QUOTE-AWARD", DAY, 20000)
+    # An annual fee in the open cycle to waive.
+    account = "WAIVE-DEMO"
+    trading_account(api, account, 971)
+    api.bian("cardbilling.assessFee", **{"DEMO1": account})
+
+
 def publish(destination, examples, fill_dist):
     # nginx uses the examples as its readiness marker. Publish them after the fill assets.
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -455,6 +480,7 @@ def main():
     seed_disputes(api)
     seed_collections(api)
     seed_clearing(api)
+    seed_behaviour_i(api)
     examples = list(api.examples())
     publish(args.output, examples, args.fill_dist)
     print(f"Published {len(examples)} BIAN operation examples to {args.output}", flush=True)

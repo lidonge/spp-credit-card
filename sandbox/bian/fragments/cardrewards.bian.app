@@ -33,7 +33,7 @@
          response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsAccountControl.accountId, RewardPointsLogReference.LogDate.DateTimeContent=PointsAccountControl.changedOn, Spp.frozen=PointsAccountControl.frozen")
 { controlPointsAccount; }
 
-@rejectionStatus(POINTS_ACCOUNT_EXISTS="409", fallback="400") { }
+@rejectionStatus(POINTS_ACCOUNT_EXISTS="409", REDEMPTION_EXISTS="409", fallback="400") { }
 
 // ---- G1 aliases and collection routes (A-571) ----
 
@@ -96,3 +96,10 @@
 @payload(request = "RewardRedemption.redemptionId=body.Spp.redemptionReference, RewardRedemption.accountId=path.rewardpointsawardsandredemptionid, RewardRedemption.redeemedOn=body.Spp.redeemedOn, RewardRedemption.awardCode=body.Spp.awardCode, PointsPool.poolId=body.Spp.poolReference, RewardProgram.productCode=body.Spp.productCode",
          response = "RewardPointsLogReference.LogIdentification.IdentifierValue=RewardRedemption.accountId, Spp.redemptionReference=RewardRedemption.redemptionId, Spp.awardCode=RewardRedemption.awardCode, Spp.points=RewardRedemption.points, Spp.redeemedOn=RewardRedemption.redeemedOn")
 { redeemRewardAward; }
+
+// ---- BIAN behaviour slice I ----
+
+@parameter(path="RewardPointsAwardsAndRedemption/{rewardpointsawardsandredemptionid}/Exchange", method="PUT", tag="BIAN RewardPointsAwardsAndRedemption")
+@payload(request = "PointsBalance.accountId=path.rewardpointsawardsandredemptionid, RewardRedemption.accountId=path.rewardpointsawardsandredemptionid, RewardRedemption.redemptionId=body.Spp.redemptionReference, RewardRedemption.points=body.Spp.points, RewardRedemption.redeemedOn=body.Spp.redeemedOn, RewardProgram.productCode=body.Spp.productCode, CardBalance.accountId=path.rewardpointsawardsandredemptionid",
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=RewardRedemption.accountId, Spp.redemptionReference=RewardRedemption.redemptionId, Spp.points=RewardRedemption.points, Spp.creditMinorUnits=RewardRedemption.credit, Spp.redeemedOn=RewardRedemption.redeemedOn")
+{ quoteRedemption; }

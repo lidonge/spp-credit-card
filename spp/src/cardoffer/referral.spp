@@ -1,0 +1,51 @@
+domain cardoffer;
+
+Enum ReferralRejection { INVALID_REFERRAL_REQUEST, REFERRAL_OUTSIDE_WINDOW, REFERRAL_EXISTS }
+
+// A customer or the issuer asks for a specialist to look at an offer before it is decided. One referral per offer.
+Entity OfferReferral {
+    business("Issuer offer identifier") String offerId;
+    business("Issuer reference of the reason for the referral") String reasonRef;
+    Date requestedOn;
+}
+
+Contract OfferReferralRequest {
+    business("Issuer offer identifier") String offerId;
+    String reasonRef;
+    Date requestedOn;
+}
+
+take OfferReferralRequest as CardOffer { mapsame; }
+take OfferReferralRequest as OfferResponse { mapsame; }
+take OfferReferralRequest as OfferReferral { mapsame; }
+
+atomic check validateReferralRequest(OfferReferralRequest) {
+    require(!offerReferralRequest.offerId.isBlank && !offerReferralRequest.reasonRef.isBlank &&
+        offerReferralRequest.requestedOn != null, ReferralRejection.INVALID_REFERRAL_REQUEST);
+}
+
+atomic check checkReferralWindow(CardOffer, OfferReferralRequest) {
+    require(offerReferralRequest.requestedOn >= cardOffer.offeredOn && offerReferralRequest.requestedOn <= cardOffer.expiresOn,
+        ReferralRejection.REFERRAL_OUTSIDE_WINDOW);
+}
+
+atomic check requireNewReferral(OfferReferral) {
+    require(!offerReferral, ReferralRejection.REFERRAL_EXISTS);
+}
+
+atomic calculate prepareReferral(OfferReferral, OfferReferralRequest) {
+    offerReferral = offerReferralRequest;
+}
+
+Scenario requestOfferReferral(OfferReferralRequest, CardOffer, OfferResponse, OfferReferral) {
+    validateReferralRequest;
+    findCardOffer by offerReferralRequest;
+    identify(cardOffer);
+    checkReferralWindow;
+    findOfferResponse by offerReferralRequest;
+    requireUndecided;
+    findOfferReferral by offerReferralRequest;
+    requireNewReferral;
+    prepareReferral;
+    transaction { insertOfferReferral; }
+}

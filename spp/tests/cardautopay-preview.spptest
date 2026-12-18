@@ -1,0 +1,76 @@
+domain cardautopay;
+application cardplatform;
+
+// The statement S1 of account A1: balance 176500, minimum 7000 (read from cardbilling, faked here).
+fixture statement {
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; lastStatementId = "S1"; lastStatementBalance = 176500; lastMinimumDue = 7000 }
+}
+
+fixture minimumAutopay {
+    use statement;
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = MINIMUM; fixedAmount = 0 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+}
+
+test "The preview shows the order of the last statement and does not run it" scenario previewAutopayRun {
+    use minimumAutopay;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 7000;
+    expect reply.autopayRun.statementId == "S1";
+    expect reply.autopayPreview.alreadyRun == false;
+    // the preview changed nothing: the real run still goes ahead
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 7000;
+    request previewAutopayRun { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayPreview.alreadyRun == true;
+    expect reply.autopayRun.amount == 7000;
+}
+
+test "The preview follows the mode of the instruction and a fixed amount stops at the statement balance" scenario previewAutopayRun {
+    use statement;
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = STATEMENT; fixedAmount = 0 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 176500;
+    request cancelAutopay { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2026-12-20" } }
+    expect accepted;
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 900000 };
+        autopayChange = { effectiveOn = "2026-12-21" }
+    }
+    expect accepted;
+    request previewAutopayRun { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 176500;
+}
+
+test "A suspended instruction still previews its order" scenario previewAutopayRun {
+    use minimumAutopay;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    expect accepted;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    expect accepted;
+    expect AutopayInstruction "A1".status == SUSPENDED;
+    request previewAutopayRun { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayInstruction.status == SUSPENDED;
+    expect reply.autopayRun.amount == 7000;
+}
+
+test "The order must belong to the last statement and to an existing instruction" scenario previewAutopayRun {
+    use minimumAutopay;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S0" } }
+    expect rejected STATEMENT_NOT_LATEST;
+    request { autopayInstruction = { accountId = "UNKNOWN" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

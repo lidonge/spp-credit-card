@@ -19,6 +19,9 @@ tables entities {
     table OFFER_FULFILMENT(OfferFulfilment) {
         primarykey(OfferFulfilment.offerId);
     }
+    table OFFER_REFERRAL(OfferReferral) {
+        primarykey(OfferReferral.offerId);
+    }
     table OFFER_DISCLOSURE_ACK(OfferDisclosureAck) {
         primarykey(OfferDisclosureAck.offerId, OfferDisclosureAck.disclosureRef);
     }

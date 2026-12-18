@@ -1,0 +1,107 @@
+domain cardbilling;
+application cardplatform;
+
+// Account A1 was charged an annual fee of 30.00 in the open cycle: the fee book holds minus 3000, the cardholder owes 3000
+// of fees, the line used 3000 more.
+fixture chargedFee {
+    given FeeIncome "FEE" { bookId = "FEE"; total = -3000; openedOn = "2026-01-01" };
+    given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; regimeCode = "US-REGZ"; cycleFees = 3000; ytdFees = 3000 };
+    given CardBalance "A1" { accountId = "A1"; fees = 3000 };
+    given CardLine "A1" { accountId = "A1"; available = 997000; used = 3000; held = 0 };
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 3000 }
+    fake cardaccount.findCardLine returns { accountId = "A1"; available = 997000; used = 3000; held = 0 }
+}
+
+test "A waived fee goes back to the fee book and the line, in whole" scenario waiveFee {
+    use chargedFee;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 3000; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect accepted;
+    expect transfer CardBalance "A1".fees -> FeeIncome "FEE".total : 3000;
+    expect transfer CardLine "A1".used -> CardLine "A1".available : 3000;
+    expect FeeIncome "FEE".total == 0;
+    expect CardBalance "A1".fees == 0;
+    expect CardLine "A1".used == 0;
+    expect CardLine "A1".available == 1000000;
+    expect BillingAccount "A1".cycleFees == 0;
+    expect BillingAccount "A1".ytdFees == 0;
+    expect FeeWaiver "W1".amount == 3000;
+    expect FeeWaiver "W1".reasonRef == "GOODWILL-1";
+}
+
+test "A partial waiver leaves the rest of the fee and a waiver identifier is used once" scenario waiveFee {
+    use chargedFee;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 1000; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect accepted;
+    expect FeeIncome "FEE".total == -2000;
+    expect CardBalance "A1".fees == 2000;
+    expect BillingAccount "A1".cycleFees == 2000;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 1000; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected WAIVER_EXISTS;
+    expect CardBalance "A1".fees == 2000;
+    request {
+        feeWaiverRequest = { waiverId = "W2"; accountId = "A1"; amount = 2000; reasonRef = "GOODWILL-2"; waivedOn = "2026-12-11" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    expect BillingAccount "A1".cycleFees == 0;
+}
+
+test "More than the fees of the open cycle cannot be waived" scenario waiveFee {
+    use chargedFee;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 3001; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected WAIVER_EXCEEDS_CYCLE_FEES;
+    expect FeeIncome "FEE".total == -3000;
+    expect CardBalance "A1".fees == 3000;
+}
+
+test "Fees that are already billed or paid cannot be waived from the cycle" scenario waiveFee {
+    use chargedFee;
+    fake cardledger.findCardBalance returns { accountId = "A1"; fees = 500 }
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 600; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected WAIVER_EXCEEDS_FEE_BALANCE;
+}
+
+test "A waiver needs an identifier, an account, a positive amount, a reason and a date" scenario waiveFee {
+    use chargedFee;
+    request {
+        feeWaiverRequest = { waiverId = ""; accountId = "A1"; amount = 100; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected INVALID_WAIVER;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 0; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected INVALID_WAIVER;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 100; reasonRef = ""; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected INVALID_WAIVER;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 100; reasonRef = "GOODWILL-1" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected INVALID_WAIVER;
+    request {
+        feeWaiverRequest = { waiverId = "W1"; accountId = "NONE"; amount = 100; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
+        feeIncome = { bookId = "FEE" }
+    }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}

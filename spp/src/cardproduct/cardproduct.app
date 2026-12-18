@@ -123,6 +123,9 @@ tables entities {
     table CARD_PRODUCT(CardProduct) {
         primarykey(CardProduct.productCode);
     }
+    table LISTING_REVISION_REQUEST(ListingRevisionRequest) {
+        primarykey(ListingRevisionRequest.productCode);
+    }
 }
 
 scope {

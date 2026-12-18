@@ -33,7 +33,7 @@
          response = "DocumentReference.DocumentIdentification.IdentifierValue=OfferDisclosureAck.disclosureRef, Spp.offerId=OfferDisclosureAck.offerId, Spp.acknowledgedOn=OfferDisclosureAck.acknowledgedOn")
 { viewOfferDisclosure; }
 
-@rejectionStatus(OFFER_EXISTS="409", ALREADY_DECIDED="409", fallback="400") { }
+@rejectionStatus(OFFER_EXISTS="409", ALREADY_DECIDED="409", REFERRAL_EXISTS="409", fallback="400") { }
 
 // ---- G1 aliases and collection routes (A-571) ----
 
@@ -41,3 +41,15 @@
 @payload(request = "OfferReply.offerId=path.customerofferid, OfferReply.decision=body.CustomerOfferProcessingTaskResult, OfferReply.decidedOn=body.Spp.decidedOn",
          response = "CustomerOfferReference.CustomerOffer=OfferResponse.offerId, CustomerOfferProcessingTaskResult=OfferResponse.decision, Spp.decidedOn=OfferResponse.decidedOn")
 { respondToCardOffer; }
+
+// ---- BIAN behaviour slice I ----
+
+@parameter(path="CustomerOffer/{customerofferid}/ProductInitialization/{productinitializationid}/Retrieve", method="GET", tag="BIAN CustomerOffer")
+@payload(request = "OfferFulfilmentSelection.offerId=path.customerofferid, OfferFulfilmentSelection.accountId=path.productinitializationid",
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=OfferFulfilment.accountId, ProductInstanceReference.AgreementDate.DateTimeContent=OfferFulfilment.fulfilledOn, CustomerOfferReference.CustomerOffer=OfferFulfilment.offerId")
+{ viewOfferFulfilment; }
+
+@parameter(path="CustomerOffer/{customerofferid}/Request", method="PUT", tag="BIAN CustomerOffer")
+@payload(request = "OfferReferralRequest.offerId=path.customerofferid, OfferReferralRequest.reasonRef=body.CustomerOfferProcessingTask.WorkstepDescription, OfferReferralRequest.requestedOn=body.CustomerOfferProcessingTask.WorkstepDateTime.DateTimeContent",
+         response = "CustomerOfferReference.CustomerOffer=OfferReferral.offerId, CustomerOfferProcessingTask.WorkstepDescription=OfferReferral.reasonRef, CustomerOfferProcessingTask.WorkstepDateTime.DateTimeContent=OfferReferral.requestedOn")
+{ requestOfferReferral; }

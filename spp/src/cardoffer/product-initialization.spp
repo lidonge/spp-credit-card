@@ -1,0 +1,21 @@
+domain cardoffer;
+
+Enum ProductInitializationRejection { ACCOUNT_NOT_OF_OFFER }
+
+// Read the card account that was opened because the customer accepted an offer. The caller names the account it expects.
+Contract OfferFulfilmentSelection {
+    business("Issuer offer identifier") String offerId;
+    business("Card account the caller expects the offer to have opened") String accountId;
+}
+
+take OfferFulfilmentSelection as OfferFulfilment { mapsame; }
+
+atomic check checkSelectedAccount(OfferFulfilment, OfferFulfilmentSelection) {
+    require(offerFulfilment.accountId == offerFulfilmentSelection.accountId, ProductInitializationRejection.ACCOUNT_NOT_OF_OFFER);
+}
+
+readonly Scenario viewOfferFulfilment(OfferFulfilment, OfferFulfilmentSelection) {
+    findOfferFulfilment by offerFulfilmentSelection;
+    identify(offerFulfilment);
+    checkSelectedAccount;
+}

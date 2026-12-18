@@ -49,6 +49,9 @@ tables entities {
     table FEE_INCOME(FeeIncome) {
         primarykey(FeeIncome.bookId);
     }
+    table FEE_WAIVER(FeeWaiver) {
+        primarykey(FeeWaiver.waiverId);
+    }
     table DAY_CAPTURE(DayCapture) {
         primarykey(DayCapture.captureId);
         index byAccount(DayCapture.accountId);

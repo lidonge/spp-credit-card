@@ -1,0 +1,28 @@
+domain cardautopay;
+
+Enum AutopayPreviewRejection { STATEMENT_NOT_LATEST }
+
+// The order an autopay would place for a statement, shown before or after it runs. The statement named by the caller
+// must be the last statement of the card account. alreadyRun tells whether that statement was paid by the instruction.
+Contract AutopayPreview {
+    business("Statement the order belongs to, the last statement of the card account") String statementId;
+    business("The instruction already ran for this statement, set by flagAlreadyRun") boolean alreadyRun;
+}
+
+atomic check checkPreviewStatement(BillingAccount, AutopayPreview) {
+    require(billingAccount.lastStatementId == autopayPreview.statementId, AutopayPreviewRejection.STATEMENT_NOT_LATEST);
+}
+
+atomic calculate flagAlreadyRun(AutopayInstruction, BillingAccount, AutopayPreview) {
+    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == billingAccount.lastStatementId;
+}
+
+readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, AutopayPreview, AutopayRun) {
+    findAutopayInstruction;
+    identify(autopayInstruction);
+    findBillingAccount;
+    identify(billingAccount);
+    checkPreviewStatement;
+    flagAlreadyRun;
+    planRun;
+}

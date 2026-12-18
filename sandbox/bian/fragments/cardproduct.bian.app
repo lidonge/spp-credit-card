@@ -48,7 +48,7 @@
          response = "ProductandServiceSpecificationVersion=ProductRevision.revisionNo, Spp.productCode=ProductRevision.productCode, Spp.billingTermsCode=ProductRevision.billingTermsCode, Spp.effectiveFrom=ProductRevision.effectiveFrom, Spp.agreementResource=ProductRevision.agreementResource")
 { viewProductRevision; }
 
-@rejectionStatus(PRODUCT_EXISTS="409", REVISION_EXISTS="409", DISCLOSURE_ALREADY_RECORDED="409", AGREEMENT_EXISTS="409", TERMS_CHANGE_EXISTS="409", fallback="400") { }
+@rejectionStatus(PRODUCT_EXISTS="409", LISTING_REQUEST_EXISTS="409", REVISION_EXISTS="409", DISCLOSURE_ALREADY_RECORDED="409", AGREEMENT_EXISTS="409", TERMS_CHANGE_EXISTS="409", fallback="400") { }
 
 // ---- G1 aliases and collection routes (A-571) ----
 
@@ -86,3 +86,15 @@
 @payload(request = "CardAgreement.accountId=path.salesproductagreementid, CardAgreement.accountId=path.regulatorytermid",
          response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=CardAgreement.accountId, CustomerAgreementReference.AgreementSignedDate.DateContent=CardAgreement.acceptedOn, ProductInstanceReference.AgreementVersion=CardAgreement.revisionNo, BankingProductReference.ProductIdentification.ProductIdentification.IdentifierValue=CardAgreement.productCode, Spp.billingTermsCode=CardAgreement.billingTermsCode, Spp.agreementResource=ProductRevision.agreementResource")
 { viewCardAgreement; }
+
+// ---- BIAN behaviour slice I ----
+
+@parameter(path="ProductDirectory/{productdirectoryid}/Update", method="PUT", tag="BIAN ProductDirectory")
+@payload(request = "ListingChange.productCode=path.productdirectoryid, ListingChange.name=body.Spp.name, ListingChange.defaultCreditLimit=body.Spp.defaultCreditLimit",
+         response = "Spp.productCode=CardProduct.productCode, Spp.name=CardProduct.name, Spp.defaultCreditLimit=CardProduct.defaultCreditLimit, ProductVersion=CardProduct.latestRevisionNo, DirectoryEntryDate.DateContent=CardProduct.effectiveFrom")
+{ reviseProductListing; }
+
+@parameter(path="ProductDirectory/{productdirectoryid}/Request", method="PUT", tag="BIAN ProductDirectory")
+@payload(request = "ListingRevisionAsk.productCode=path.productdirectoryid, ListingRevisionAsk.reasonRef=body.Spp.reasonRef, ListingRevisionAsk.requestedOn=body.DirectoryEntryDate.DateContent",
+         response = "Spp.productCode=ListingRevisionRequest.productCode, Spp.reasonRef=ListingRevisionRequest.reasonRef, DirectoryEntryDate.DateContent=ListingRevisionRequest.requestedOn")
+{ requestListingRevision; }
