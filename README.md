@@ -27,7 +27,7 @@ step with the code.
 ## Status
 
 Phases P1 to P5 and the BIAN servicing additions cover 24 Community domain
-packages under `spp/src` with 143 scenarios (104 plus 39 read-only). The
+packages under `spp/src` with 144 scenarios (105 plus 39 read-only). The
 distributed `cardadapters` package under `spp/pro/src` requires the Enterprise
 compiler (`scripts/check-pro.sh`). The card lifecycle journey exercises the local
 deployment across domains (`spp/tests/cardjourney.spptest`). See the
