@@ -96,6 +96,23 @@ Entity RewardLot {
     ReversalReason lastReason;
 }
 
+// Business journals of points taken back (A-576): one record per refund reversal, keyed by the transaction and the
+// amount refunded so far, and one per expiry run, keyed by the day.
+Entity RewardReversal {
+    business("Card account number") String accountId;
+    business("Transaction the points were earned on") String txnId;
+    business("Purchase amount refunded so far, including this refund") long refundedTotal;
+    business("Amount refunded or lost in dispute, minor units") long refundAmount;
+    business("Points taken back") long points;
+    ReversalReason reason;
+}
+
+Entity RewardExpiry {
+    business("Card account number") String accountId;
+    business("Day of the expiry run as YYYYMMDD") long asOfDay;
+    business("Points expired") long points;
+}
+
 Entity RewardRedemption {
     business("Redemption identifier") String redemptionId;
     business("Card account number") String accountId;
@@ -139,6 +156,7 @@ Contract PointsReversal {
     business("Amount refunded or lost in dispute, minor units") long refundAmount;
     ReversalReason reason;
     long claw;
+    long refundedTotal;
 }
 
 Contract PointsExpiry {
@@ -285,6 +303,7 @@ atomic calculate planReversal(RewardLot[], PointsReversal) {
                     item.status = LotStatus.EXHAUSTED;
                 }
                 pointsReversal.claw = taken;
+                pointsReversal.refundedTotal = item.refunded;
             }
         }
     }
@@ -295,8 +314,20 @@ atomic check checkReversalFound(PointsReversal) {
     require(pointsReversal.claw != -2, RejectionCode.REFUND_EXCEEDS_PURCHASE);
 }
 
-atomic calculate prepareClaw(PointsReversal, PointsMove) {
+atomic calculate prepareClaw(PointsReversal, PointsMove, PointsBalance, RewardReversal) {
     pointsMove.points = pointsReversal.claw;
+    rewardReversal.accountId = pointsBalance.accountId;
+    rewardReversal.txnId = pointsReversal.txnId;
+    rewardReversal.refundedTotal = pointsReversal.refundedTotal;
+    rewardReversal.refundAmount = pointsReversal.refundAmount;
+    rewardReversal.points = pointsReversal.claw;
+    rewardReversal.reason = pointsReversal.reason;
+}
+
+atomic calculate journalExpiry(PointsExpiry, PointsBalance, RewardExpiry) {
+    rewardExpiry.accountId = pointsBalance.accountId;
+    rewardExpiry.asOfDay = pointsExpiry.asOfDay;
+    rewardExpiry.points = pointsExpiry.expired;
 }
 
 atomic check checkRedemption(RewardRedemption, PointsBalance, RewardProgram) {
@@ -456,7 +487,7 @@ Scenario awardPoints(RewardLot, RewardLot[], PointsBalance, PointsPool, RewardPr
     }
 }
 
-Scenario reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
+Scenario reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove, RewardReversal) {
     checkReversalInput;
     findPointsBalance;
     identify(pointsBalance);
@@ -471,6 +502,7 @@ Scenario reversePoints(PointsReversal, RewardLot, RewardLot[], PointsBalance, Po
         returnPoints bounds {
             pointsBalance.points: [0, null];
         };
+        insertRewardReversal;
     }
 }
 
@@ -509,7 +541,7 @@ Scenario redeemPoints(RewardRedemption, RewardLot, RewardLot[], PointsBalance, P
     }
 }
 
-Scenario expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove) {
+Scenario expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance, PointsPool, PointsMove, RewardExpiry) {
     findPointsBalance;
     identify(pointsBalance);
     findPointsPool;
@@ -517,11 +549,13 @@ Scenario expirePoints(PointsExpiry, RewardLot, RewardLot[], PointsBalance, Point
     findLotsOfAccount;
     planExpiry;
     checkSomethingExpired;
+    journalExpiry;
     transaction {
         updateRewardLot(rewardLots);
         returnPoints bounds {
             pointsBalance.points: [0, null];
         };
+        insertRewardExpiry;
     }
 }
 

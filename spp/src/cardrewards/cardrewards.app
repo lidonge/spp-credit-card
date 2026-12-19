@@ -42,6 +42,12 @@ tables entities {
     table REWARD_LOT(RewardLot) {
         primarykey(RewardLot.accountId, RewardLot.expiryDay, RewardLot.txnId);
     }
+    table REWARD_REVERSAL(RewardReversal) {
+        primarykey(RewardReversal.accountId, RewardReversal.txnId, RewardReversal.refundedTotal);
+    }
+    table REWARD_EXPIRY(RewardExpiry) {
+        primarykey(RewardExpiry.accountId, RewardExpiry.asOfDay);
+    }
     table REWARD_AWARD(RewardAward) {
         primarykey(RewardAward.productCode, RewardAward.awardCode);
     }

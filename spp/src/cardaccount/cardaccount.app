@@ -22,6 +22,9 @@ tables entities {
         primarykey(CardAccount.accountId);
         index byCustomer(CardAccount.customerId);
     }
+    table ACCOUNT_CHANGE(AccountChange) {
+        primarykey(AccountChange.accountId, AccountChange.changeNo);
+    }
     table CARD_LINE(CardLine) {
         primarykey(CardLine.accountId);
     }

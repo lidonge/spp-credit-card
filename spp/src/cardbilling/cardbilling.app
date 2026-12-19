@@ -49,6 +49,9 @@ tables entities {
     table FEE_INCOME(FeeIncome) {
         primarykey(FeeIncome.bookId);
     }
+    table FEE_CHARGE(FeeCharge) {
+        primarykey(FeeCharge.accountId, FeeCharge.feeNo);
+    }
     table FEE_WAIVER(FeeWaiver) {
         primarykey(FeeWaiver.waiverId);
     }

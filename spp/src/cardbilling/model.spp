@@ -208,6 +208,18 @@ Entity BillingAccount {
     business("Cycle number of the last over-limit fee, 0 for none") int lastOverLimitCycle;
     business("Interest charged this calendar year") long ytdInterest;
     business("Fees charged this calendar year") long ytdFees;
+    business("Fees charged by assessFee and settleDueDate so far; numbers the FeeCharge records") long feeCount;
+}
+
+// Business journal of the fees charged on their own (assessFee, the late fee of settleDueDate), A-576: one record per
+// fee, numbered within the account. Fees charged with a posting are recorded on the posted transaction.
+Entity FeeCharge {
+    business("Card account number") String accountId;
+    business("Number of the fee within the account, from 1") long feeNo;
+    FeeType feeType;
+    business("Fee charged, minor units") long amount;
+    business("Billing cycle the fee is charged in") int cycleNo;
+    business("Day the fee is charged") Date chargedOn;
 }
 
 Entity InterestIncome {
@@ -878,8 +890,15 @@ atomic calculate recordFeeTotals(BillingAccount, FeeRequest) {
     }
 }
 
-atomic calculate recordFee(BillingAccount, FeeRequest) {
+atomic calculate recordFee(BillingAccount, FeeRequest, FeeCharge) {
     recordFeeTotals;
+    billingAccount.feeCount += 1;
+    feeCharge.accountId = billingAccount.accountId;
+    feeCharge.feeNo = billingAccount.feeCount;
+    feeCharge.feeType = feeRequest.feeType;
+    feeCharge.amount = feeRequest.feeAmount;
+    feeCharge.cycleNo = billingAccount.cycleNo;
+    feeCharge.chargedOn = feeRequest.assessedOn;
     if (feeRequest.feeType == FeeType.LATE) {
         billingAccount.lastLateCycle = billingAccount.cycleNo;
     }
@@ -899,6 +918,10 @@ atomic check checkStandaloneFee(FeeRequest) {
 }
 
 atomic query lockBillingAccount(BillingAccount);
+
+atomic calculate stampDueDateFee(FeeCharge, DueDateRun) {
+    feeCharge.chargedOn = dueDateRun.processedOn;
+}
 
 atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
     require(statement.accountId == billingAccount.accountId && statement.statementId == billingAccount.lastStatementId, RejectionCode.STATEMENT_MISMATCH);
@@ -1076,7 +1099,7 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
 }
 
 Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
-        CardAccount, CreditLimitNotice, CardAgreement, OverLimitConsent) {
+        CardAccount, CreditLimitNotice, CardAgreement, OverLimitConsent, FeeCharge) {
     checkStandaloneFee;
     findBillingAccount;
     identify(billingAccount);
@@ -1121,11 +1144,12 @@ Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, Regulato
             cardLine.available: [null, null];
         };
         updateBillingAccount;
+        insertFeeCharge;
     }
 }
 
 Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
-        Statement, DueDateRun, CardAgreement) {
+        Statement, DueDateRun, CardAgreement, FeeCharge) {
     findBillingAccount;
     identify(billingAccount);
     findStatement;
@@ -1152,12 +1176,14 @@ Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, Bi
     computeFee;
     if (feeRequest.feeAmount > 0) {
         recordFee;
+        stampDueDateFee;
         transaction {
             postFee bounds {
                 feeIncome.total: [null, null];
                 cardLine.available: [null, null];
             };
             updateBillingAccount;
+            insertFeeCharge;
         }
     } else {
         transaction {

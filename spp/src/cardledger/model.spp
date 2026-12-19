@@ -93,6 +93,14 @@ Entity CardTransaction {
     business("Part of the amount taken from open to buy") long fromAvailable;
 }
 
+// Business journal of reversals made by reverseTransaction (A-576): one record per reversed transaction.
+Entity TransactionReversal {
+    business("Transaction reversed") String txnId;
+    business("Account the transaction was posted to") String accountId;
+    business("Amount reversed, minor units") long amount;
+    BalanceSegment segment;
+}
+
 Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
     String productCode;
@@ -428,6 +436,13 @@ atomic calculate planReversal(CardTransaction, BillingAccount, PostingPlan, Repl
 // Any intervening credit that consumed principal becomes a credit balance when
 // its principal is reversed. Translate the final replay delta into adjustments
 // alongside the exact posting reversal.
+atomic calculate journalReversal(CardTransaction, TransactionReversal) {
+    transactionReversal.txnId = cardTransaction.txnId;
+    transactionReversal.accountId = cardTransaction.accountId;
+    transactionReversal.amount = cardTransaction.amount;
+    transactionReversal.segment = cardTransaction.segment;
+}
+
 atomic calculate finishReversal(CardTransaction, CardBalance, PostingPlan, ReplayBalance) {
     long shortage = 0;
     long shortBilledPurchase = max(-(cardBalance.billedPurchase + replayBalance.deltaBilledPurchase), 0);
@@ -863,7 +878,8 @@ Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance,
 }
 
 Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
-        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[], PostingFunding, ReversalMoves, NetworkClearing) {
+        PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[], PostingFunding, ReversalMoves, NetworkClearing,
+        TransactionReversal) {
     findCardTransaction;
     identify(cardTransaction);
     checkReversible;
@@ -902,6 +918,7 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
     if (paymentAccount) {
         recordReplayCredit;
     }
+    journalReversal;
     transaction {
         if (payments.length > 0) {
             storeReplayPayments;
@@ -937,6 +954,7 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
                 cardBalance.cyclePromo: [0, null];
             };
         }
+        insertTransactionReversal;
     }
 }
 

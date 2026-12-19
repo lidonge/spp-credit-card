@@ -41,6 +41,12 @@ tables entities {
     table PAYMENT_CLEARING(PaymentClearing) {
         primarykey(PaymentClearing.clearingId);
     }
+    table PAYMENT_RETURN(PaymentReturn) {
+        primarykey(PaymentReturn.paymentId);
+    }
+    table CREDIT_REFUND(CreditRefund) {
+        primarykey(CreditRefund.accountId, CreditRefund.refundNo);
+    }
 }
 
 scope {

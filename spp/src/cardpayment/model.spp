@@ -84,6 +84,24 @@ Entity PaymentAccount {
     long allocationRevision;
     business("The account holds a credit balance") boolean holdingCredit;
     business("Day the credit balance appeared") Date creditSince;
+    business("Credit balance refunds paid so far; numbers the CreditRefund records") long refundCount;
+}
+
+// Business journal of returned payments (A-576): one record per return, keyed by the payment.
+Entity PaymentReturn {
+    business("Payment that was returned") String paymentId;
+    business("Card account number") String accountId;
+    business("Amount taken back, minor units") long amount;
+    Date returnedOn;
+}
+
+// Business journal of credit balance refunds (12 CFR 1026.11, A-576): one record per refund, numbered within the account.
+Entity CreditRefund {
+    business("Card account number") String accountId;
+    business("Number of the refund within the account, from 1") long refundNo;
+    RefundReason reason;
+    business("Amount paid out, minor units") long amount;
+    Date refundedOn;
 }
 
 // The payments of an account that were not returned, read by carddelinquency to age the account.
@@ -418,9 +436,13 @@ atomic check checkReturnable(Payment, CardBalance) {
     require(-cardBalance.creditBalance >= payment.toCredit, RejectionCode.CREDIT_ALREADY_USED);
 }
 
-atomic calculate applyReturn(Payment, PaymentAccount, BillingAccount, ReturnRequest, ReturnOutcome) {
+atomic calculate applyReturn(Payment, PaymentAccount, BillingAccount, ReturnRequest, ReturnOutcome, PaymentReturn) {
     payment.returned = true;
     payment.returnedOn = returnRequest.returnedOn;
+    paymentReturn.paymentId = payment.paymentId;
+    paymentReturn.accountId = payment.accountId;
+    paymentReturn.amount = payment.amount;
+    paymentReturn.returnedOn = returnRequest.returnedOn;
     returnOutcome.minimumDueBeforeReturn = billingAccount.lastMinimumDue;
     if (paymentAccount.statementId == billingAccount.lastStatementId
         && (payment.receiptSequence == 0 || payment.statementId == paymentAccount.statementId)) {
@@ -447,9 +469,15 @@ atomic check checkRefund(PaymentAccount, CardBalance, RefundRequest) {
     }
 }
 
-atomic calculate planRefund(PaymentAccount, CardBalance, RefundRequest, RefundPlan) {
+atomic calculate planRefund(PaymentAccount, CardBalance, RefundRequest, RefundPlan, CreditRefund) {
     refundPlan.refund = refundRequest.reason == RefundReason.AUTOMATIC ? -cardBalance.creditBalance : refundRequest.amount;
     paymentAccount.holdingCredit = refundPlan.refund < -cardBalance.creditBalance;
+    paymentAccount.refundCount += 1;
+    creditRefund.accountId = paymentAccount.accountId;
+    creditRefund.refundNo = paymentAccount.refundCount;
+    creditRefund.reason = refundRequest.reason;
+    creditRefund.amount = refundPlan.refund;
+    creditRefund.refundedOn = refundRequest.requestedOn;
 }
 
 Contract PaymentMove {
@@ -594,7 +622,7 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
 }
 
 Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
-        ReturnRequest, ReturnOutcome, PaymentMove) {
+        ReturnRequest, ReturnOutcome, PaymentMove, PaymentReturn) {
     findPayment;
     identify(payment);
     if (payment.clearingId != BLANK) {
@@ -619,10 +647,11 @@ Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, C
             paymentClearing.position: [null, null];
             cardLine.available: [null, null];
         };
+        insertPaymentReturn;
     }
 }
 
-Scenario refundCreditBalance(PaymentClearing, PaymentAccount, CardBalance, RefundRequest, RefundPlan) {
+Scenario refundCreditBalance(PaymentClearing, PaymentAccount, CardBalance, RefundRequest, RefundPlan, CreditRefund) {
     findPaymentClearing;
     identify(paymentClearing);
     findPaymentAccount;
@@ -635,6 +664,7 @@ Scenario refundCreditBalance(PaymentClearing, PaymentAccount, CardBalance, Refun
         payOutCredit bounds {
             paymentClearing.position: [null, null];
         };
+        insertCreditRefund;
     }
 }
 

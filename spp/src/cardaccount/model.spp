@@ -39,6 +39,19 @@ Entity CardAccount {
     long limitBeforeDecrease;
     business("Credit limit in minor units") long creditLimit;
     business("Cash advance sub-limit in minor units") long cashLimit;
+    business("Limit and status changes made so far; numbers the AccountChange records") long changeCount;
+}
+
+// Business journal of the account (A-576): one record per credit limit or status change, numbered within the account.
+Entity AccountChange {
+    business("Card account number") String accountId;
+    business("Number of the change within the account, from 1") long changeNo;
+    AccountStatus fromStatus;
+    AccountStatus toStatus;
+    long fromCreditLimit;
+    long toCreditLimit;
+    long toCashLimit;
+    business("Effective date of a limit change, when given") Date effectiveOn;
 }
 
 Reference CardProduct from cardproduct.CardProduct {
@@ -163,7 +176,23 @@ atomic check checkLimitChange(CardAccount, LimitChange) {
     require(limitChange.newCreditLimit != cardAccount.creditLimit || limitChange.newCashLimit != cardAccount.cashLimit, RejectionCode.LIMIT_UNCHANGED);
 }
 
-atomic calculate applyLimitChange(CardAccount, LimitChange) {
+atomic calculate openAccountChange(CardAccount, AccountChange) {
+    cardAccount.changeCount += 1;
+    accountChange.accountId = cardAccount.accountId;
+    accountChange.changeNo = cardAccount.changeCount;
+    accountChange.fromStatus = cardAccount.status;
+    accountChange.fromCreditLimit = cardAccount.creditLimit;
+}
+
+atomic calculate closeAccountChange(CardAccount, AccountChange) {
+    accountChange.toStatus = cardAccount.status;
+    accountChange.toCreditLimit = cardAccount.creditLimit;
+    accountChange.toCashLimit = cardAccount.cashLimit;
+}
+
+atomic calculate applyLimitChange(CardAccount, LimitChange, AccountChange) {
+    openAccountChange;
+    accountChange.effectiveOn = limitChange.effectiveOn;
     if (limitChange.lower > 0) {
         cardAccount.lastLimitDecreaseOn = limitChange.effectiveOn;
         cardAccount.limitBeforeDecrease = cardAccount.creditLimit;
@@ -173,6 +202,7 @@ atomic calculate applyLimitChange(CardAccount, LimitChange) {
     }
     cardAccount.creditLimit = limitChange.newCreditLimit;
     cardAccount.cashLimit = limitChange.newCashLimit;
+    closeAccountChange;
 }
 
 atomic check checkStatusChange(CardAccount, CardLine, StatusChange) {
@@ -197,13 +227,15 @@ atomic check checkNoCreditBalance(CardBalance) {
     require(cardBalance.creditBalance == 0, RejectionCode.CREDIT_BALANCE_OUTSTANDING);
 }
 
-atomic calculate applyStatusChange(CardAccount, StatusChange, CardLine, LineMove) {
+atomic calculate applyStatusChange(CardAccount, StatusChange, CardLine, LineMove, AccountChange) {
+    openAccountChange;
     cardAccount.status = statusChange.target;
     if (statusChange.target == AccountStatus.CLOSED) {
         lineMove.amount = cardLine.available;
         cardAccount.creditLimit = 0;
         cardAccount.cashLimit = 0;
     }
+    closeAccountChange;
 }
 
 quantum update raiseLine(IssuerPool, CardLine, LineMove) {
@@ -282,7 +314,7 @@ readonly Scenario viewCardAccount(CardAccount, CardLine) {
     findCardLine by cardAccount;
 }
 
-Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
+Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange, AccountChange) {
     findCardAccount;
     identify(cardAccount);
     findCardLine by cardAccount;
@@ -295,11 +327,13 @@ Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
         transaction {
             lowerToLimit bounds { cardLine.available: [null, null]; };
             updateCardAccount;
+            insertAccountChange;
         }
     } else if (limitChange.lower > 0) {
         transaction {
             lowerToLimit bounds { cardLine.available: [0, null]; };
             updateCardAccount;
+            insertAccountChange;
         }
     } else {
         transaction {
@@ -307,11 +341,12 @@ Scenario changeCreditLimit(CardAccount, CardLine, IssuerPool, LimitChange) {
                 issuerPool.unassigned: [null, null];
             };
             updateCardAccount;
+            insertAccountChange;
         }
     }
 }
 
-Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement, LineMove, CardBalance) {
+Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, CardAgreement, LineMove, CardBalance, AccountChange) {
     findCardAccount;
     identify(cardAccount);
     findCardLine by cardAccount;
@@ -334,10 +369,12 @@ Scenario changeAccountStatus(CardAccount, CardLine, IssuerPool, StatusChange, Ca
                 cardLine.available: [0, null];
             };
             updateCardAccount;
+            insertAccountChange;
         }
     } else {
         transaction {
             updateCardAccount;
+            insertAccountChange;
         }
     }
 }

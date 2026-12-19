@@ -528,6 +528,7 @@ test "Missing the minimum payment charges the first late fee, capped by the safe
     expect BillingAccount "A1".graceRestored == false;
     expect BillingAccount "A1".cycleFees == 3000;
     expect BillingAccount "A1".lastLateCycle == 3;
+    expect BillingAccount "A1".feeCount == 1;
 }
 
 test "A credit date after the due date excludes that receipt from the grace and late-fee decision" scenario settleDueDate {
@@ -661,6 +662,7 @@ test "A returned payment fee is capped by the minimum payment due before the ret
     expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 2500;
     expect transfer CardLine "A1".available -> CardLine "A1".used : 2500;
     expect BillingAccount "A1".lastReturnedCycle == 4;
+    expect BillingAccount "A1".feeCount == 1;
 }
 
 test "Two penalty fees for the same event are rejected" scenario assessFee {

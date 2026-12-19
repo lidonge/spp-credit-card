@@ -44,6 +44,9 @@ tables entities {
         index byFile(ClearingRecord.fileId, ClearingRecord.networkId);
         index byOriginal(ClearingRecord.networkId, ClearingRecord.originalRef);
     }
+    table TRANSACTION_REVERSAL(TransactionReversal) {
+        primarykey(TransactionReversal.txnId);
+    }
     table CARD_TRANSACTION(CardTransaction) {
         primarykey(CardTransaction.txnId);
         index byAccount(CardTransaction.accountId);

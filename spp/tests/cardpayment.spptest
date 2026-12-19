@@ -260,6 +260,7 @@ test "A returned payment reverses the transfers and hands back the minimum due" 
     expect PaymentClearing "MAIN".position == 0;
     expect CardLine "A1".available == 100000;
     expect PaymentAccount "A1".paidOnStatement == 0;
+    expect PaymentReturn "O1".returnedOn == "2026-06-20";
 }
 
 test "A payment can be returned only once" scenario reversePayment {
@@ -303,6 +304,7 @@ test "A refund on request pays back the amount asked for" scenario refundCreditB
     expect transfer PaymentClearing "MAIN".position -> CardBalance "A1".creditBalance : 1000;
     expect CardBalance "A1".creditBalance == -1500;
     expect PaymentAccount "A1".holdingCredit == true;
+    expect PaymentAccount "A1".refundCount == 1;
 }
 
 test "A refund above the credit balance is rejected" scenario refundCreditBalance {
