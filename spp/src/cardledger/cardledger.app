@@ -9,7 +9,6 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind updatePendingAuthorization to cardauth.updatePendingAuthorization;
 bind findReplayPayments to cardpayment.findReplayPayments;
 bind replayAllocations to cardpayment.replayAllocations;
 bind storeReplayPayments to cardpayment.storeReplayPayments;
@@ -52,6 +51,7 @@ tables entities {
     }
     table CARD_TRANSACTION(CardTransaction) {
         primarykey(CardTransaction.txnId);
+        unique index byHold(CardTransaction.holdKey);
         index byAccount(CardTransaction.accountId);
     }
     table CARD_BALANCE(CardBalance) {
@@ -70,8 +70,9 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query pendingAuthorization using mybatis "mappers/cardledger.xml#postingHold" readPostingHold;
         query clearingRecords using mybatis "mappers/cardclearing.xml#reversalHistory" findReversalHistory;
-        repository cardTransactionArray where (accountId == cardTransaction.accountId) using records findTransactionsOfAccount;
+        query cardTransactionArray using mybatis "mappers/cardledger.xml#transactions" findTransactionsOfAccount;
         repository transactionTypeArray using records findAllTransactionTypes;
         query clearingCapture using mybatis "mappers/cardledger.xml#clearingCapture" readClearingCapture;
         query clearingMatching using mybatis "mappers/cardledger.xml#clearingMatching" readClearingMatching;

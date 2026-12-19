@@ -30,7 +30,7 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | changeCreditLimit | lowerToLimit / raiseToLimit | AccountChange | CardAccount | credit and cash limit are account master data; `lastLimitDecreaseOn` / `limitBeforeDecrease` feed the 1026.9(c)(2)(vi) notice rule and the reduction-only over-limit fee check |
 | changeAccountStatus | closeLine (close only) | AccountChange | CardAccount | status: authorization refuses frozen and closed accounts (departures D1) |
 | authorize | placeHold | PendingAuthorization | - | |
-| expireHold | releaseHold | - (the hold row is the record) | PendingAuthorization.holdStatus | the expiry scan reads OPEN holds; deferred, see open items |
+| expireHold | releaseHold | CardTransaction (expiry) | - | same authorization key as a live posting |
 | recoverStandInHold | placeHold | PendingAuthorization | - | |
 | waiveFee | refundFee | FeeWaiver | - | waiver leaves the opening allowance consumed |
 | closeCycle | postInterest, billBuckets | Statement | BillingAccount | cycle roll: cycleNo and lastStatementOn are needed; the copied statement fields are open item 6 |
@@ -49,10 +49,10 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | closeNetworkCase | settleNetworkLoss | NetworkClosure | NetworkCase | same |
 | bookCardEvent | postJournal | GlJournal | - | |
 | reverseCardEvent | postJournal | GlJournal (+ GlReversal) | - | |
-| ingestPresentment | bookPosting / bookMerchantCredit / bookReversal, bookPostingFees | ClearingRecord (+ CardTransaction) | PaymentAccount, PendingAuthorization, replay Payment rows and CardTransaction (reversal) | no billing lock, see items 1, 3, 4 |
-| postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount, PendingAuthorization | open items 1, 4 |
+| ingestPresentment | bookPosting / bookMerchantCredit / bookReversal, bookPostingFees | ClearingRecord (+ CardTransaction) | PaymentAccount, replay Payment rows and CardTransaction (reversal) | no billing lock, see items 1, 3 |
+| postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount | open item 1 |
 | postMerchantCredit | bookMerchantCredit | CardTransaction | PaymentAccount | 1026.11(c) credit-balance clock (`holdingCredit`, `creditSince`), open item 1 |
-| reverseTransaction | bookReversal, unbookFunding | TransactionReversal | replay Payment rows, PaymentAccount, PendingAuthorization, CardTransaction.status | 1026.53 reallocation record, original status read by checkReversible; open items 1, 3, 4 |
+| reverseTransaction | bookReversal, unbookFunding | TransactionReversal | replay Payment rows, PaymentAccount, CardTransaction.status | 1026.53 reallocation record, original status read by checkReversible; open items 1, 3 |
 | applyPayment | receivePayment | Payment | PaymentAccount | paid-on-statement (due date run), receipt sequence (replay order), 1026.11(c) clock; open item 3 |
 | reversePayment | returnPayment | PaymentReturn | Payment.returned, PaymentAccount | same |
 | refundCreditBalance | payOutCredit | CreditRefund | PaymentAccount | 1026.11(c) clock reset (`holdingCredit`) |
@@ -75,6 +75,15 @@ each charge once and resets to the open cycle on a new year. Waivers calculate t
 the refund and year-to-date fees before transferring the refund. The last penalty and annual cycles
 come from FeeCharge, whose next number is guarded by its primary key.
 
+### Authorization holds (item 4)
+
+The authorization records the original decision. A matched posting or an expiry takes the same
+unique `A:` key for that authorization in CardTransaction. An unmatched, rejected or reversed
+posting uses its own `T:` transaction key. Reversal therefore frees the match for reuse. The
+`EXPIRY:` transaction namespace identifies releases, excluded from purchase browsing and totals.
+The authorization view, cash-limit check, posting lookup and due scan join the current journal
+entry. Fraud flagging is independent of the reservation.
+
 ## Open items
 
 1. `PaymentAccount.allocationRevision` (postings). It is never read, but its write is what orders a posting against a
@@ -89,9 +98,6 @@ come from FeeCharge, whose next number is guarded by its primary key.
    does not help because the posting and the receipt write different journals. Kept; SDK gap G1 below.
 3. Payment-side copies on PaymentAccount (`paidOnStatement`, `paidAfterDue`) and the rewrite of later Payment rows on
    reversal (`storeReplayPayments`). Depend on item 1.
-4. `PendingAuthorization.holdStatus` MATCHED/OPEN on postings and reversals, and EXPIRED in expireHold: could be
-   derived from the CardTransaction that names the hold, with a unique index as the guard. The expiry scan and the
-   BIAN facade read the status, so they need a query first.
 5. Dispute, collections and claim states (DisputeState, NetworkCase status, IssuerClaim.pending, DelinquencyState
    recovery totals, CollectionPlan DEFAULTED): derivable from the outcome / closure / finding / recovery / charge-off
    records, but read by the 1026.13 deadlines, ageing and the BIAN facade.

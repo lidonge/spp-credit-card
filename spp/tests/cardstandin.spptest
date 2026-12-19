@@ -147,7 +147,9 @@ test "Recovery honors an outage approval once even if open to buy has fallen" sc
     expect PendingAuthorization "S1".authorizedOn == "2026-12-12";
     expect PendingAuthorization "S1".expiresOn == "2026-12-28";
     expect PendingAuthorization "S1".outcome == APPROVED;
-    expect PendingAuthorization "S1".holdStatus == OPEN;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "S1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == OPEN;
     expect PendingAuthorization "S1".heldAmount == 600;
     expect CardLine "A1".held == 600;
     expect CardLine "A1".available == -500;

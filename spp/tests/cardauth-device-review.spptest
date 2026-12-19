@@ -4,11 +4,11 @@ application cardplatform;
 fixture authorizationsForReview {
     given PendingAuthorization "AU1" {
         authId = "AU1"; accountId = "A1"; authorizedOn = "2026-07-01";
-        outcome = APPROVED; reason = NONE; holdStatus = OPEN; heldAmount = 2000
+        outcome = APPROVED; reason = NONE; heldAmount = 2000
     };
     given PendingAuthorization "AU2" {
         authId = "AU2"; accountId = "A2"; authorizedOn = "2026-07-01";
-        outcome = DECLINED; reason = CARD_EXPIRED; holdStatus = DECLINED
+        outcome = DECLINED; reason = CARD_EXPIRED;
     };
 }
 
@@ -81,7 +81,9 @@ test "Completing a review stores the result and evidence alongside the original 
     expect reply.deviceReview.reviewReference == "EVID1";
     expect reply.deviceReview.reviewedOn == "2026-07-03";
     expect PendingAuthorization "AU1".outcome == APPROVED;
-    expect PendingAuthorization "AU1".holdStatus == OPEN;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AU1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == OPEN;
     expect PendingAuthorization "AU1".heldAmount == 2000;
     request {
         deviceCheckSelection = { authId = "AU1"; deviceCheckId = "DC1" };

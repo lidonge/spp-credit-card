@@ -9,6 +9,7 @@ header responseContext {
     String status(Default = "OK");
 }
 
+bind journalExpiry to cardledger.insertCardTransaction;
 bind placeHold to cardaccount.placeHold;
 bind releaseHold to cardaccount.releaseHold;
 
@@ -28,14 +29,15 @@ tables entities {
     table PENDING_AUTHORIZATION(PendingAuthorization) {
         primarykey(PendingAuthorization.authId);
         index byAccount(PendingAuthorization.accountId);
-        index byDue(PendingAuthorization.holdStatus, PendingAuthorization.expiresOn);
+        index byDue(PendingAuthorization.expiresOn);
     }
 }
 
 scope {
     local(in requestContext, out responseContext) {
         query deviceReview using mybatis "mappers/cardauth.xml#deviceReview" readDeviceReview;
-        repository pendingAuthorizationArray where (accountId == pendingAuthorization.accountId) using records findHoldsOfAccount;
-        repository pendingAuthorizationArray where (holdStatus == expiryRun.dueStatus and expiresOn <= expiryRun.today) using records findDueHolds;
+        query holdDisposition using mybatis "mappers/cardauth.xml#disposition" readDisposition;
+        query pendingAuthorizations using mybatis "mappers/cardauth.xml#byAccount" findHoldsOfAccount;
+        query pendingAuthorizations using mybatis "mappers/cardauth.xml#due" findDueHolds;
     }
 }

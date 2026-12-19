@@ -296,8 +296,7 @@ test "A purchase matched to a hold settles the hold and releases the rest" scena
     use positions;
     use goodCard;
     fake cardaccount.findCardLine returns { accountId = "A1"; available = 2500; held = 2500; used = 0 }
-    fake cardauth.findPendingAuthorization returns { authId = "AU1"; accountId = "A1"; heldAmount = 2500; holdStatus = OPEN }
-    fake cardauth.updatePendingAuthorization returns {}
+    given PendingAuthorization "AU1" { outcome = APPROVED; authId = "AU1"; accountId = "A1"; heldAmount = 2500; }
     given CardLine "A1" { accountId = "A1"; available = 2500; held = 2500 }
     request {
         cardTransaction = { txnId = "T7"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5411"; amount = 2000; postedOn = "2026-12-02"; authId = "AU1" };
@@ -351,7 +350,7 @@ test "The matched reversal restores every original hold and line leg" scenario r
     use positions;
     use goodCard;
     given CardLine "A1" { accountId = "A1"; available = 2500; held = 2500 }
-    given PendingAuthorization "AU1" { authId = "AU1"; accountId = "A1"; heldAmount = 2500; holdStatus = OPEN }
+    given PendingAuthorization "AU1" { outcome = APPROVED; authId = "AU1"; accountId = "A1"; heldAmount = 2500; }
     request postTransaction {
         cardTransaction = { txnId = "MATCHED"; accountId = "A1"; cardNumber = "4111110000000013";
             amount = 2000; postedOn = "2026-12-02"; authId = "AU1" };
@@ -361,7 +360,9 @@ test "The matched reversal restores every original hold and line leg" scenario r
     request { cardTransaction = { txnId = "MATCHED" } }
     expect accepted;
     expect transfer CardBalance "A1".cyclePurchase -> NetworkSettlement "NET1".position : 2000;
-    expect PendingAuthorization "AU1".holdStatus == OPEN;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AU1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == OPEN;
     expect CardLine "A1".held == 2500;
     expect CardLine "A1".used == 0;
     expect CardLine "A1".available == 2500;

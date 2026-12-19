@@ -69,10 +69,11 @@ test "A cash advance above the cash limit is declined" scenario authorize {
 // non-cash hold and a matched cash hold do not count. A cash advance of 300 reaches the limit, one more unit exceeds it.
 test "The cash sub-limit counts unpaid cash advances and open cash holds" scenario authorize {
     use activeAccount;
-    given PendingAuthorization "H1" { authId = "H1"; accountId = "A1"; cash = true; holdStatus = OPEN; heldAmount = 400; amount = 400 };
-    given PendingAuthorization "H2" { authId = "H2"; accountId = "A1"; cash = false; holdStatus = OPEN; heldAmount = 3000; amount = 3000 };
-    given PendingAuthorization "H3" { authId = "H3"; accountId = "A1"; cash = true; holdStatus = MATCHED; heldAmount = 500; amount = 500 };
-    given PendingAuthorization "H4" { authId = "H4"; accountId = "A2"; cash = true; holdStatus = OPEN; heldAmount = 900; amount = 900 };
+    given PendingAuthorization "H1" { outcome = APPROVED; authId = "H1"; accountId = "A1"; cash = true; heldAmount = 400; amount = 400 };
+    given PendingAuthorization "H2" { outcome = APPROVED; authId = "H2"; accountId = "A1"; cash = false; heldAmount = 3000; amount = 3000 };
+    given PendingAuthorization "H3" { outcome = APPROVED; authId = "H3"; accountId = "A1"; cash = true; heldAmount = 500; amount = 500 };
+    given CardTransaction "OLD" { txnId = "OLD"; accountId = "A1"; authId = "H3"; holdKey = "A:H3"; status = POSTED };
+    given PendingAuthorization "H4" { outcome = APPROVED; authId = "H4"; accountId = "A2"; cash = true; heldAmount = 900; amount = 900 };
     given CardBalance "A1" { accountId = "A1"; cycleCash = 200; billedCash = 100 };
     fake cardledger.findCardBalance returns { accountId = "A1"; cycleCash = 200; billedCash = 100 }
     request {

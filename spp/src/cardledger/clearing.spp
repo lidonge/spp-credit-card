@@ -70,7 +70,6 @@ Enum StandInOutcome {
 }
 
 take ClearingRecord as Card { mapsame; }
-take ClearingRecord as PendingAuthorization { mapsame; }
 take ClearingRecord as StandInDecision { mapsame; }
 take ClearingRecord as NetworkClearing { mapsame; }
 take ClearingRecord as NetworkSettlement { mapsame; }
@@ -211,7 +210,7 @@ atomic check checkStandInHoldRecovered(Card, StandInDecision) {
 Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
         PostingRequest, CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan,
         BillingAccount, PaymentAccount, ReplayBalance, Payment[], ReversalMoves, StandInDecision,
-        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits, FeeAllowance) {
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits, FeeAllowance, HoldLookup) {
     checkRecordInput;
     findClearingRecord(clearingRecord);
     checkRecordAbsent;
@@ -219,7 +218,8 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
     identify(networkClearing);
     findCard by clearingRecord;
     if (clearingRecord.authId != BLANK) {
-        findPendingAuthorization by clearingRecord;
+        clearingHoldKey;
+        readPostingHold;
         if (clearingRecord.recordType == RecordType.PRESENTMENT && card && !pendingAuthorization) {
             findStandInDecision by clearingRecord;
             checkStandInHoldRecovered;
@@ -258,9 +258,9 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
         if (postingRequest.kind == PostingKind.REVERSE) {
             planReversal;
             if (postingPlan.matched) {
-                findPendingAuthorization by cardTransaction;
+                postingHoldKey;
+                readPostingHold;
                 checkMatchedHold;
-                markHoldOpen;
             }
             findReplayPayments;
             replayAllocations;
@@ -280,9 +280,6 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
             stampPosting;
             if (paymentAccount) {
                 touchAllocationOrder;
-            }
-            if (postingPlan.matched) {
-                markHoldMatched;
             }
         }
     }
@@ -329,9 +326,6 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
         if (postingRequest.kind != PostingKind.NONE) {
             if (paymentAccount) {
                 updatePaymentAccount;
-            }
-            if (postingPlan.matched) {
-                updatePendingAuthorization;
             }
             if (postingRequest.kind == PostingKind.REVERSE) {
                 if (payments.length > 0) {

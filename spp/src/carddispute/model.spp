@@ -58,7 +58,7 @@ Role CardLine;
 Role InterestIncome;
 Role FeeIncome;
 
-Enum TxnStatus { POSTED, REVERSED, REJECTED }
+Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED }
 Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
 
 Reference CardTransaction from cardledger.CardTransaction {
@@ -492,7 +492,7 @@ const int CLAIM_DISTANCE_MILES = 100;
 
 Enum ClaimDecision { UPHELD, DENIED }
 Enum ClaimException { NONE, ISSUER_INVOLVEMENT, ISSUER_MAIL_SOLICITATION }
-Enum TxnKind { PURCHASE, MERCHANT_CREDIT }
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY }
 
 Entity IssuerClaim {
     business("Purchase for which the cardholder asserted a claim or defense") String txnId;

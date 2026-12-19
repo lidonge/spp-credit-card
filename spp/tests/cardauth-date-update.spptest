@@ -1,4 +1,3 @@
-// Blocked by the Basic SDK Date-update defect, see docs/sdk-notes.md. Rename to .spptest to run.
 domain cardauth;
 application cardplatform;
 
@@ -31,7 +30,30 @@ test "A hold that is not yet due cannot be expired" scenario expireHold {
 
 test "A due hold is released back to open to buy" scenario expireHold {
     use heldAuthorization;
+    fake cardledger.insertCardTransaction returns {}
     fake cardaccount.releaseHold returns { transfers = [{ from = "cardLine.held"; to = "cardLine.available"; amount = 2500 }] }
     request { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-08" } }
     expect accepted;
+}
+
+test "Expiry consumes the open authorization once and drops it from the due scan" scenario expireHold {
+    use heldAuthorization;
+    request listDueHolds { expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    expect reply.pendingAuthorizations.size == 1;
+    expect reply.pendingAuthorizations[0].authId == "AU1";
+    fake cardaccount.releaseHold returns { transfers = [{ from = "cardLine.held"; to = "cardLine.available"; amount = 2500 }] }
+    request { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    request cardledger.viewTransaction { cardTransaction = { txnId = "EXPIRY:AU1" } }
+    expect accepted;
+    expect reply.cardTransaction.status == EXPIRED;
+    request viewAuthorization { pendingAuthorization = { authId = "AU1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == EXPIRED;
+    request listDueHolds { expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    expect reply.pendingAuthorizations.size == 0;
+    request { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-08" } }
+    expect rejected HOLD_NOT_OPEN;
 }

@@ -72,11 +72,31 @@ Entity PendingAuthorization {
     DeclineReason reason;
     business("Response code returned to the switch: 00 approved, 05 declined") String responseCode;
     business("Amount reserved on the credit line, zero for a decline") long heldAmount;
-    HoldStatus holdStatus;
     Date expiresOn;
     business("Set when the cardholder or an analyst reports the authorization as fraudulent") boolean fraud;
     business("Authorization approved by the switch during host unavailability") boolean standIn;
 }
+
+// An expiry and a purchase claim the same unique authorization in the transaction journal.
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY }
+Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED }
+Reference CardTransaction from cardledger.CardTransaction {
+    business("Transaction identifier of the expiry") String txnId;
+    business("Authorization released") String authId;
+    business("Account released") String accountId;
+    String holdKey;
+    TxnKind kind;
+    TxnStatus status;
+    Date postedOn;
+    long amount;
+}
+atomic update journalExpiry(CardTransaction);
+
+Role HoldDisposition { HoldStatus holdStatus; }
+Role HoldDetail short holdDetail, pendingAuthorizations;
+take PendingAuthorization as HoldDetail { takeall; HoldStatus holdStatus; }
+
+atomic query readDisposition(PendingAuthorization, HoldDisposition);
 
 Entity OverLimitConsent {
     business("Account for which its holder provided a consent instruction") String accountId;
@@ -97,7 +117,6 @@ take CardAccount as OverLimitConsent { mapsame; }
 
 Contract ExpiryRun {
     business("Business date of the purge run") Date today;
-    business("Hold status the run looks for, always OPEN") HoldStatus dueStatus;
 }
 
 Contract FraudResult {
@@ -170,7 +189,7 @@ atomic calculate recordConsent(CardAccount, OverLimitConsent, ConsentInstruction
 
 // The cash sub-limit is cumulative: unpaid cash advances (open and billed cash buckets) plus the open cash holds plus
 // this request must stay within it.
-atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverLimitConsent, CardBalance, PendingAuthorization[]) {
+atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverLimitConsent, CardBalance, HoldDetail[]) {
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         if (cardAccount.status == AccountStatus.CLOSED) {
             pendingAuthorization.reason = DeclineReason.ACCOUNT_CLOSED;
@@ -182,7 +201,7 @@ atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverL
             pendingAuthorization.reason = DeclineReason.INSUFFICIENT_FUNDS;
         } else if (pendingAuthorization.cash) {
             long cashUsed = cardBalance.cycleCash + cardBalance.billedCash;
-            for (PendingAuthorization other : pendingAuthorizations) {
+            for (HoldDetail other : pendingAuthorizations) {
                 if (other.cash && other.holdStatus == HoldStatus.OPEN) {
                     cashUsed += other.heldAmount;
                 }
@@ -194,33 +213,41 @@ atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverL
     }
 }
 
-atomic calculate decideAuthorization(PendingAuthorization, HoldPolicy, LineMove) {
+atomic calculate decideAuthorization(PendingAuthorization, HoldPolicy, LineMove, HoldDisposition) {
     lineMove.amount = 0;
     pendingAuthorization.standIn = false;
     pendingAuthorization.heldAmount = 0;
     if (pendingAuthorization.reason == DeclineReason.NONE) {
         pendingAuthorization.outcome = AuthOutcome.APPROVED;
         pendingAuthorization.responseCode = APPROVED_RESPONSE_CODE;
-        pendingAuthorization.holdStatus = HoldStatus.OPEN;
+        holdDisposition.holdStatus = HoldStatus.OPEN;
         pendingAuthorization.heldAmount = pendingAuthorization.amount;
         pendingAuthorization.expiresOn = pendingAuthorization.authorizedOn + holdPolicy.holdDays days;
         lineMove.amount = pendingAuthorization.amount;
     } else {
         pendingAuthorization.outcome = AuthOutcome.DECLINED;
         pendingAuthorization.responseCode = DECLINED_RESPONSE_CODE;
-        pendingAuthorization.holdStatus = HoldStatus.DECLINED;
+        holdDisposition.holdStatus = HoldStatus.DECLINED;
         pendingAuthorization.expiresOn = pendingAuthorization.authorizedOn;
     }
 }
 
-atomic check checkHoldDue(PendingAuthorization, ExpiryRun) {
-    require(pendingAuthorization.holdStatus == HoldStatus.OPEN, RejectionCode.HOLD_NOT_OPEN);
+atomic check checkHoldDue(PendingAuthorization, ExpiryRun, HoldDisposition) {
+    require(holdDisposition.holdStatus == HoldStatus.OPEN, RejectionCode.HOLD_NOT_OPEN);
     require(pendingAuthorization.expiresOn <= expiryRun.today, RejectionCode.HOLD_NOT_DUE);
 }
 
-atomic calculate prepareHoldExpiry(PendingAuthorization, LineMove) {
+atomic calculate prepareHoldExpiry(PendingAuthorization, LineMove, HoldDisposition, CardTransaction, ExpiryRun) {
     lineMove.amount = pendingAuthorization.heldAmount;
-    pendingAuthorization.holdStatus = HoldStatus.EXPIRED;
+    holdDisposition.holdStatus = HoldStatus.EXPIRED;
+    cardTransaction.txnId = "EXPIRY:" + pendingAuthorization.authId;
+    cardTransaction.authId = pendingAuthorization.authId;
+    cardTransaction.holdKey = "A:" + pendingAuthorization.authId;
+    cardTransaction.accountId = pendingAuthorization.accountId;
+    cardTransaction.kind = TxnKind.HOLD_EXPIRY;
+    cardTransaction.status = TxnStatus.EXPIRED;
+    cardTransaction.postedOn = expiryRun.today;
+    cardTransaction.amount = pendingAuthorization.heldAmount;
 }
 
 atomic calculate toggleFraud(PendingAuthorization, FraudResult) {
@@ -232,13 +259,9 @@ atomic calculate toggleFraud(PendingAuthorization, FraudResult) {
     }
 }
 
-atomic calculate prepareDueRun(ExpiryRun) {
-    expiryRun.dueStatus = HoldStatus.OPEN;
-}
+atomic query findHoldsOfAccount(PendingAuthorization, HoldDetail[]);
 
-atomic query findHoldsOfAccount(PendingAuthorization, PendingAuthorization[]);
-
-atomic query findDueHolds(ExpiryRun, PendingAuthorization[]);
+atomic query findDueHolds(ExpiryRun, HoldDetail[]);
 
 Scenario setOverLimitConsent(CardAccount, OverLimitConsent, ConsentInstruction) {
     findCardAccount;
@@ -255,7 +278,7 @@ Scenario setOverLimitConsent(CardAccount, OverLimitConsent, ConsentInstruction) 
 }
 
 Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy, LineMove, OverLimitConsent, CardBalance,
-        PendingAuthorization[]) {
+        HoldDetail[], HoldDisposition) {
     checkAuthorizationRequest;
     findPendingAuthorization(pendingAuthorization);
     checkAuthorizationAbsent;
@@ -276,13 +299,13 @@ Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy
     decideAuthorization;
     if (pendingAuthorization.outcome == AuthOutcome.APPROVED && pendingAuthorization.amount > cardLine.available) {
         transaction {
-            insertPendingAuthorization(pendingAuthorization);
             placeHold bounds { cardLine.available: [null, null]; };
+            insertPendingAuthorization(pendingAuthorization);
         }
     } else if (pendingAuthorization.outcome == AuthOutcome.APPROVED) {
         transaction {
-            insertPendingAuthorization(pendingAuthorization);
             placeHold bounds { cardLine.available: [0, null]; };
+            insertPendingAuthorization(pendingAuthorization);
         }
     } else {
         transaction {
@@ -291,9 +314,10 @@ Scenario authorize(PendingAuthorization, Card, CardAccount, CardLine, HoldPolicy
     }
 }
 
-Scenario expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, ExpiryRun) {
+Scenario expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, ExpiryRun, HoldDisposition, CardTransaction) {
     findPendingAuthorization;
     identify(pendingAuthorization);
+    readDisposition;
     checkHoldDue;
     findCardAccount;
     linkLine;
@@ -301,15 +325,14 @@ Scenario expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, Expir
     identify(cardAccount);
     prepareHoldExpiry;
     transaction {
-        updatePendingAuthorization;
         releaseHold bounds {
             cardLine.held: [0, null];
         };
+        journalExpiry;
     }
 }
 
-readonly Scenario listDueHolds(ExpiryRun, PendingAuthorization[]) {
-    prepareDueRun;
+readonly Scenario listDueHolds(ExpiryRun, HoldDetail[]) {
     findDueHolds;
 }
 
@@ -322,11 +345,12 @@ Scenario flagFraud(PendingAuthorization, FraudResult) {
     }
 }
 
-readonly Scenario listPendingAuthorizations(PendingAuthorization, PendingAuthorization[]) {
+readonly Scenario listPendingAuthorizations(PendingAuthorization, HoldDetail[]) {
     findHoldsOfAccount;
 }
 
-readonly Scenario viewAuthorization(PendingAuthorization) {
+readonly Scenario viewAuthorization(PendingAuthorization, HoldDisposition) {
     findPendingAuthorization;
     identify(pendingAuthorization);
+    readDisposition;
 }

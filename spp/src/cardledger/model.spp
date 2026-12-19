@@ -2,9 +2,9 @@ domain cardledger;
 
 Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
 Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
-Enum TxnKind { PURCHASE, MERCHANT_CREDIT }
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY }
 Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
-Enum TxnStatus { POSTED, REVERSED, REJECTED }
+Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED }
 Enum VerificationOutcome { VERIFIED, MISSING_CARD, MISSING_ACCOUNT }
 
 // Origin of a posting the network has already cleared: the issuer owes
@@ -62,7 +62,7 @@ Reference Card from carddevice.Card {
     Date expiresOn;
 }
 
-Reference PendingAuthorization from cardauth.PendingAuthorization {
+Role PendingAuthorization {
     business("Authorization identifier assigned by the switch") String authId;
     business("Account the authorization was requested against") String accountId;
     long heldAmount;
@@ -70,6 +70,7 @@ Reference PendingAuthorization from cardauth.PendingAuthorization {
 }
 
 Entity CardTransaction {
+    business("A: plus the authorization for a live match or expiry, otherwise T: plus this transaction") String holdKey;
     business("Cash and foreign fees charged at posting, after the cap") long postingFee;
     business("Transaction identifier, 16 characters") String txnId;
     business("Account the transaction is posted to") String accountId;
@@ -197,7 +198,6 @@ take CardTransaction as CardAccount { mapsame; }
 take CardTransaction as CardBalance { mapsame; }
 take CardTransaction as Card { mapsame; }
 take CardTransaction as NetworkSettlement { mapsame; }
-take CardTransaction as PendingAuthorization { mapsame; }
 take CardTransaction as BillingAccount { mapsame; }
 take CardTransaction as PaymentAccount { mapsame; }
 
@@ -278,7 +278,10 @@ Contract VerificationResult {
     VerificationOutcome outcome;
 }
 
-atomic update updatePendingAuthorization(PendingAuthorization);
+Role HoldLookup { business("Authorization to look up") String authId; }
+atomic calculate postingHoldKey(CardTransaction, HoldLookup) { holdLookup.authId = cardTransaction.authId; }
+atomic calculate clearingHoldKey(ClearingRecord, HoldLookup) { holdLookup.authId = clearingRecord.authId; }
+atomic query readPostingHold(HoldLookup, PendingAuthorization);
 
 atomic check checkPostingInput(CardTransaction) {
     require(cardTransaction.txnId != BLANK, RejectionCode.TXN_ID_REQUIRED);
@@ -358,6 +361,7 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
         cardTransaction.status = TxnStatus.REJECTED;
         postingPlan.matched = false;
     }
+    cardTransaction.holdKey = postingPlan.matched ? "A:" + cardTransaction.authId : "T:" + cardTransaction.txnId;
 }
 
 // A balance transfer is funded by the balance-transfer payout, an operator entry by the manual-entry suspense; every
@@ -371,14 +375,6 @@ atomic calculate selectFunding(CardTransaction, PostingFunding, PostingPlan) {
     }
     postingPlan.funded = postingFunding.fundingId != BLANK;
     postingPlan.viaNetwork = postingPlan.funded ? 0 : cardTransaction.amount;
-}
-
-atomic calculate markHoldMatched(PendingAuthorization) {
-    pendingAuthorization.holdStatus = HoldStatus.MATCHED;
-}
-
-atomic calculate markHoldOpen(PendingAuthorization) {
-    pendingAuthorization.holdStatus = HoldStatus.OPEN;
 }
 
 atomic check checkReversible(CardTransaction) {
@@ -427,6 +423,7 @@ atomic calculate planReversal(CardTransaction, BillingAccount, PostingPlan, Repl
     replayBalance.deltaCycleTransfer = cardTransaction.segment == BalanceSegment.BALANCE_TRANSFER ? -cardTransaction.amount : 0;
     replayBalance.deltaCyclePromo = cardTransaction.segment == BalanceSegment.PROMOTIONAL ? -cardTransaction.amount : 0;
     cardTransaction.status = TxnStatus.REVERSED;
+    cardTransaction.holdKey = "T:" + cardTransaction.txnId;
     postingPlan.cyclePrincipal = postingPlan.funded ? cardTransaction.amount : 0;
     splitPostingBuckets;
 }
@@ -511,6 +508,8 @@ atomic calculate recordCreditSurplus(CardTransaction, PaymentAccount, PostingPla
 atomic calculate prepareMerchantCredit(CardTransaction, CardBalance, NetworkSettlement, PostingPlan) {
     postingPlan.matched = false;
     cardTransaction.kind = TxnKind.MERCHANT_CREDIT;
+    cardTransaction.postingFee = 0;
+    cardTransaction.holdKey = "T:" + cardTransaction.txnId;
     cardTransaction.status = TxnStatus.POSTED;
     cardTransaction.reason = RejectReason.NONE;
     cardTransaction.fromHold = 0;
@@ -726,7 +725,7 @@ atomic query findAllTransactionTypes(TransactionType[]);
 
 Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalance, NetworkSettlement,
         PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, PostingFunding, NetworkClearing,
-        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits, FeeAllowance) {
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits, FeeAllowance, HoldLookup) {
     checkPostingInput;
     findCardTransaction;
     checkTransactionAbsent;
@@ -742,7 +741,8 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     findNetworkSettlement;
     identify(networkSettlement);
     if (cardTransaction.authId != BLANK) {
-        findPendingAuthorization by cardTransaction;
+        postingHoldKey;
+        readPostingHold;
     }
     findBillingAccount by cardTransaction;
     findPaymentAccount by cardTransaction;
@@ -761,9 +761,6 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     if (cardTransaction.status == TxnStatus.POSTED) {
         if (paymentAccount) {
             touchAllocationOrder;
-        }
-        if (postingPlan.matched) {
-            markHoldMatched;
         }
     }
     if (cardTransaction.status == TxnStatus.POSTED) {
@@ -808,9 +805,6 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
         if (cardTransaction.status == TxnStatus.POSTED) {
             if (paymentAccount) {
                 updatePaymentAccount;
-            }
-            if (postingPlan.matched) {
-                updatePendingAuthorization;
             }
             if (postingPlan.floorLifted) {
                 bookPosting bounds {
@@ -879,7 +873,7 @@ Scenario postMerchantCredit(CardTransaction, CardAccount, CardLine, CardBalance,
 
 Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement,
         PendingAuthorization, PostingPlan, BillingAccount, PaymentAccount, ReplayBalance, Payment[], PostingFunding, ReversalMoves, NetworkClearing,
-        TransactionReversal) {
+        TransactionReversal, HoldLookup) {
     findCardTransaction;
     identify(cardTransaction);
     checkReversible;
@@ -907,9 +901,9 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
     }
     planReversal;
     if (postingPlan.matched) {
-        findPendingAuthorization by cardTransaction;
+        postingHoldKey;
+        readPostingHold;
         checkMatchedHold;
-        markHoldOpen;
     }
     findReplayPayments;
     replayAllocations;
@@ -925,9 +919,6 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
         }
         if (paymentAccount) {
             updatePaymentAccount;
-        }
-        if (postingPlan.matched) {
-            updatePendingAuthorization;
         }
         updateCardTransaction;
         bookReversal bounds {

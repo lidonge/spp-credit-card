@@ -23,7 +23,7 @@ fixture ledger {
 fixture network {
     use ledger;
     given CardLine "A1" { accountId = "A1"; available = 20000; held = 10000 };
-    given PendingAuthorization "AUTH1" { authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; holdStatus = OPEN };
+    given PendingAuthorization "AUTH1" { outcome = APPROVED; authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; };
 }
 
 test "A presentment that matches its open hold is posted against it" scenario cardledger.ingestPresentment {
@@ -38,7 +38,9 @@ test "A presentment that matches its open hold is posted against it" scenario ca
     expect reply.postingRequest.txnId == "CLEARING:4:VISAR1";
     expect CardTransaction "CLEARING:4:VISAR1".status == POSTED;
     expect CardLine "A1".held == 0;
-    expect PendingAuthorization "AUTH1".holdStatus == MATCHED;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AUTH1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == MATCHED;
     expect NetworkSettlement "VISA".position == -10000;
     request viewClearingTotals { networkClearing = { networkId = "VISA" } }
     expect reply.clearingTotals.cleared == 10000;
@@ -80,7 +82,8 @@ test "A presentment without an authorization is forced" scenario cardledger.inge
 test "An expired hold does not match" scenario cardledger.ingestPresentment {
     use ledger;
     given CardLine "A1" { accountId = "A1"; available = 30000 };
-    given PendingAuthorization "AUTH1" { authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; holdStatus = EXPIRED };
+    given PendingAuthorization "AUTH1" { outcome = APPROVED; authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; };
+    given CardTransaction "OLD" { txnId = "OLD"; accountId = "A1"; authId = "AUTH1"; holdKey = "A:AUTH1"; status = EXPIRED };
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; postedOn = "2026-12-02"; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
@@ -92,7 +95,7 @@ test "An expired hold does not match" scenario cardledger.ingestPresentment {
 test "A hold of another account does not match" scenario cardledger.ingestPresentment {
     use ledger;
     given CardLine "A1" { accountId = "A1"; available = 30000 };
-    given PendingAuthorization "AUTH1" { authId = "AUTH1"; accountId = "A9"; heldAmount = 10000; holdStatus = OPEN };
+    given PendingAuthorization "AUTH1" { outcome = APPROVED; authId = "AUTH1"; accountId = "A9"; heldAmount = 10000; };
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; postedOn = "2026-12-02"; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
@@ -564,7 +567,7 @@ test "A recovery sweep above the recovered cash or repeated is rejected" scenari
 test "A late hold bound failure rolls back the clearing record and permits retry" scenario cardledger.ingestPresentment {
     use ledger;
     given CardLine "A1" { accountId = "A1"; available = 20000; held = 0 };
-    given PendingAuthorization "AUTH1" { authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; holdStatus = OPEN };
+    given PendingAuthorization "AUTH1" { outcome = APPROVED; authId = "AUTH1"; accountId = "A1"; heldAmount = 10000; };
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "FAILED"; fileId = "F1"; recordType = PRESENTMENT;
             cardNumber = "4000"; authId = "AUTH1"; amount = 10000; postedOn = "2026-12-02" }
@@ -572,7 +575,9 @@ test "A late hold bound failure rolls back the clearing record and permits retry
     expect rejected QUANTUM_BOUND_REJECTED;
     expect NetworkSettlement "VISA".position == 0;
     expect CardBalance "A1".cyclePurchase == 0;
-    expect PendingAuthorization "AUTH1".holdStatus == OPEN;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AUTH1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == OPEN;
     request viewClearingTotals { networkClearing = { networkId = "VISA" } }
     expect reply.clearingTotals.cleared == 0;
     request reconcileNetwork { networkClearing = { networkId = "VISA" } }
@@ -635,7 +640,9 @@ test "A stand-in presentment waits for recovery and settles against the recovere
     expect CardTransaction "CLEARING:4:VISARECOVERED".fromHold == 1400;
     expect CardTransaction "CLEARING:4:VISARECOVERED".releasedHold == 100;
     expect CardTransaction "CLEARING:4:VISARECOVERED".fromAvailable == 0;
-    expect PendingAuthorization "STAND-IN".holdStatus == MATCHED;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "STAND-IN" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == MATCHED;
     expect CardLine "A1".held == 0;
     expect CardLine "A1".used == 1400;
     expect CardLine "A1".available == 600;
@@ -643,7 +650,9 @@ test "A stand-in presentment waits for recovery and settles against the recovere
         standInRecovery = { authId = "STAND-IN"; cardToken = "TOKEN"; cardNumber = "4000"; recoveredOn = "2026-12-02" }
     }
     expect accepted;
-    expect PendingAuthorization "STAND-IN".holdStatus == MATCHED;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "STAND-IN" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == MATCHED;
     expect CardLine "A1".held == 0;
 }
 
@@ -673,7 +682,9 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect CardBalance "A1".fees == 0;
     expect CardLine "A1".held == 10000;
     expect CardLine "A1".available == 20000;
-    expect PendingAuthorization "AUTH1".holdStatus == OPEN;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AUTH1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == OPEN;
     request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
     expect accepted;
     expect reply.feeSummary.cycleFees == 0;
@@ -693,7 +704,9 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect reply.postingRequest.kind == POST_MATCHED;
     expect reply.fxQuote.billingAmount == 11001;
     expect reply.fxQuote.foreignFee == 330;
-    expect PendingAuthorization "AUTH1".holdStatus == MATCHED;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AUTH1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == MATCHED;
     expect CardBalance "A1".cycleCash == 11001;
     expect CardBalance "A1".fees == 830;
     expect CardLine "A1".used == 11831;

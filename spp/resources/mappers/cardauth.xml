@@ -7,4 +7,32 @@
     where authId = #{deviceCheckSelection.authId}
       and deviceCheckId = #{deviceCheckSelection.deviceCheckId}
   </select>
+
+  <select id="disposition" resultType="result">
+    select case when outcome = 'DECLINED' then 'DECLINED'
+                when status = 'EXPIRED' then 'EXPIRED'
+                when status = 'POSTED' then 'MATCHED'
+                else 'OPEN' end as holdStatus
+    from PENDING_AUTHORIZATION a
+    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    where authId = #{pendingAuthorization.authId}
+  </select>
+
+  <select id="byAccount" resultType="result">
+    select a.*, case when outcome = 'DECLINED' then 'DECLINED'
+                when status = 'EXPIRED' then 'EXPIRED'
+                when status = 'POSTED' then 'MATCHED'
+                else 'OPEN' end as holdStatus
+    from PENDING_AUTHORIZATION a
+    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    where accountId = #{pendingAuthorization.accountId}
+  </select>
+
+  <select id="due" resultType="result">
+    select a.*, 'OPEN' as holdStatus
+    from PENDING_AUTHORIZATION a
+    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    where expiresOn &lt;= #{expiryRun.today} and outcome = 'APPROVED' and holdKey is null
+    order by expiresOn, authId
+  </select>
 </mapper>

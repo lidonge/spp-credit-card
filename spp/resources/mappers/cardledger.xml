@@ -28,4 +28,20 @@
       and recordRef = #{clearingItemSelection.recordRef}
   </select>
 
+
+  <select id="transactions" resultType="result">
+    select * from CARD_TRANSACTION
+    where accountId = #{cardTransaction.accountId} and (status is null or status &lt;&gt; 'EXPIRED')
+  </select>
+
+  <select id="postingHold" resultType="result">
+    select authId, accountId, heldAmount,
+           case when outcome = 'DECLINED' then 'DECLINED'
+                when status = 'EXPIRED' then 'EXPIRED'
+                when status = 'POSTED' then 'MATCHED'
+                else 'OPEN' end as holdStatus
+    from PENDING_AUTHORIZATION a
+    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    where authId = #{holdLookup.authId}
+  </select>
 </mapper>
