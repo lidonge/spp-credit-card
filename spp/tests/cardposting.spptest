@@ -325,3 +325,46 @@ test "A posting cannot swap in the limits of another regime than the account's" 
     expect accepted;
     expect BillingAccount "A1".cycleFees == 600;
 }
+
+// Payment watermark (A-576 audit, proposal 1): a posting records how many receipts the account had when it was booked
+// (receiptSequence). Its reversal replays only the receipts after that mark, the ones whose allocation saw the posting;
+// a receipt taken before the posting keeps its allocation.
+test "A reversal replays only the receipts after the posting's payment watermark" scenario reverseTransaction {
+    use fundedAccount;
+    request postTransaction {
+        cardTransaction = { txnId = "BUY"; accountId = "A1"; cardNumber = "CARD"; segment = PURCHASE; amount = 4000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect CardTransaction "BUY".paymentWatermark == 0;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "EARLY"; accountId = "A1"; amount = 3000; receivedOn = "2026-11-01" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "EARLY".receiptSequence == 1;
+    expect Payment "EARLY".toCyclePurchase == 3000;
+    request postTransaction {
+        cardTransaction = { txnId = "CASH"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 2000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect CardTransaction "CASH".paymentWatermark == 1;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "LATE"; accountId = "A1"; amount = 1000; receivedOn = "2026-11-01" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "LATE".receiptSequence == 2;
+    expect Payment "LATE".toCycleCash == 1000;
+    request { cardTransaction = { txnId = "CASH" } }
+    expect accepted;
+    expect CardTransaction "CASH".status == REVERSED;
+    expect TransactionReversal "CASH".amount == 2000;
+    expect Payment "EARLY".toCyclePurchase == 3000;
+    expect Payment "EARLY".toCycleCash == 0;
+    expect Payment "LATE".toCycleCash == 0;
+    expect Payment "LATE".toCyclePurchase == 1000;
+    expect CardBalance "A1".cyclePurchase == 0;
+    expect CardBalance "A1".cycleCash == 0;
+}
