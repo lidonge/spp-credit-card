@@ -51,7 +51,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
-        repository networkClearing where (networkId == networkClearing.networkId) using records for update lockNetworkClearing;
+        query clearingTotals using mybatis "mappers/cardclearing.xml#networkTotals" sumNetworkClearing;
         query fileTotals using mybatis "mappers/cardclearing.xml#clearingControl" sumClearingFile;
         query fileTotals using mybatis "mappers/cardclearing.xml#settlementControl" sumSettlementFile;
         query fileSummaries using mybatis "mappers/cardclearing.xml#fileSummary" summarizeFile;

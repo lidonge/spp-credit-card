@@ -14,8 +14,6 @@ bind findReplayPayments to cardpayment.findReplayPayments;
 bind replayAllocations to cardpayment.replayAllocations;
 bind storeReplayPayments to cardpayment.storeReplayPayments;
 bind updatePaymentAccount to cardpayment.updatePaymentAccount;
-bind lockNetworkClearing to cardclearing.lockNetworkClearing;
-bind updateNetworkClearing to cardclearing.updateNetworkClearing;
 bind checkFxQuote to cardbilling.checkFxQuote;
 bind convertBillingAmount to cardbilling.convertBillingAmount;
 bind checkConvertedAmount to cardbilling.checkConvertedAmount;

@@ -32,7 +32,6 @@ test "A presentment that matches its open hold is posted against it" scenario ca
         clearingRecord = { networkId = "VISA"; recordRef = "R1"; fileId = "F1"; recordType = PRESENTMENT; postedOn = "2026-12-02"; cardNumber = "4000"; authId = "AUTH1"; categoryCode = "5812"; merchantName = "Cafe"; amount = 10000; originalRef = "" }; reversalOf = { networkId = "VISA" }
     }
     expect accepted;
-    expect NetworkClearing "VISA".cleared == 10000;
     expect reply.postingRequest.kind == POST_MATCHED;
     expect reply.postingRequest.authId == "AUTH1";
     expect reply.postingRequest.accountId == "A1";
@@ -41,6 +40,8 @@ test "A presentment that matches its open hold is posted against it" scenario ca
     expect CardLine "A1".held == 0;
     expect PendingAuthorization "AUTH1".holdStatus == MATCHED;
     expect NetworkSettlement "VISA".position == -10000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 10000;
 }
 
 test "A presentment up to the tolerance above the hold still matches" scenario cardledger.ingestPresentment {
@@ -62,7 +63,8 @@ test "A presentment above the tolerance is forced without the hold" scenario car
     expect accepted;
     expect reply.postingRequest.kind == POST_FORCED;
     expect reply.postingRequest.authId == "";
-    expect NetworkClearing "VISA".cleared == 12001;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 12001;
 }
 
 test "A presentment without an authorization is forced" scenario cardledger.ingestPresentment {
@@ -96,7 +98,8 @@ test "A hold of another account does not match" scenario cardledger.ingestPresen
     }
     expect accepted;
     expect reply.postingRequest.kind == POST_FORCED;
-    expect NetworkClearing "VISA".cleared == 10000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 10000;
 }
 
 test "A record of an unknown card is rejected and moves nothing" scenario cardledger.ingestPresentment {
@@ -106,7 +109,8 @@ test "A record of an unknown card is rejected and moves nothing" scenario cardle
     }
     expect accepted;
     expect reply.postingRequest.kind == NONE;
-    expect NetworkClearing "VISA".cleared == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
 }
 
 test "A merchant credit is posted as a credit and reduces what is due" scenario cardledger.ingestPresentment {
@@ -120,9 +124,10 @@ test "A merchant credit is posted as a credit and reduces what is due" scenario 
     }
     expect accepted;
     expect reply.postingRequest.kind == POST_CREDIT;
-    expect NetworkClearing "VISA".cleared == 6000;
     expect NetworkSettlement "VISA".position == -6000;
     expect CardBalance "A1".cyclePurchase == 6000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 6000;
 }
 
 test "A reversal cancels a cleared presentment of the same amount" scenario cardledger.ingestPresentment {
@@ -139,7 +144,8 @@ test "A reversal cancels a cleared presentment of the same amount" scenario card
     expect reply.postingRequest.originalTxnId == "CLEARING:4:VISAR1";
     expect CardTransaction "CLEARING:4:VISAR1".status == REVERSED;
     expect NetworkSettlement "VISA".position == 0;
-    expect NetworkClearing "VISA".cleared == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
 }
 
 test "A reversal of an unknown record or with another amount is rejected" scenario cardledger.ingestPresentment {
@@ -158,7 +164,8 @@ test "A reversal of an unknown record or with another amount is rejected" scenar
     }
     expect accepted;
     expect reply.postingRequest.kind == NONE;
-    expect NetworkClearing "VISA".cleared == 10000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 10000;
 }
 
 test "The same network reference cannot be cleared twice" scenario cardledger.ingestPresentment {
@@ -200,7 +207,8 @@ test "Settlement pays the network what is due, in steps, never more" scenario se
     expect transfer IssuerFunding "F1".position -> NetworkSettlement "VISA".position : 20000;
     expect NetworkSettlement "VISA".position == -2000;
     expect IssuerFunding "F1".position == -20000;
-    expect NetworkClearing "VISA".settled == 20000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.settled == 20000;
     fake cardledger.findNetworkSettlement returns { networkId = "VISA"; position = -2000 }
     request {
         settlementRecord = { settlementId = "S2"; networkId = "VISA"; direction = PAY_NETWORK; amount = 2001 };
@@ -238,7 +246,8 @@ test "When credits exceed purchases the network pays the issuer" scenario settle
     expect transfer NetworkSettlement "VISA".position -> IssuerFunding "F1".position : 5000;
     expect NetworkSettlement "VISA".position == 0;
     expect IssuerFunding "F1".position == 5000;
-    expect NetworkClearing "VISA".settled == -5000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.settled == -5000;
     request {
         settlementRecord = { settlementId = "S1"; networkId = "VISA"; direction = RECEIVE_FROM_NETWORK; amount = 1 };
         networkClearing = { networkId = "VISA" };
@@ -336,12 +345,14 @@ test "File control counts rejected lines and scopes a reused file ID by network"
     request { fileControl = { networkId = "VISA"; fileId = "IN1"; expectedCount = 2; expectedGross = 1200 } }
     expect accepted;
     expect reply.fileTotals.rejectedCount == 1;
-    expect NetworkClearing "VISA".cleared == 1000;
-    expect NetworkClearing "SECOND".cleared == 700;
     expect NetworkSettlement "VISA".position == -1000;
     expect NetworkSettlement "SECOND".position == -700;
     expect CardTransaction "CLEARING:4:VISAR1".amount == 1000;
     expect CardTransaction "CLEARING:6:SECONDR1".amount == 700;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 1000;
+    request viewClearingTotals { networkClearing = { networkId = "SECOND" } }
+    expect reply.clearingTotals.cleared == 700;
     request { fileControl = { networkId = "VISA"; fileId = "IN1"; expectedCount = 3; expectedGross = 1900 } }
     expect rejected FILE_CONTROL_MISMATCH;
     request { fileControl = { networkId = "VISA"; fileId = "MISSING"; expectedCount = 1; expectedGross = 1200 } }
@@ -368,7 +379,8 @@ test "A presentment can only be reversed once even under another record referenc
     expect accepted;
     expect reply.clearingRecord.reason == ORIGINAL_NOT_CLEARED;
     expect reply.postingRequest.kind == NONE;
-    expect NetworkClearing "VISA".cleared == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
 }
 
 test "Settlement file control compares pay and receive totals independently" scenario verifySettlementFile {
@@ -414,8 +426,9 @@ test "A chargeback credit from the network joins the network position" scenario 
     expect transfer DisputeSuspense "SUSP".networkRecoverable -> NetworkSettlement "VISA".position : 2000;
     expect DisputeSuspense "SUSP".networkRecoverable == 1000;
     expect NetworkSettlement "VISA".position == -8000;
-    expect NetworkClearing "VISA".recovered == 2000;
-    expect NetworkClearing "VISA".settled == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.recovered == 2000;
+    expect reply.clearingTotals.settled == 0;
 }
 
 test "A chargeback the issuer gives up becomes an absorbed loss" scenario settleChargebackWithNetwork {
@@ -428,8 +441,9 @@ test "A chargeback the issuer gives up becomes an absorbed loss" scenario settle
     expect transfer DisputeSuspense "SUSP".networkRecoverable -> DisputeSuspense "SUSP".absorbed : 3000;
     expect DisputeSuspense "SUSP".networkRecoverable == 0;
     expect DisputeSuspense "SUSP".absorbed == 3000;
-    expect NetworkClearing "VISA".recovered == 0;
     expect NetworkSettlement "VISA".position == -10000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.recovered == 0;
 }
 
 test "A recovery above the receivable, a repeated one or a bad one is rejected" scenario settleChargebackWithNetwork {
@@ -556,10 +570,11 @@ test "A late hold bound failure rolls back the clearing record and permits retry
             cardNumber = "4000"; authId = "AUTH1"; amount = 10000; postedOn = "2026-12-02" }
     }
     expect rejected QUANTUM_BOUND_REJECTED;
-    expect NetworkClearing "VISA".cleared == 0;
     expect NetworkSettlement "VISA".position == 0;
     expect CardBalance "A1".cyclePurchase == 0;
     expect PendingAuthorization "AUTH1".holdStatus == OPEN;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
     request reconcileNetwork { networkClearing = { networkId = "VISA" } }
     expect accepted;
     request cardledger.ingestPresentment {
@@ -567,9 +582,10 @@ test "A late hold bound failure rolls back the clearing record and permits retry
             cardNumber = "4000"; amount = 10000; postedOn = "2026-12-02" }
     }
     expect accepted;
-    expect NetworkClearing "VISA".cleared == 10000;
     expect NetworkSettlement "VISA".position == -10000;
     expect CardBalance "A1".cyclePurchase == 10000;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 10000;
     request reconcileNetwork { networkClearing = { networkId = "VISA" } }
     expect accepted;
 }
@@ -582,8 +598,9 @@ test "Standalone posting cannot bypass the clearing total for a managed network"
         networkSettlement = { networkId = "VISA" }
     }
     expect rejected USE_CLEARING_INTAKE;
-    expect NetworkClearing "VISA".cleared == 0;
     expect NetworkSettlement "VISA".position == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
 }
 
 test "A stand-in presentment waits for recovery and settles against the recovered hold" scenario cardledger.ingestPresentment {
@@ -603,7 +620,8 @@ test "A stand-in presentment waits for recovery and settles against the recovere
             cardNumber = "4000"; authId = "STAND-IN"; amount = 1400; postedOn = "2026-12-02" }
     }
     expect rejected STAND_IN_HOLD_REQUIRED;
-    expect NetworkClearing "VISA".cleared == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
     request cardauth.recoverStandInHold {
         standInRecovery = { authId = "STAND-IN"; cardToken = "TOKEN"; cardNumber = "4000"; recoveredOn = "2026-12-02" }
     }
@@ -650,7 +668,6 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
         feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect rejected FEE_INCOME_REQUIRED;
-    expect NetworkClearing "VISA".cleared == 0;
     expect NetworkSettlement "VISA".position == 0;
     expect CardBalance "A1".cycleCash == 0;
     expect CardBalance "A1".fees == 0;
@@ -658,6 +675,8 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect CardLine "A1".available == 20000;
     expect PendingAuthorization "AUTH1".holdStatus == OPEN;
     expect BillingAccount "A1".cycleFees == 0;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 0;
     request cardbilling.openIncomeBooks {
         interestIncome = { bookId = "INT" }; feeIncome = { bookId = "FEES" }; bookOpening = { openedOn = "2026-12-01" }
     }
@@ -681,8 +700,9 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect BillingAccount "A1".cycleFees == 830;
     expect BillingAccount "A1".ytdFees == 830;
     expect BillingAccount "A1".firstYearFees == 830;
-    expect NetworkClearing "VISA".cleared == 11001;
     expect NetworkSettlement "VISA".position == -11001;
+    request viewClearingTotals { networkClearing = { networkId = "VISA" } }
+    expect reply.clearingTotals.cleared == 11001;
     request reconcileNetwork { networkClearing = { networkId = "VISA" } }
     expect accepted;
 }

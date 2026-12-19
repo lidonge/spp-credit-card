@@ -47,5 +47,5 @@
 
 @parameter(path="CardFinancialSettlement/{cardfinancialsettlementid}/Consolidation/{consolidationid}/Retrieve", method="GET", tag="BIAN CardFinancialSettlement")
 @payload(request = "NetworkClearing.networkId=path.cardfinancialsettlementid, NetworkClearing.networkId=path.consolidationid",
-         response = "NetworkReference.CardNetwork=NetworkClearing.networkId, SppProfile.ClearedMinorUnits=NetworkClearing.cleared, SppProfile.SettledMinorUnits=NetworkClearing.settled, SppProfile.RecoveredMinorUnits=NetworkClearing.recovered")
+         response = "NetworkReference.CardNetwork=NetworkClearing.networkId, SppProfile.ClearedMinorUnits=ClearingTotals.cleared, SppProfile.SettledMinorUnits=ClearingTotals.settled, SppProfile.RecoveredMinorUnits=ClearingTotals.recovered")
 { reconcileNetwork; }

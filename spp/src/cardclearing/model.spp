@@ -43,13 +43,11 @@ Role ChargeOffLoss;
 // Owner: carddispute. The credit confirmed to cardholders and claimed from the network by chargeback (networkRecoverable).
 Role DisputeSuspense;
 
-// Per network: the tolerance and the control totals. It holds no Date, so it can be updated (see sdk-notes).
+// Per network: the tolerance and the settlement hold. It holds no Date, so it can be updated (see sdk-notes).
+// The control totals are not kept here: they are sums over the clearing, settlement and recovery records (ClearingTotals).
 Entity NetworkClearing {
     business("Card network") String networkId;
     business("Percent by which a presentment may exceed its authorization hold and still match it") long tolerancePct;
-    business("Net amount cleared: presentments less credits and reversals") long cleared;
-    business("Net amount settled in cash: paid to the network less received from it") long settled;
-    business("Chargeback credits the network gave back: moved from the dispute receivable to the network position") long recovered;
     business("Cash settlement with this network is on hold") boolean settlementHeld;
     business("Why cash settlement is held") String holdReason;
 }
@@ -128,7 +126,14 @@ Contract FileSummary short fileSummary, fileSummaries {
     long amountTotal;
 }
 
-atomic query lockNetworkClearing(NetworkClearing);
+// Control totals of one network, summed from its records (query mapped to SQL in APP).
+Contract ClearingTotals {
+    business("Net amount cleared: presentments less credits and reversals") long cleared;
+    business("Net amount settled in cash: paid to the network less received from it") long settled;
+    business("Chargeback credits the network gave back: moved from the dispute receivable to the network position") long recovered;
+}
+
+atomic query sumNetworkClearing(NetworkClearing, ClearingTotals);
 
 atomic query summarizeFile(FileQuery, FileSummary[]);
 
@@ -147,9 +152,6 @@ atomic check checkFundAbsent(IssuerFunding) {
 
 atomic calculate stampNetwork(NetworkClearing, NetworkOpening) {
     networkClearing.tolerancePct = networkOpening.tolerancePct;
-    networkClearing.cleared = 0;
-    networkClearing.settled = 0;
-    networkClearing.recovered = 0;
     networkClearing.settlementHeld = false;
     networkClearing.holdReason = BLANK;
 }
@@ -182,17 +184,16 @@ atomic check checkSettlementDue(SettlementRecord, NetworkSettlement) {
     }
 }
 
-atomic calculate prepareSettlement(SettlementRecord, NetworkClearing, SettlementMove) {
+atomic calculate prepareSettlement(SettlementRecord, SettlementMove) {
     boolean pay = settlementRecord.direction == SettlementDirection.PAY_NETWORK;
     settlementMove.pay = pay ? settlementRecord.amount : 0;
     settlementMove.receive = pay ? 0 : settlementRecord.amount;
-    networkClearing.settled = networkClearing.settled + settlementMove.pay - settlementMove.receive;
 }
 
 // A chargeback credit raises the network position without cash, so it joins the settled side.
-atomic check checkReconciled(NetworkClearing, NetworkSettlement) {
-    require(networkClearing.cleared + networkSettlement.position
-        == networkClearing.settled + networkClearing.recovered, RejectionCode.UNRECONCILED);
+atomic check checkReconciled(ClearingTotals, NetworkSettlement) {
+    require(clearingTotals.cleared + networkSettlement.position
+        == clearingTotals.settled + clearingTotals.recovered, RejectionCode.UNRECONCILED);
 }
 
 atomic check checkRecoveryInput(RecoveryRecord) {
@@ -212,11 +213,10 @@ atomic check checkRecoverable(RecoveryRecord, DisputeSuspense) {
     require(recoveryRecord.amount <= disputeSuspense.networkRecoverable, RejectionCode.AMOUNT_ABOVE_RECOVERABLE);
 }
 
-atomic calculate prepareRecovery(RecoveryRecord, NetworkClearing, RecoveryMove) {
+atomic calculate prepareRecovery(RecoveryRecord, RecoveryMove) {
     boolean recover = recoveryRecord.kind == RecoveryKind.RECOVERED;
     recoveryMove.recover = recover ? recoveryRecord.amount : 0;
     recoveryMove.writeOff = recover ? 0 : recoveryRecord.amount;
-    networkClearing.recovered = networkClearing.recovered + recoveryMove.recover;
 }
 
 atomic check checkSweepInput(SweepRecord) {
@@ -296,7 +296,6 @@ Scenario settleWithNetwork(SettlementRecord, NetworkClearing, IssuerFunding, Net
     prepareSettlement;
     transaction {
         insertSettlementRecord;
-        updateNetworkClearing;
         settleNetwork bounds {
             issuerFunding.position: [null, null];
             networkSettlement.position: [null, null];
@@ -317,7 +316,6 @@ Scenario settleChargebackWithNetwork(RecoveryRecord, NetworkClearing, DisputeSus
     prepareRecovery;
     transaction {
         insertRecoveryRecord;
-        updateNetworkClearing;
         settleChargeback bounds {
             disputeSuspense.networkRecoverable: [0, null];
             disputeSuspense.absorbed: [null, null];
@@ -364,12 +362,19 @@ Scenario sweepRecoveredCash(SweepRecord, ChargeOffLoss, IssuerFunding, SweepMove
     }
 }
 
-readonly Scenario reconcileNetwork(NetworkClearing, NetworkSettlement) {
+readonly Scenario reconcileNetwork(NetworkClearing, NetworkSettlement, ClearingTotals) {
     findNetworkClearing;
     identify(networkClearing);
     findNetworkSettlement by networkClearing;
     identify(networkSettlement);
+    sumNetworkClearing;
     checkReconciled;
+}
+
+readonly Scenario viewClearingTotals(NetworkClearing, ClearingTotals) {
+    findNetworkClearing;
+    identify(networkClearing);
+    sumNetworkClearing;
 }
 
 readonly Scenario viewClearingFileSummary(FileQuery, FileSummary[]) {

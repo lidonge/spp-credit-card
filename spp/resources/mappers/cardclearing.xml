@@ -34,6 +34,17 @@
     where networkId = #{fileControl.networkId} and fileId = #{fileControl.fileId}
   </select>
 
+  <!-- Control totals of one network: what was cleared (accepted records only), settled in cash and recovered. -->
+  <select id="networkTotals" resultType="result">
+    select
+      (select coalesce(sum(case when recordType = 'PRESENTMENT' then amount else -amount end), 0)
+         from CLEARING_RECORD where networkId = #{networkClearing.networkId} and outcome &lt;&gt; 'REJECTED') as cleared,
+      (select coalesce(sum(case when direction = 'PAY_NETWORK' then amount else -amount end), 0)
+         from SETTLEMENT_RECORD where networkId = #{networkClearing.networkId}) as settled,
+      (select coalesce(sum(amount), 0)
+         from RECOVERY_RECORD where networkId = #{networkClearing.networkId} and kind = 'RECOVERED') as recovered
+  </select>
+
   <select id="networkSettlement" resultType="result">
     select settlementId, networkId, fileId, direction, amount
     from SETTLEMENT_RECORD

@@ -85,14 +85,17 @@ together. The response describes the applied operation and ledger transaction id
 | `ingestPresentment` | Presentment: matched to an open hold of the same account when amount <= hold * (100 + tolerance) / 100, else forced (no hold). Credit: merchant credit. Reversal: cancels an earlier cleared presentment of the same amount. Unknown card, unknown original, amount mismatch: stored as REJECTED, no transfer. Idempotent by network and record reference. Booking failure rolls back acceptance and permits a retry. Returns `PostingRequest.kind` = POST_MATCHED, POST_FORCED, POST_CREDIT, REVERSE or NONE |
 | `settleWithNetwork` | Pays what is due (in steps, never above it) or receives what the network owes |
 | `settleChargebackWithNetwork` | The network's answer to a chargeback raised by `carddispute`, one record per answer (idempotent by recovery id), never above `DisputeSuspense.networkRecoverable`. `RECOVERED`: one update (`settleChargeback`) `DisputeSuspense.networkRecoverable -> NetworkSettlement.position`, so the credit is part of what the network owes and is paid out by `settleWithNetwork`. `WRITTEN_OFF`: `networkRecoverable -> absorbed` (the issuer's loss) |
-| `reconcileNetwork` | `NetworkClearing.cleared + cardledger NetworkSettlement.position` must equal `NetworkClearing.settled + NetworkClearing.recovered` (`recovered` = chargeback credits taken into the network position) |
+| `reconcileNetwork` | `cleared + cardledger NetworkSettlement.position` must equal `settled + recovered` (`ClearingTotals`, summed from the records by `sumNetworkClearing`; `recovered` = chargeback credits taken into the network position). `viewClearingTotals` returns the three sums |
 | `viewClearingFileSummary` | Query (SQL): record count and amount per outcome for a file |
 
 Money: what the issuer owes the network is cardledger's `NetworkSettlement.position`, played here, which the
 ledger postings move (negative: the issuer owes). `settleWithNetwork` is one update, `settleNetwork`:
 `IssuerFunding.position -> NetworkSettlement.position` when the issuer pays, the opposite when the network pays;
 the leg that does not apply moves zero. `NetworkClearing` (no Date, so it can be updated) holds the match tolerance and
-three control totals: `cleared` (presentments less credits and reversals), `settled` (paid less received) and `recovered` (chargeback credits from the network).
+the settlement hold. The three control totals are not kept as counters (A-576): `sumNetworkClearing` (APP SQL) sums them
+from the records, `cleared` (accepted presentments less credits and reversals, `ClearingRecord`), `settled` (paid less
+received, `SettlementRecord`) and `recovered` (chargeback credits from the network, `RecoveryRecord`). No clearing,
+settlement or chargeback writes the `NetworkClearing` row, so nothing serializes on it.
 Reconciliation: `cleared + position == settled + recovered`.
 
 Not built: foreign-currency conversion and the foreign-transaction fee (`FXConversion`), interchange,

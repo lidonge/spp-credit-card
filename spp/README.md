@@ -114,7 +114,8 @@ Tests seed the played rows with `given` and fake the owners' reads; the legs are
   expense, the line back to open to buy. The pseudo counterparty `REWARDS` on the network position is gone.
 * `cardclearing` has no money book of its own. What the issuer owes a network is `cardledger.NetworkSettlement.position`,
   played; `settleWithNetwork` is one update (`settleNetwork`) between it and `IssuerFunding`. `NetworkClearing` keeps the
-  match tolerance and the control totals (`cleared`, `settled`, `recovered`); reconciliation:
+  match tolerance and the settlement hold; the control totals (`cleared`, `settled`, `recovered`) are summed from the
+  clearing, settlement and recovery records (`sumNetworkClearing`, APP SQL); reconciliation:
   `cleared + position == settled + recovered`. A posting the network cleared is booked even over the limit, so the
   reconciliation holds; operator entries and balance transfers book against `cardledger.PostingFunding`
   (`MANUAL_ENTRY`, `BALANCE_TRANSFER`, opened by `openFundingPosition`), not the network position.

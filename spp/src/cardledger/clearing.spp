@@ -56,9 +56,6 @@ Contract PostingRequest {
 Reference NetworkClearing from cardclearing.NetworkClearing {
     business("Card network") String networkId;
     long tolerancePct;
-    long cleared;
-    long settled;
-    long recovered;
 }
 
 Reference StandInDecision from cardstandin.StandInDecision {
@@ -90,10 +87,6 @@ take ClearingRecord as CardTransaction {
     txnId = postedTxnId;
     source = CLEARING_SOURCE;
 }
-
-atomic query lockNetworkClearing(NetworkClearing);
-
-atomic update updateNetworkClearing(NetworkClearing);
 
 atomic query findReversalHistory(ReversalOf, ClearingRecord[]);
 
@@ -181,11 +174,6 @@ atomic calculate decide(ClearingRecord, Card, PendingAuthorization, NetworkClear
     postingRequest.kind = kind;
     postingRequest.authId = matchedAuth;
     postingRequest.originalTxnId = originalTxn;
-}
-
-atomic calculate tallyCleared(ClearingRecord, NetworkClearing) {
-    networkClearing.cleared = networkClearing.cleared
-        + (clearingRecord.recordType == RecordType.PRESENTMENT ? clearingRecord.amount : -clearingRecord.amount);
 }
 
 atomic calculate prepareClearingTransaction(ClearingRecord, PostingRequest, CardTransaction, PostingPlan) {
@@ -299,10 +287,6 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
         }
     }
     transaction {
-        if (postingRequest.kind != PostingKind.NONE) {
-            // Serialize changes to the control row with cash settlement and chargeback collection.
-            lockNetworkClearing;
-        }
         if (postingRequest.kind in {PostingKind.POST_MATCHED, PostingKind.POST_FORCED}) {
             prepareFeeInput;
             if (fxQuote.transactionCurrency != BLANK || fxQuote.billingCurrency != BLANK
@@ -397,8 +381,6 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                     }
                 }
             }
-            tallyCleared;
-            updateNetworkClearing;
         }
     }
 }
