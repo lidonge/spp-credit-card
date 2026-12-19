@@ -45,9 +45,6 @@ Role CardLine;
 Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
     business("Product code") String productCode;
-    business("Statement the minimum belongs to") String lastStatementId;
-    long lastMinimumDue;
-    Date lastDueOn;
     int cycleNo;
 }
 
@@ -266,7 +263,7 @@ atomic check checkReceipt(Payment, PaymentRequest) {
         RejectionCode.INVALID_NEXT_BUSINESS_DATE);
 }
 
-atomic calculate creditReceipt(Payment, PaymentRequest, BillingAccount, PaymentClearing) {
+atomic calculate creditReceipt(Payment, PaymentRequest, BillingAccount, PaymentClearing, PriorStatement) {
     payment.creditedOn = payment.receivedOn;
     int cutoff = paymentRequest.cutoffMinute > 0 ? paymentRequest.cutoffMinute : CUTOFF_FLOOR;
     if (paymentRequest.receiptMinute > cutoff) {
@@ -278,9 +275,9 @@ atomic calculate creditReceipt(Payment, PaymentRequest, BillingAccount, PaymentC
             }
         }
     }
-    payment.statementId = billingAccount.lastStatementId;
+    payment.statementId = priorStatement.statementId;
     payment.clearingId = paymentClearing.clearingId;
-    payment.creditedAfterDue = billingAccount.lastDueOn != null && payment.creditedOn > billingAccount.lastDueOn;
+    payment.creditedAfterDue = priorStatement.timelyOn != null && payment.creditedOn > priorStatement.timelyOn;
     payment.cycleNo = billingAccount.cycleNo;
 }
 
@@ -302,13 +299,13 @@ atomic check checkSomethingOwed(Payment) {
 // balance transfers, then promotional principal.
 // Inside a segment the billed balance is paid before the open-cycle balance. What
 // no bucket can take becomes a credit balance.
-atomic calculate allocatePayment(Payment, PaymentAccount, BillingAccount, BillingTerms, CardBalance) {
-    if (paymentAccount.statementId != billingAccount.lastStatementId) {
-        paymentAccount.statementId = billingAccount.lastStatementId;
+atomic calculate allocatePayment(Payment, PaymentAccount, BillingTerms, CardBalance, PriorStatement) {
+    if (paymentAccount.statementId != priorStatement.statementId) {
+        paymentAccount.statementId = priorStatement.statementId;
         paymentAccount.paidOnStatement = 0;
         paymentAccount.paidAfterDue = 0;
     }
-    long minPart = min(payment.amount, max(billingAccount.lastMinimumDue - paymentAccount.paidOnStatement, 0));
+    long minPart = min(payment.amount, max(priorStatement.minimumDue - paymentAccount.paidOnStatement, 0));
     paymentAccount.paidOnStatement = paymentAccount.paidOnStatement + payment.amount;
     if (payment.creditedAfterDue) {
         paymentAccount.paidAfterDue = paymentAccount.paidAfterDue + payment.amount;
@@ -436,15 +433,15 @@ atomic check checkReturnable(Payment, CardBalance) {
     require(-cardBalance.creditBalance >= payment.toCredit, RejectionCode.CREDIT_ALREADY_USED);
 }
 
-atomic calculate applyReturn(Payment, PaymentAccount, BillingAccount, ReturnRequest, ReturnOutcome, PaymentReturn) {
+atomic calculate applyReturn(Payment, PaymentAccount, ReturnRequest, ReturnOutcome, PaymentReturn, PriorStatement) {
     payment.returned = true;
     payment.returnedOn = returnRequest.returnedOn;
     paymentReturn.paymentId = payment.paymentId;
     paymentReturn.accountId = payment.accountId;
     paymentReturn.amount = payment.amount;
     paymentReturn.returnedOn = returnRequest.returnedOn;
-    returnOutcome.minimumDueBeforeReturn = billingAccount.lastMinimumDue;
-    if (paymentAccount.statementId == billingAccount.lastStatementId
+    returnOutcome.minimumDueBeforeReturn = priorStatement.minimumDue;
+    if (paymentAccount.statementId == priorStatement.statementId
         && (payment.receiptSequence == 0 || payment.statementId == paymentAccount.statementId)) {
         paymentAccount.paidOnStatement = max(paymentAccount.paidOnStatement - payment.amount, 0);
         if (payment.creditedAfterDue) {
@@ -573,7 +570,7 @@ Scenario openPaymentAccount(PaymentAccount, Opening) {
     }
 }
 
-Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove) {
+Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove, PriorCycle, PriorStatement) {
     findPayment;
     checkPaymentAbsent;
     findPaymentClearing;
@@ -584,6 +581,8 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
     findCardLine by payment;
     findBillingAccount by payment;
     identify(billingAccount);
+    selectPriorCycle;
+    readPriorStatement;
     findCardAgreement by billingAccount;
     if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
         findBillingTerms by cardAgreement;
@@ -622,7 +621,7 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
 }
 
 Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount,
-        ReturnRequest, ReturnOutcome, PaymentMove, PaymentReturn) {
+        ReturnRequest, ReturnOutcome, PaymentMove, PaymentReturn, PriorCycle, PriorStatement) {
     findPayment;
     identify(payment);
     if (payment.clearingId != BLANK) {
@@ -637,6 +636,8 @@ Scenario reversePayment(Payment, PaymentClearing, PaymentAccount, CardBalance, C
     findCardLine by payment;
     findBillingAccount by payment;
     identify(billingAccount);
+    selectPriorCycle;
+    readPriorStatement;
     checkReturnable;
     applyReturn;
     planPaymentReturn;
@@ -672,3 +673,28 @@ readonly Scenario viewPayment(Payment) {
     findPayment;
     identify(payment);
 }
+
+// The previous cycle's journal is the single source of statement facts.
+Role PriorCycle {
+    business("Card account number") String accountId;
+    int cycleNo;
+}
+
+take BillingAccount as PriorCycle { mapsame; }
+atomic calculate selectPriorCycle(BillingAccount, PriorCycle) {
+    priorCycle = billingAccount;
+}
+
+Role PriorStatement {
+    business("Identifier of the last statement") String statementId;
+    long newBalance;
+    long minimumDue;
+    Date timelyOn;
+    long ytdInterest;
+    boolean graceApplied;
+    boolean cashGraceApplied;
+    boolean transferGraceApplied;
+    boolean promoGraceApplied;
+}
+
+atomic query readPriorStatement(PriorCycle, PriorStatement);

@@ -43,7 +43,7 @@ payment reversal and credit balance refund (1026.11).
 | `viewPayment` | Scenario (read only) | Reads one payment |
 | `allocatePayment` | calculate | The allocation rule |
 
-Allocation: the minimum still due (`lastMinimumDue` of cardbilling less the payments already
+Allocation: the minimum still due (`Statement.minimumDue` in cardbilling less the payments already
 counted toward that statement) is applied lowest APR first; the rest highest APR first. Fees and
 interest bear the purchase APR, so there are three segments (purchases with fees and interest,
 cash, transfers); ties go in that order; inside a segment fees, interest, billed, then open cycle.

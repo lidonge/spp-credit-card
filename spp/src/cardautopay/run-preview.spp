@@ -9,19 +9,21 @@ Contract AutopayPreview {
     business("The instruction already ran for this statement, set by flagAlreadyRun") boolean alreadyRun;
 }
 
-atomic check checkPreviewStatement(BillingAccount, AutopayPreview) {
-    require(billingAccount.lastStatementId == autopayPreview.statementId, AutopayPreviewRejection.STATEMENT_NOT_LATEST);
+atomic check checkPreviewStatement(PriorStatement, AutopayPreview) {
+    require(priorStatement.statementId == autopayPreview.statementId, AutopayPreviewRejection.STATEMENT_NOT_LATEST);
 }
 
-atomic calculate flagAlreadyRun(AutopayInstruction, BillingAccount, AutopayPreview) {
-    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == billingAccount.lastStatementId;
+atomic calculate flagAlreadyRun(AutopayInstruction, PriorStatement, AutopayPreview) {
+    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == priorStatement.statementId;
 }
 
-readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, AutopayPreview, AutopayRun) {
+readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, AutopayPreview, AutopayRun, PriorCycle, PriorStatement) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
     identify(billingAccount);
+    selectPriorCycle;
+    readPriorStatement;
     checkPreviewStatement;
     flagAlreadyRun;
     planRun;

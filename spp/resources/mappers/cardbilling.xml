@@ -16,17 +16,17 @@
   </select>
 
   <select id="statementLines" resultType="result">
-    select activity.kind,
-           case activity.lineNo
-             when 1 then s.purchases
-             when 2 then s.cashAdvances
-             when 3 then s.balanceTransfers
-             when 4 then s.promotionalCharges
-             when 5 then s.paymentsAndCredits
-             when 6 then s.feesCharged
-             when 7 then s.interestTotal
+    select kind,
+           case lineNo
+             when 1 then purchases
+             when 2 then cashAdvances
+             when 3 then balanceTransfers
+             when 4 then promotionalCharges
+             when 5 then paymentsAndCredits
+             when 6 then feesCharged
+             when 7 then interestTotal
            end as amount
-    from STATEMENT s
+    from STATEMENT
     join (
       select 1 as lineNo, 'PURCHASES' as kind
       union all select 2, 'CASH_ADVANCES'
@@ -36,8 +36,8 @@
       union all select 6, 'FEES'
       union all select 7, 'INTEREST'
     ) activity on true
-    where s.accountId = #{statementSelection.accountId} and s.statementId = #{statementSelection.statementId}
-    order by activity.lineNo
+    where accountId = #{statementSelection.accountId} and statementId = #{statementSelection.statementId}
+    order by lineNo
   </select>
 
   <select id="cycleInterestHistory" resultType="result">
@@ -82,5 +82,12 @@
       select 0, null, cycleNo, 0, ytdFees from STATEMENT
       where accountId = #{billingAccount.accountId} and cycleNo = #{billingAccount.cycleNo} - 1
     ) entries
+  </select>
+
+  <select id="prior" resultType="result">
+    select statementId, newBalance, minimumDue, timelyOn, ytdInterest,
+           graceApplied, cashGraceApplied, transferGraceApplied, promoGraceApplied
+    from STATEMENT
+    where accountId = #{priorCycle.accountId} and cycleNo = #{priorCycle.cycleNo} - 1
   </select>
 </mapper>

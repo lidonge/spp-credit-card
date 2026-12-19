@@ -100,7 +100,7 @@ with the opt-in (1026.56).
 One formula, in `computeMinimumPayment`, configured per product in `BillingTerms`:
 `minPaymentPlusCharges = true` gives `pct * principal + interest + fees`, `false` gives
 `pct * whole new balance`; then at least `minPaymentFloor`, at most the new balance, never
-below 0. cardpayment reads the result (`lastMinimumDue`); it does not recompute it.
+below 0. cardpayment reads `Statement.minimumDue` for the preceding cycle.
 
 `settleDueDate` reads the payments counted toward the statement from
 `cardpayment.PaymentAccount` (`paidOnStatement`, tagged with the statement id): paid >=
@@ -126,14 +126,9 @@ set only for accounts whose `BillingAccount.regimeCode` is `US-REGZ` (Reg Z 1026
 notice after more than 60 days past due, the rate 45 days after the notice, the end after 6 on-time minimums, a review every six
 months. The day counts come from `AgeingPolicy`. An account of another regime never leaves status NONE.
 
-## Platform finding
+## Statement lookup
 
-A `Date` field on an entity that is updated makes the update fail with
-`PERSISTENCE_VERSION_CONFLICT` as soon as the stored row has a non-null date
-(given-seeded or written by an earlier scenario). This is the cause of the P1
-`cardaccount` failures, not the quantum update. `BillingAccount` therefore has no
-`Date` field: dates live on insert-only entities (`Statement`, `DayCapture`) and
-`settleDueDate` reads the due date from the statement named by
-`lastStatementId`. Tests cannot compare a `Date` with a literal (a date reads as
-`[2026,12,1]`); the due date is verified by running `settleDueDate` a day early
-and on the day.
+A statement is unique by account and cycle. At cycle close the account advances one cycle.
+Payment allocation and autopay read the previous cycle's statement. The due run checks
+that the supplied statement belongs to the account and immediately precedes the open cycle.
+Tests check both the disclosed date and the last timely date, as well as early and on-time runs.

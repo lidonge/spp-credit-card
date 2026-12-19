@@ -62,12 +62,13 @@ tables entities {
     }
     table STATEMENT(Statement) {
         primarykey(Statement.statementId);
-        index byAccount(Statement.accountId);
+        unique index byAccountCycle(Statement.accountId, Statement.cycleNo);
     }
 }
 
 scope {
     local(in requestContext, out responseContext) {
+        query priorStatement using mybatis "mappers/cardbilling.xml#prior" readPriorStatement;
         query feeSummary using mybatis "mappers/cardbilling.xml#fees" summarizeFees;
         repository nonReceivingDays where (regimeCode == dueCalendar.regimeCode and day >= dueCalendar.fromOn) using records nonReceivingDaysIn;
         repository statements where (accountId == billingAccount.accountId) using records statementsOf;

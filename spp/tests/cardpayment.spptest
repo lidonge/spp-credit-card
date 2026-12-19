@@ -30,13 +30,18 @@ fixture funds {
 // Statement S1 balance 176500 = fees 2500 + interest 4000 + billed purchases 100000
 // + billed cash 20000 + billed balance transfer 50000; minimum due 7000. Open cycle
 // purchases of 30000 come on top. Nothing has been paid yet.
-fixture statementOpen {
+fixture statementBalances {
     use funds;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; productCode = "GOLD"; }
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 30000;
         billedCash = 20000; cycleCash = 0; billedTransfer = 50000; cycleTransfer = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; fees = 2500; interest = 4000; billedPurchase = 100000; cyclePurchase = 30000;
         billedCash = 20000; cycleCash = 0; billedTransfer = 50000; cycleTransfer = 0; creditBalance = 0 }
+}
+
+fixture statementOpen {
+    use statementBalances;
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 7000 };
 }
 
 // Payment 40000. Minimum still due 7000, so 7000 is the minimum portion and 33000 the excess.
@@ -112,13 +117,14 @@ test "Only the unpaid part of the minimum counts as the minimum portion" scenari
 // A tally kept for an older statement restarts: the whole minimum 7000 is due again.
 test "Payments toward an older statement do not count toward the new minimum" scenario applyPayment {
     use statementOpen;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S0"; lastMinimumDue = 7000 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 2; productCode = "GOLD"; }
+    given Statement "S0" { statementId = "S0"; accountId = "A1"; cycleNo = 1; newBalance = 0; minimumDue = 7000 };
     request {
         payment = { paymentId = "P0"; accountId = "A1"; amount = 9000; receivedOn = "2026-11-20"; channel = "ACH" };
         paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; productCode = "GOLD"; }
     request {
         payment = { paymentId = "P4"; accountId = "A1"; amount = 7000; receivedOn = "2026-12-06"; channel = "ACH" };
         paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
@@ -133,9 +139,10 @@ test "Payments toward an older statement do not count toward the new minimum" sc
 // before open cycle. No minimum is due, so all 10000 is excess: fees 2500, interest 4000,
 // billed purchases 3500.
 test "Equal APR balances are paid in a fixed order, billed before open cycle" scenario applyPayment {
-    use statementOpen;
+    use statementBalances;
     fake cardbilling.findBillingTerms returns { productCode = "GOLD"; purchaseAprBp = 1999; cashAprBp = 1999; transferAprBp = 0 }
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; productCode = "GOLD"; }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 0 };
     request {
         payment = { paymentId = "P5"; accountId = "A1"; amount = 10000; receivedOn = "2026-12-06"; channel = "ACH" };
         paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
@@ -152,7 +159,8 @@ test "Equal APR balances are paid in a fixed order, billed before open cycle" sc
 // 2026-06-15: 2500 above the balance becomes a credit balance (-2500, owed to the holder).
 fixture smallBalance {
     use funds;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 1000 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; productCode = "GOLD"; }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 1000 };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; fees = 0; interest = 1000; billedPurchase = 9000; cyclePurchase = 0;
         billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 1000; billedPurchase = 9000; cyclePurchase = 0;
@@ -213,7 +221,8 @@ test "Billing terms of another product are refused" scenario applyPayment {
 // Pay the whole balance (CardDemo COBIL00C): 1500 + 2000 + 6000 + 20500 = 30000.
 test "Paying the whole balance clears every bucket" scenario applyPayment {
     use funds;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 1000 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; productCode = "GOLD"; }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 1000 };
     given CardBalance "A1" { accountId = "A1"; openedOn = "2026-01-01"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500;
         billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; fees = 1500; interest = 2000; billedPurchase = 6000; cyclePurchase = 20500;
@@ -233,7 +242,8 @@ test "Paying the whole balance clears every bucket" scenario applyPayment {
 
 test "Paying the whole balance with nothing owed is rejected" scenario applyPayment {
     use funds;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 0 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; productCode = "GOLD"; }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; fees = 0; interest = 0; billedPurchase = 0; cyclePurchase = 0;
         billedCash = 0; cycleCash = 0; billedTransfer = 0; cycleTransfer = 0; creditBalance = 0 }
     request {
@@ -350,10 +360,11 @@ test "Without a credit balance there is nothing to refund" scenario refundCredit
 }
 
 test "Receipt through five local time counts on the due date, late receipts use the next business date" scenario applyPayment {
-    use statementOpen;
+    use statementBalances;
     fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000; lastDueOn = "2026-12-04"
+        accountId = "A1"; cycleNo = 3; productCode = "GOLD";
     }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 7000; timelyOn = "2026-12-04" };
     request {
         payment = { paymentId = "EARLY"; accountId = "A1"; amount = 1000; receivedOn = "2026-12-04"; channel = "ACH" };
         paymentRequest = { receiptMinute = 1019 }; paymentClearing = { clearingId = "MAIN" };
@@ -419,13 +430,14 @@ test "After cycle close a return restores the old open-cycle allocation to bille
 }
 
 // Due date on a day the issuer does not receive payments (Reg Z 1026.10(d)): cardbilling stores the last timely day in
-// lastDueOn (here Monday 2027-02-01 for a Saturday 2027-01-30 due date), so a receipt through that Monday is not after the
+// Statement.timelyOn (here Monday 2027-02-01 for a Saturday 2027-01-30 due date), so a receipt through that Monday is not after the
 // due date and one on the Tuesday is.
 test "A receipt on the Monday after a Saturday due date is timely, one on the Tuesday is after the due date" scenario applyPayment {
-    use statementOpen;
+    use statementBalances;
     fake cardbilling.findBillingAccount returns {
-        accountId = "A1"; productCode = "GOLD"; lastStatementId = "S1"; lastMinimumDue = 7000; lastDueOn = "2027-02-01"
+        accountId = "A1"; cycleNo = 3; productCode = "GOLD";
     }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 0; minimumDue = 7000; timelyOn = "2027-02-01" };
     request {
         payment = { paymentId = "MON"; accountId = "A1"; amount = 7000; receivedOn = "2027-02-01"; channel = "ACH" };
         paymentRequest = { receiptMinute = 600 }; paymentClearing = { clearingId = "MAIN" };

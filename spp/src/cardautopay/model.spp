@@ -23,9 +23,7 @@ const int MAX_FAILURES = 2;
 
 Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
-    business("Statement identifier of the last statement") String lastStatementId;
-    business("New balance of the last statement") long lastStatementBalance;
-    business("Minimum payment of the last statement") long lastMinimumDue;
+    int cycleNo;
 }
 
 Entity AutopayInstruction {
@@ -72,21 +70,21 @@ atomic check checkCancel(AutopayInstruction, AutopayChange) {
     require(autopayChange.effectiveOn >= autopayInstruction.setUpOn, RejectionCode.CANCEL_BEFORE_SETUP);
 }
 
-atomic check checkRunnable(AutopayInstruction, BillingAccount) {
+atomic check checkRunnable(AutopayInstruction, PriorStatement) {
     require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
-    require(autopayInstruction.lastRunStatement != billingAccount.lastStatementId, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
+    require(autopayInstruction.lastRunStatement != priorStatement.statementId, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
 }
 
-atomic calculate planRun(AutopayInstruction, BillingAccount, AutopayRun) {
-    autopayRun.amount = billingAccount.lastMinimumDue;
+atomic calculate planRun(AutopayInstruction, PriorStatement, AutopayRun) {
+    autopayRun.amount = priorStatement.minimumDue;
     if (autopayInstruction.mode == AutopayMode.STATEMENT) {
-        autopayRun.amount = billingAccount.lastStatementBalance;
+        autopayRun.amount = priorStatement.newBalance;
     }
     if (autopayInstruction.mode == AutopayMode.FIXED) {
-        autopayRun.amount = min(autopayInstruction.fixedAmount, billingAccount.lastStatementBalance);
+        autopayRun.amount = min(autopayInstruction.fixedAmount, priorStatement.newBalance);
     }
-    autopayRun.statementId = billingAccount.lastStatementId;
-    autopayInstruction.lastRunStatement = billingAccount.lastStatementId;
+    autopayRun.statementId = priorStatement.statementId;
+    autopayInstruction.lastRunStatement = priorStatement.statementId;
 }
 
 atomic check checkSomethingDue(AutopayRun) {
@@ -119,11 +117,13 @@ Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
     }
 }
 
-Scenario planAutopay(AutopayInstruction, BillingAccount, AutopayRun) {
+Scenario planAutopay(AutopayInstruction, BillingAccount, AutopayRun, PriorCycle, PriorStatement) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
     identify(billingAccount);
+    selectPriorCycle;
+    readPriorStatement;
     checkRunnable;
     planRun;
     checkSomethingDue;
@@ -140,3 +140,28 @@ Scenario recordAutopayOutcome(AutopayInstruction, AutopayOutcome) {
         updateAutopayInstruction;
     }
 }
+
+// The previous cycle's journal is the single source of statement facts.
+Role PriorCycle {
+    business("Card account number") String accountId;
+    int cycleNo;
+}
+
+take BillingAccount as PriorCycle { mapsame; }
+atomic calculate selectPriorCycle(BillingAccount, PriorCycle) {
+    priorCycle = billingAccount;
+}
+
+Role PriorStatement {
+    business("Identifier of the last statement") String statementId;
+    long newBalance;
+    long minimumDue;
+    Date timelyOn;
+    long ytdInterest;
+    boolean graceApplied;
+    boolean cashGraceApplied;
+    boolean transferGraceApplied;
+    boolean promoGraceApplied;
+}
+
+atomic query readPriorStatement(PriorCycle, PriorStatement);

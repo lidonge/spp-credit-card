@@ -47,9 +47,7 @@ tables entities {
     table GL_JOURNAL(GlJournal) {
         primarykey(GlJournal.eventId);
         index byDay(GlJournal.businessDay);
-    }
-    table GL_REVERSAL(GlReversal) {
-        primarykey(GlReversal.originalEventId);
+        unique index byOriginal(GlJournal.originalEventId);
     }
     table GL_DAY_CLOSE(GlDayClose) {
         primarykey(GlDayClose.businessDay);
@@ -70,7 +68,7 @@ scope {
         repository glAccounts using records findAllGlAccounts;
         query glDailyBalances using mybatis "mappers/cardgl.xml#daySummary" summarizeDay;
         query trialLines using mybatis "mappers/cardgl.xml#trialBalance" trialBalanceLines;
-        repository glJournals where (eventId == glReversal.originalEventId) using records findOriginalJournal;
+        query glJournals using mybatis "mappers/cardgl.xml#original" findOriginalJournal;
         query trialLines using mybatis "mappers/cardgl.xml#currentTrialBalance" currentTrialLines;
         repository glPeriodAudits where (period == bookingDay.period) using records findPeriodAudit;
         query periodLines using mybatis "mappers/cardgl.xml#periodBalance" periodBalanceLines;

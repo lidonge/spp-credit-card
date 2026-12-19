@@ -33,7 +33,7 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | expireHold | releaseHold | CardTransaction (expiry) | - | same authorization key as a live posting |
 | recoverStandInHold | placeHold | PendingAuthorization | - | |
 | waiveFee | refundFee | FeeWaiver | - | waiver leaves the opening allowance consumed |
-| closeCycle | postInterest, billBuckets | Statement | BillingAccount | cycle roll: cycleNo and lastStatementOn are needed; the copied statement fields are open item 6 |
+| closeCycle | postInterest, billBuckets | Statement | BillingAccount | cycle number, last close date and daily accumulator reset |
 | assessFee | postFee | FeeCharge | - | first-year room bounded at zero |
 | settleDueDate | postFee (fee due) | FeeCharge (fee due) | BillingAccount | grace and full-paid streak, 1026.7(b)(12)(v)(B) |
 | settleWithNetwork | settleNetwork | SettlementRecord | - (was 1) | |
@@ -48,7 +48,7 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | resolveIssuerClaim | restore / absorbIssuerClaim | ClaimFinding | - | |
 | closeNetworkCase | settleNetworkLoss | NetworkClosure | - | |
 | bookCardEvent | postJournal | GlJournal | - | |
-| reverseCardEvent | postJournal | GlJournal (+ GlReversal) | - | |
+| reverseCardEvent | postJournal | GlJournal | - | unique original event on reversals |
 | ingestPresentment | bookPosting / bookMerchantCredit / bookReversal, bookPostingFees | ClearingRecord (+ CardTransaction) | PaymentAccount, replay Payment rows and CardTransaction (reversal) | no billing lock, see items 1, 3 |
 | postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount | open item 1 |
 | postMerchantCredit | bookMerchantCredit | CardTransaction | PaymentAccount | 1026.11(c) credit-balance clock (`holdingCredit`, `creditSince`), open item 1 |
@@ -93,6 +93,14 @@ penalty rate and defaults an active plan. The loss book is shared, so the accoun
 recovery position also has its own upper bound, the amount written off. The next recovery
 number comes from RecoveryEntry.
 
+### Statements and journal reversals (item 6)
+
+The previous statement is unique by account and cycle. Closing reads its grace flags, balance
+and year-to-date interest. Payment and autopay use that same statement for the minimum, balance
+and last timely date. A due run checks ownership and cycle against the supplied statement.
+Ordinary GL entries have a null original event. A reversal names its original in GlJournal
+under a unique index, so both the duplicate check and the audit trail use the posting itself.
+
 ## Open items
 
 1. `PaymentAccount.allocationRevision` (postings). It is never read, but its write is what orders a posting against a
@@ -107,8 +115,6 @@ number comes from RecoveryEntry.
    does not help because the posting and the receipt write different journals. Kept; SDK gap G1 below.
 3. Payment-side copies on PaymentAccount (`paidOnStatement`, `paidAfterDue`) and the rewrite of later Payment rows on
    reversal (`storeReplayPayments`). Depend on item 1.
-6. closeCycle copies of the last statement onto BillingAccount; reverseCardEvent writes GlReversal and GlJournal (could
-   be one record).
 7. Reward lots: `PointsBalance.points` (quantum) and the sum of `RewardLot.remaining` record the same fact twice.
 
 ## Read baseline before items 2 and 4–7

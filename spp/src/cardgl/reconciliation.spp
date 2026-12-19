@@ -16,8 +16,8 @@ atomic check checkReversalReference(GlReversal) {
     require(glReversal.originalEventId != BLANK, RejectionCode.ORIGINAL_EVENT_REQUIRED);
 }
 
-atomic check checkReversalAbsent(GlReversal) {
-    require(!glReversal, RejectionCode.REVERSAL_EXISTS);
+atomic check checkReversalAbsent(GlReversal, GlJournal[]) {
+    require(glJournals[originalEventId == glReversal.originalEventId].empty, RejectionCode.REVERSAL_EXISTS);
 }
 
 atomic check checkOriginalJournal(GlJournal[], BookingDay) {
@@ -47,7 +47,7 @@ atomic check checkSettlementGl(GlAccount, NetworkSettlement) {
 Scenario reverseCardEvent(GlJournal, GlJournal[], GlReversal, BookingDay, GlDayClose, GlPeriodClose, GlAccount[]) {
     checkEventId;
     checkReversalReference;
-    findGlReversal;
+    findOriginalJournal;
     checkReversalAbsent;
     findGlJournal(glJournal);
     checkEventAbsent;
@@ -57,17 +57,15 @@ Scenario reverseCardEvent(GlJournal, GlJournal[], GlReversal, BookingDay, GlDayC
     checkPeriodOpen;
     findGlDayClose;
     checkDayOpen;
-    findOriginalJournal;
     checkOriginalJournal;
     prepareJournalReversal;
     findAllGlAccounts;
     checkAccountsExist;
     transaction {
-        insertGlReversal;
-        insertGlJournal(glJournal);
         postJournal bounds {
             glAccounts.balance: [null, null];
         };
+        insertGlJournal(glJournal);
     }
 }
 

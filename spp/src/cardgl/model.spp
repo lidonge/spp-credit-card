@@ -80,7 +80,7 @@ Entity GlJournal short glJournal, glJournals {
     business("Reference of the source record, for example a transaction number") String sourceRef;
 }
 
-Entity GlReversal {
+Role GlReversal {
     business("Identifier of the original journal event") String originalEventId;
     business("Identifier of the reversing journal event") String eventId;
 }
@@ -239,6 +239,7 @@ atomic check checkPeriodOpen(GlPeriodClose) {
 }
 
 atomic calculate applyRule(GlJournal, PostingRule) {
+    glJournal.originalEventId = null;
     glJournal.debitCode = postingRule.debitCode;
     glJournal.creditCode = postingRule.creditCode;
 }
@@ -388,10 +389,10 @@ Scenario bookCardEvent(GlJournal, BookingDay, PostingRule, GlDayClose, GlPeriodC
     findAllGlAccounts;
     checkAccountsExist;
     transaction {
-        insertGlJournal;
         postJournal bounds {
             glAccounts.balance: [null, null];
         };
+        insertGlJournal;
     }
 }
 

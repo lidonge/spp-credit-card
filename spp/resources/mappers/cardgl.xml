@@ -78,12 +78,12 @@
   <!-- Business days of the month with journal entries, and how many of them have no day close. -->
   <select id="periodDays" resultType="result">
     select count(*) as dayCount,
-           coalesce(sum(case when c.businessDay is null then 1 else 0 end), 0) as unclosedCount
+           coalesce(sum(case when closedDay is null then 1 else 0 end), 0) as unclosedCount
     from (
       select distinct businessDay from GL_JOURNAL
       where businessDay &gt;= #{bookingDay.period} * 100 + 1 and businessDay &lt;= #{bookingDay.period} * 100 + 31
     ) d
-    left join GL_DAY_CLOSE c on c.businessDay = d.businessDay
+    left join (select businessDay as closedDay from GL_DAY_CLOSE) closed on closedDay = businessDay
   </select>
 
   <select id="currentTrialBalance" resultType="result">
@@ -97,4 +97,9 @@
     order by glCode
   </select>
 
+
+  <select id="original" resultType="result">
+    select * from GL_JOURNAL
+    where eventId = #{glReversal.originalEventId} or originalEventId = #{glReversal.originalEventId}
+  </select>
 </mapper>

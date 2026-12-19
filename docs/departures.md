@@ -149,9 +149,9 @@ Model:
   holiday rules of its own, a day is simply listed.
 * `Statement.dueOn` stays the disclosed due date. New `Statement.timelyOn` is the last day a payment is not late: `dueOn`, or the
   next day that is neither a weekend closure nor a calendar entry. `closeCycle` computes both (`prepareDueCalendar`,
-  `setDueDates`); `BillingAccount.lastDueOn` now carries `timelyOn`, so `cardpayment` marks a receipt credited after it as
-  `paidAfterDue` without a change, and `settleDueDate` refuses a run before `timelyOn` (`DUE_DATE_NOT_REACHED`). A statement
-  stored before this change has no `timelyOn` and is read with its `dueOn`.
+  `setDueDates`). `cardpayment` reads the previous statement and counts receipts credited after `timelyOn` in
+  `paidAfterDue`. `settleDueDate` refuses an early run (`DUE_DATE_NOT_REACHED`) and uses `dueOn` for older statements
+  with no `timelyOn`.
 
 Simplifications, not compliance claims:
 * The weekend rule defaults to off so that existing terms behave as before; a configuration that models mail must set it.

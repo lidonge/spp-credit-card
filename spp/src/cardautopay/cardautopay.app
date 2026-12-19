@@ -17,6 +17,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query priorStatement using mybatis "mappers/cardbilling.xml#prior" readPriorStatement;
         query autopayInstruction using mybatis "mappers/cardautopay.xml#arrangement" readAutopayArrangement;
     }
 }

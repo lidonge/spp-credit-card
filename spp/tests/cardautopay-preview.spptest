@@ -3,7 +3,8 @@ application cardplatform;
 
 // The statement S1 of account A1: balance 176500, minimum 7000 (read from cardbilling, faked here).
 fixture statement {
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; lastStatementId = "S1"; lastStatementBalance = 176500; lastMinimumDue = 7000 }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; }
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 176500; minimumDue = 7000 };
 }
 
 fixture minimumAutopay {
