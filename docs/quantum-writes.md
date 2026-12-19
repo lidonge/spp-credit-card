@@ -235,8 +235,8 @@ they are kept so behaviour stays identical. The posting paths read `PaymentAccou
 * **G1 (concurrency, item 1).** No construct orders a calculation over a snapshot of quantum positions against a
   concurrent transfer to those positions except a version-checked ordinary row. What would remove
   `allocationRevision`: either a read-set check on quantum positions read before the transaction ("these positions
-  have not moved since I read them", conflict = A-556 retry), or bounded retry of a bound violation (re-plan and rerun,
-  as noted for the metering pool) so that exact bounds could be used as a compare-and-set.
+  have not moved since I read them", conflict = A-556 retry), or bounded retry of a bound violation (re-plan and rerun)
+  so that exact bounds could be used as a compare-and-set.
 * **G2 (read cache, non-key reads).** `readCache` serves primary-key reads only. Reference reads by another key stay
   uncached: `findRulesOfProduct` (RewardRule by product, awardPoints), `nonReceivingDaysIn` (holiday calendar by regime and
   date range, closeCycle), `findAllGlAccounts` (bookCardEvent, reverseCardEvent; GlAccount also holds quantum balances),
