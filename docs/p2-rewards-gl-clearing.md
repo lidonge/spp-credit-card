@@ -10,16 +10,16 @@ cardledger and cardaccount in their APP (see spp/README.md, "Cross-domain value 
 ## cardrewards
 
 Points are a separate zero-sum quantum space (unit: points):
-`PointsPool.issued` (issuer, runs negative) and `PointsBalance.points` (cardholder).
+`PointsPool.issued` (issuer, runs negative) and `RewardLot.remaining` (cardholder).
 
 | Service | What it does | Transfers |
 | --- | --- | --- |
 | `maintainRewardProgram`, `maintainRewardRule` | Per product: value of 100 points in minor units, expiry months, smallest redemption. Per product and merchant category: earn multiplier in percent (100 = 1 point per currency unit; category `ALL` is the product default) | none |
 | `openPointsPool`, `openPointsAccount` | Open the issuer pool and a cardholder points account | none |
-| `awardPoints` | Earn on a posted transaction. points = floor(amount * multiplier / 10000). One lot per transaction (idempotent by transaction id), expiry day = earn day + program months | `PointsPool.issued -> PointsBalance.points` |
-| `reversePoints` | Refund or dispute lost: takes back floor(earned * refunded_total / amount) minus what was already taken back, capped by the points left in the lot; the rest is recorded as `unrecovered` | `PointsBalance.points -> PointsPool.issued` |
-| `redeemPoints` | Statement credit = floor(points * value per 100 points / 100), oldest lots first | one update (`redeemForCredit`): points back to the pool; `CardBalance.cyclePurchase -> RewardsExpense.position` (money); `CardLine.used -> CardLine.available` (line) |
-| `expirePoints` | Expires the open lots whose expiry day is on or before the given day, for one account (a batch driver loops over accounts) | `PointsBalance.points -> PointsPool.issued` |
+| `awardPoints` | Earn on a posted transaction. points = floor(amount * multiplier / 10000). One lot per transaction (idempotent by transaction id), expiry day = earn day + program months | `PointsPool.issued -> RewardLot.remaining` |
+| `reversePoints` | Refund or dispute lost: takes back floor(earned * refunded_total / amount) minus what was already taken back, capped by the points left in the lot; the view reports the rest as `unrecovered` | `RewardLot.remaining -> PointsPool.issued` |
+| `redeemPoints` | Statement credit = floor(points * value per 100 points / 100), oldest lots first | one transaction (`returnPoints` and `redeemForCredit`): points back to the pool; `CardBalance.cyclePurchase -> RewardsExpense.position` (money); `CardLine.used -> CardLine.available` (line) |
+| `expirePoints` | Expires the open lots whose expiry day is on or before the given day, for one account (a batch driver loops over accounts) | `RewardLot.remaining -> PointsPool.issued` |
 
 Worked example (product GOLD, 100 points = 100 minor units, 12 months): a 123.45 dining
 purchase at 300 percent earns floor(12345 * 300 / 10000) = 370 points; a refund of 50.00 takes back

@@ -69,14 +69,14 @@ Scenario redeemRewardAward(RewardRedemption, RewardAward, RewardLot[], PointsBal
     checkAwardAvailable;
     priceAward;
     checkRedemption;
+    checkDebitPlan;
     findRedemptionLots;
     allocateRedemptionLots;
     checkLotsCoverRedemption;
     transaction {
-        insertRewardRedemption;
-        updateRewardLot;
         returnPoints bounds {
-            pointsBalance.points: [0, null];
+            rewardLots.remaining: [0, null];
         };
+        insertRewardRedemption;
     }
 }

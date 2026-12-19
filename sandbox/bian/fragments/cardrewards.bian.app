@@ -1,11 +1,11 @@
 @parameter(path="RewardPointsAccount/Initiate", method="POST", tag="BIAN RewardPointsAccount")
 @payload(request = "PointsBalance.accountId=body.RewardPointsLogReference.LogIdentification.IdentifierValue, PointsBalance.productCode=body.Spp.productCode, PoolOpening.openedOn=body.RewardPointsLogReference.LogDate.DateTimeContent",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, RewardPointsLogReference.LogDate.DateTimeContent=PointsBalance.openedOn, RewardPointsLogPosition.PositionValue=PointsBalance.points, Spp.productCode=PointsBalance.productCode")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, RewardPointsLogReference.LogDate.DateTimeContent=PointsBalance.openedOn, RewardPointsLogPosition.PositionValue=PointsTotal.points, Spp.productCode=PointsBalance.productCode")
 { openPointsAccount; }
 
 @parameter(path="RewardPointsAccount/{rewardpointsaccountid}/Retrieve", method="GET", tag="BIAN RewardPointsAccount")
 @payload(request = "PointsBalance.accountId=path.rewardpointsaccountid",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, RewardPointsLogReference.LogDate.DateTimeContent=PointsBalance.openedOn, RewardPointsLogPosition.PositionValue=PointsBalance.points, Spp.productCode=PointsBalance.productCode")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, RewardPointsLogReference.LogDate.DateTimeContent=PointsBalance.openedOn, RewardPointsLogPosition.PositionValue=PointsTotal.points, Spp.productCode=PointsBalance.productCode")
 { viewPointsBalance; }
 
 @parameter(path="RewardPointsAccount/{rewardpointsaccountid}/Update", method="PUT", tag="BIAN RewardPointsAccount")
@@ -64,27 +64,27 @@
 
 @parameter(path="RewardPointsAccount/{rewardpointsaccountid}/Expiration/Initiate", method="POST", tag="BIAN RewardPointsAccount")
 @payload(request = "PointsExpiry.asOf=body.Spp.asOf, PointsBalance.accountId=path.rewardpointsaccountid, RewardLot.accountId=path.rewardpointsaccountid, PointsPool.poolId=body.Spp.poolReference",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.asOf=PointsExpiry.asOf, Spp.expiredPoints=PointsExpiry.expired, RewardPointsLogPosition.PositionValue=PointsBalance.points")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.asOf=PointsExpiry.asOf, Spp.expiredPoints=PointsExpiry.expired, RewardPointsLogPosition.PositionValue=PointsTotal.points")
 { expirePoints; }
 
 @parameter(path="RewardPointsAccount/{rewardpointsaccountid}/Expiration/{expirationid}/Capture", method="PUT", tag="BIAN RewardPointsAccount")
 @payload(request = "PointsExpiry.asOf=path.expirationid, PointsBalance.accountId=path.rewardpointsaccountid, RewardLot.accountId=path.rewardpointsaccountid, PointsPool.poolId=body.Spp.poolReference",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.asOf=PointsExpiry.asOf, Spp.expiredPoints=PointsExpiry.expired, RewardPointsLogPosition.PositionValue=PointsBalance.points")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.asOf=PointsExpiry.asOf, Spp.expiredPoints=PointsExpiry.expired, RewardPointsLogPosition.PositionValue=PointsTotal.points")
 { expirePoints; }
 
 @parameter(path="RewardPointsAccount/{rewardpointsaccountid}/Expiration/{expirationid}/Update", method="PUT", tag="BIAN RewardPointsAccount")
 @payload(request = "PointsExpiry.asOf=path.expirationid, PointsBalance.accountId=path.rewardpointsaccountid, RewardLot.accountId=path.rewardpointsaccountid, PointsPool.poolId=body.Spp.poolReference",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.asOf=PointsExpiry.asOf, Spp.expiredPoints=PointsExpiry.expired, RewardPointsLogPosition.PositionValue=PointsBalance.points")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.asOf=PointsExpiry.asOf, Spp.expiredPoints=PointsExpiry.expired, RewardPointsLogPosition.PositionValue=PointsTotal.points")
 { expirePoints; }
 
 @parameter(path="RewardPointsAwardsAndRedemption/{rewardpointsawardsandredemptionid}/Award/{awardid}/Update", method="PUT", tag="BIAN RewardPointsAwardsAndRedemption")
 @payload(request = "PointsReversal.txnId=path.awardid, PointsReversal.refundAmount=body.Spp.refundAmount, PointsReversal.reason=body.Spp.reason, PointsBalance.accountId=path.rewardpointsawardsandredemptionid, RewardLot.accountId=path.rewardpointsawardsandredemptionid, PointsPool.poolId=body.Spp.poolReference",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.transactionReference=PointsReversal.txnId, Spp.refundAmount=PointsReversal.refundAmount, Spp.claw=PointsReversal.claw, RewardPointsLogPosition.PositionValue=PointsBalance.points")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.transactionReference=PointsReversal.txnId, Spp.refundAmount=PointsReversal.refundAmount, Spp.claw=PointsReversal.claw, RewardPointsLogPosition.PositionValue=PointsTotal.points")
 { reversePoints; }
 
 @parameter(path="RewardPointsAccount/{rewardpointsaccountid}/Capture/{captureid}/Update", method="PUT", tag="BIAN RewardPointsAccount")
 @payload(request = "PointsReversal.txnId=path.captureid, PointsReversal.refundAmount=body.Spp.refundAmount, PointsReversal.reason=body.Spp.reason, PointsBalance.accountId=path.rewardpointsaccountid, RewardLot.accountId=path.rewardpointsaccountid, PointsPool.poolId=body.Spp.poolReference",
-         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.transactionReference=PointsReversal.txnId, Spp.refundAmount=PointsReversal.refundAmount, Spp.claw=PointsReversal.claw, RewardPointsLogPosition.PositionValue=PointsBalance.points")
+         response = "RewardPointsLogReference.LogIdentification.IdentifierValue=PointsBalance.accountId, Spp.transactionReference=PointsReversal.txnId, Spp.refundAmount=PointsReversal.refundAmount, Spp.claw=PointsReversal.claw, RewardPointsLogPosition.PositionValue=PointsTotal.points")
 { reversePoints; }
 
 @parameter(path="RewardPointsAwardsAndRedemption/{rewardpointsawardsandredemptionid}/Redemption/{redemptionid}/Update", method="PUT", tag="BIAN RewardPointsAwardsAndRedemption")

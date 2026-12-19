@@ -214,9 +214,9 @@ Every row is a list of plain two-party transfers; there is no multi-leg
 operator. When a posting or a payment touches both spaces, all its transfers
 run in one transaction, so either both spaces move or neither does.
 
-Reward points are a third space (`PointsPool.issued`, `PointsBalance.points`). It is not
-mixed with money: a statement-credit redemption is one update with a points transfer
-(balance to pool) and, in the money space, `CardBalance.cyclePurchase -> RewardsExpense.position`
+Reward points are a third space (`PointsPool.issued`, `RewardLot.remaining`). It is not
+mixed with money: a statement-credit redemption is one transaction with transfers
+(lots to pool) and, in the money space, `CardBalance.cyclePurchase -> RewardsExpense.position`
 with `CardLine.used -> CardLine.available` for the same amount.
 
 The general ledger is a fourth space (`GlAccount.balance`, debits minus credits, domain
@@ -275,7 +275,7 @@ quantum update in the owning domain (see the section on `CardBalance` above):
 | `carddispute` | `DisputeSuspense` (`position`, `networkRecoverable`, `absorbed`) | `CardBalance`, `CardLine`, `InterestIncome`, `FeeIncome` | `holdProvisional`, `settleDispute`, `settleNetworkLoss`, `holdIssuerClaim`, `restoreIssuerClaim`, `absorbIssuerClaim` |
 | `carddelinquency` | `ChargeOffLoss` (`total`, `recovered`) | `CardBalance`, `CardLine`, `IssuerPool` | `writeOff`, `recordRecovery` |
 | `cardledger` | `NetworkSettlement`, `PostingFunding`, `CardBalance` | `CardLine` | `bookPosting`, `bookFunding`, `unbookFunding`, `bookReversal`, `bookMerchantCredit` |
-| `cardrewards` | `PointsPool`, `PointsBalance` (points space), `RewardsExpense` | `CardBalance`, `CardLine` | `redeemForCredit` |
+| `cardrewards` | `PointsPool`, `RewardLot` (points space), `RewardsExpense` | `CardBalance`, `CardLine` | `returnPoints`, `redeemForCredit` |
 | `cardclearing` | `IssuerFunding` | `NetworkSettlement` (cardledger), `DisputeSuspense` (carddispute), `PaymentClearing` (cardpayment), `ChargeOffLoss` (carddelinquency) | `settleNetwork`, `settleChargeback`, `sweepPayments`, `sweepRecoveries` |
 | `cardsecured` | none | `CardBalance`, `CardLine`, `InterestIncome` | `postOverdraftCharge` |
 

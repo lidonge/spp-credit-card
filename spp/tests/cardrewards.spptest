@@ -67,7 +67,7 @@ test "A rule can be changed and a negative multiplier is rejected" scenario main
         rewardRule = { productCode = "GOLD" }
     }
     expect accepted;
-    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 40;
+    expect transfer PointsPool "POOL".issued -> RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDc".remaining : 40;
     request maintainRewardRule {
         rewardRule = { productCode = "GOLD"; categoryCode = "5812" };
         ruleChange = { multiplierPct = -1; maintainedBy = "ops" }
@@ -87,9 +87,11 @@ test "Dining earns 3x: 123.45 gives 370 points" scenario awardPoints {
     }
     // 12345 * 300 / 10000 = 370.35, rounded down to 370
     expect accepted;
-    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 370;
-    expect PointsBalance "A1".points == 370;
+    expect transfer PointsPool "POOL".issued -> RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDE".remaining : 370;
     expect PointsPool "POOL".issued == -370;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 370;
 }
 
 test "A category without a rule earns at the product default" scenario awardPoints {
@@ -104,7 +106,7 @@ test "A category without a rule earns at the product default" scenario awardPoin
     }
     // 5099 * 100 / 10000 = 50.99, rounded down to 50
     expect accepted;
-    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 50;
+    expect transfer PointsPool "POOL".issued -> RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDI".remaining : 50;
 }
 
 test "Groceries earn 2x" scenario awardPoints {
@@ -119,7 +121,7 @@ test "Groceries earn 2x" scenario awardPoints {
     }
     // 8000 * 200 / 10000 = 160
     expect accepted;
-    expect transfer PointsPool "POOL".issued -> PointsBalance "A1".points : 160;
+    expect transfer PointsPool "POOL".issued -> RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDM".remaining : 160;
 }
 
 test "A purchase too small to earn a point is rejected" scenario awardPoints {
@@ -172,8 +174,15 @@ test "A partial refund takes back points in proportion, then the rest" scenario 
     }
     // floor(370 * 5000 / 12345) = floor(149.86) = 149
     expect accepted;
-    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 149;
-    expect PointsBalance "A1".points == 221;
+    expect transfer RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDE".remaining -> PointsPool "POOL".issued : 149;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 221;
+    request viewRewardTransaction { rewardTransactionSelection = { accountId = "A1"; transactionRef = "T1"; kind = AWARD } }
+    expect accepted;
+    expect reply.lotHistory.refunded == 5000;
+    expect reply.lotHistory.clawed == 149;
+    expect reply.lotHistory.status == OPEN;
     request {
         pointsReversal = { txnId = "T1"; refundAmount = 7345; reason = REFUND };
         pointsBalance = { accountId = "A1" };
@@ -182,9 +191,11 @@ test "A partial refund takes back points in proportion, then the rest" scenario 
     }
     // floor(370 * 12345 / 12345) = 370, minus the 149 already taken back = 221
     expect accepted;
-    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 221;
-    expect PointsBalance "A1".points == 0;
+    expect transfer RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDE".remaining -> PointsPool "POOL".issued : 221;
     expect PointsPool "POOL".issued == 0;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 0;
 }
 
 test "A refund above the purchase amount is rejected" scenario reversePoints {
@@ -226,15 +237,17 @@ test "Points expire after twelve months, not before" scenario expirePoints {
         rewardLot = { accountId = "A1" }
     }
     expect accepted;
-    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 370;
-    expect PointsBalance "A1".points == 0;
+    expect transfer RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDE".remaining -> PointsPool "POOL".issued : 370;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 0;
 }
 
 test "The points balance can be read back" scenario viewPointsBalance {
     use earnedDining;
     request { pointsBalance = { accountId = "A1" } }
     expect accepted;
-    expect reply.pointsBalance.points == 370;
+    expect reply.pointsTotal.points == 370;
 }
 
 fixture earnedBig {
@@ -275,9 +288,11 @@ test "Redeeming 1000 points is a 10.00 statement credit from the rewards expense
     }
     // credit = 1000 * 100 / 100 = 1000 minor units
     expect accepted;
-    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 1000;
-    expect PointsBalance "A1".points == 5000;
+    expect transfer RewardLot "spp-composite:QTE.MjAyNzEyMDU.VDE".remaining -> PointsPool "POOL".issued : 1000;
     expect RewardRedemption "R1".credit == 1000;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 5000;
     // one update over three spaces: points, the credit off the purchases into the expense, the line back
     expect CardBalance "A1".cyclePurchase == 19000;
     expect RewardsExpense "EXP".position == 1000;
@@ -348,10 +363,14 @@ test "Points spent before a refund cannot be taken back and are recorded as unre
     }
     // all 6000 points were redeemed: nothing remains to take back
     expect accepted;
-    expect PointsBalance "A1".points == 0;
     expect RewardsExpense "EXP".position == 6000;
-    expect reply.rewardLots[0].unrecovered == 6000;
-    expect reply.rewardLots[0].status == REVERSED;
+    request listRewardLots { rewardLot = { accountId = "A1" } }
+    expect accepted;
+    expect reply.lotHistories[0].unrecovered == 6000;
+    expect reply.lotHistories[0].status == REVERSED;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 0;
 }
 
 test "The rewards expense book is opened once" scenario openRewardsExpense {
@@ -389,10 +408,14 @@ test "Catalogue redemption takes eligible oldest lots at the configured price ex
         pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
     }
     expect accepted;
-    expect transfer PointsBalance "A1".points -> PointsPool "POOL".issued : 600;
+    // The issuer journal nets both lot debits into one return of 600 points.
+    expect PointsPool "POOL".issued == -370;
+    expect reply.pointsMove.points == 600;
     expect RewardRedemption "AW1".credit == 0;
     expect RewardRedemption "AW1".awardCode == "BAG";
-    expect PointsBalance "A1".points == 370;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 370;
     request {
         rewardRedemption = { redemptionId = "AW1"; accountId = "A1"; redeemedOn = "2026-12-20"; awardCode = "BAG" };
         pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
@@ -431,7 +454,9 @@ test "Catalogue redemption rejects expired points and unavailable awards without
         pointsPool = { poolId = "POOL" }; rewardProgram = { productCode = "GOLD" }
     }
     expect rejected INSUFFICIENT_POINTS;
-    expect PointsBalance "A1".points == 970;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 970;
 }
 
 test "Expiry view totals remaining points for one account and exact date" scenario viewPointsExpiration {
@@ -461,7 +486,9 @@ test "Expiry view totals remaining points for one account and exact date" scenar
     request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271206 } }
     expect accepted;
     expect reply.pointsExpirationView.pointsRemaining == 100;
-    expect PointsBalance "A1".points == 630;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 630;
     request { pointsExpirationSelection = { accountId = "A2"; expiryDay = 20271205 } }
     expect rejected PARTICIPANT_NOT_IDENTIFIED;
     request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271207 } }
@@ -480,7 +507,9 @@ test "Expiry view returns zero after an existing lot expires" scenario viewPoint
     request { pointsExpirationSelection = { accountId = "A1"; expiryDay = 20271205 } }
     expect accepted;
     expect reply.pointsExpirationView.pointsRemaining == 0;
-    expect PointsBalance "A1".points == 0;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 0;
 }
 
 test "Award lookup returns one account-scoped transaction and its lot state" scenario viewRewardTransaction {
@@ -490,7 +519,7 @@ test "Award lookup returns one account-scoped transaction and its lot state" sce
     expect reply.rewardLot.txnId == "T1";
     expect reply.rewardLot.earned == 370;
     expect reply.rewardLot.remaining == 370;
-    expect reply.rewardLot.status == OPEN;
+    expect reply.lotHistory.status == OPEN;
     request { rewardTransactionSelection = { accountId = "A2"; transactionRef = "T1"; kind = AWARD } }
     expect rejected PARTICIPANT_NOT_IDENTIFIED;
     request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "UNKNOWN"; kind = AWARD } }
@@ -519,9 +548,37 @@ test "Redemption lookup is scoped by account and requires an explicit transactio
     expect accepted;
     expect reply.rewardLot.earned == 6000;
     expect reply.rewardLot.remaining == 5000;
-    expect PointsBalance "A1".points == 5000;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 5000;
     request { rewardTransactionSelection = { accountId = "A2"; transactionRef = "T1"; kind = REDEMPTION } }
     expect rejected PARTICIPANT_NOT_IDENTIFIED;
     request { rewardTransactionSelection = { accountId = "A1"; transactionRef = "T1" } }
     expect rejected REWARD_TRANSACTION_KIND_REQUIRED;
+}
+
+test "One expiry returns the outstanding points of each due lot and cannot consume them twice" scenario expirePoints {
+    use earnedDining;
+    request grantBonusPoints {
+        bonusGrant = { accountId = "A1"; bonusRef = "WELCOME"; points = 700; grantedOn = "2026-12-06" };
+        pointsPool = { poolId = "POOL" }
+    }
+    expect accepted;
+    request {
+        pointsBalance = { accountId = "A1" }; pointsPool = { poolId = "POOL" };
+        pointsExpiry = { asOf = "2027-12-06" }
+    }
+    expect accepted;
+    expect reply.pointsExpiry.expired == 1070;
+    expect reply.pointsTotal.points == 0;
+    expect PointsPool "POOL".issued == 0;
+    request listRewardLots { rewardLot = { accountId = "A1" } }
+    expect accepted;
+    expect reply.lotHistories[0].status == EXPIRED;
+    expect reply.lotHistories[1].status == EXPIRED;
+    request {
+        pointsBalance = { accountId = "A1" }; pointsPool = { poolId = "POOL" };
+        pointsExpiry = { asOf = "2027-12-07" }
+    }
+    expect rejected NOTHING_TO_EXPIRE;
 }

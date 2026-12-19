@@ -69,9 +69,11 @@ test "A quote checks a redemption and prices it without moving points or money" 
     expect accepted;
     expect reply.rewardRedemption.points == 1000;
     expect reply.rewardRedemption.credit == 1000;
-    expect PointsBalance "A1".points == 6000;
     expect CardBalance "A1".cyclePurchase == 20000;
     expect CardLine "A1".used == 20000;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 6000;
     // the same redemption identifier is still free for the real redemption
     request redeemPoints {
         rewardRedemption = { redemptionId = "Q1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
@@ -82,7 +84,9 @@ test "A quote checks a redemption and prices it without moving points or money" 
         rewardLot = { accountId = "A1" }
     }
     expect accepted;
-    expect PointsBalance "A1".points == 5000;
+    request viewPointsBalance { pointsBalance = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pointsTotal.points == 5000;
     request quoteRedemption {
         rewardRedemption = { redemptionId = "Q1"; accountId = "A1"; points = 1000; redeemedOn = "2026-12-20" };
         pointsBalance = { accountId = "A1" };

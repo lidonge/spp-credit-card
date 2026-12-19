@@ -19,8 +19,42 @@ Contract RewardTransactionSelection {
     RewardTransactionKind kind;
 }
 
+Role LotHistory short lotHistory, lotHistories {
+    String accountId;
+    String txnId;
+    long expiryDay;
+    long refunded;
+    long clawed;
+    long unrecovered;
+    long remaining;
+    boolean expired;
+    LotStatus status;
+    ReversalReason lastReason;
+}
+
+take LotHistory as RewardLot { mapsame; }
+
+Role LotSelection {
+    String accountId;
+    String txnId;
+    boolean allLots;
+}
+
+atomic calculate selectLotHistory(RewardLot, LotSelection) {
+    lotSelection.accountId = rewardLot.accountId;
+    lotSelection.allLots = true;
+}
+
+atomic calculate selectAwardHistory(RewardTransactionSelection, LotSelection) {
+    lotSelection.accountId = rewardTransactionSelection.accountId;
+    lotSelection.txnId = rewardTransactionSelection.transactionRef;
+    lotSelection.allLots = false;
+}
+
+atomic query readLotHistories(LotSelection, LotHistory[]);
+atomic query findExpiringLots(PointsExpirationSelection, RewardLot[]);
 atomic query readPointsExpiration(PointsExpirationSelection, PointsExpirationView);
-atomic query readTransactionAward(RewardTransactionSelection, RewardLot);
+atomic query readTransactionAward(LotSelection, LotHistory);
 atomic query readTransactionRedemption(RewardTransactionSelection, RewardRedemption);
 
 atomic check checkTransactionKind(RewardTransactionSelection) {
@@ -29,16 +63,49 @@ atomic check checkTransactionKind(RewardTransactionSelection) {
         RejectionCode.REWARD_TRANSACTION_KIND_REQUIRED);
 }
 
-readonly Scenario viewPointsExpiration(PointsExpirationSelection, PointsExpirationView) {
-    readPointsExpiration;
-    identify(pointsExpirationView);
+atomic calculate describeLots(RewardLot[], LotHistory[]) {
+    for (LotHistory detail : lotHistories) {
+        RewardLot item = rewardLots[txnId == detail.txnId].one;
+        describeAward(item, detail);
+    }
 }
 
-readonly Scenario viewRewardTransaction(RewardTransactionSelection, RewardLot, RewardRedemption) {
+atomic calculate describeAward(RewardLot, LotHistory) {
+    lotHistory.remaining = rewardLot.remaining;
+    if (rewardLot.amount > 0) {
+        lotHistory.unrecovered = (rewardLot.earned * lotHistory.refunded / rewardLot.amount).roundDown(0) - lotHistory.clawed;
+    }
+    if (rewardLot.amount > 0 && lotHistory.refunded == rewardLot.amount) {
+        lotHistory.status = LotStatus.REVERSED;
+    } else if (lotHistory.expired) {
+        lotHistory.status = LotStatus.EXPIRED;
+    } else if (rewardLot.remaining == 0) {
+        lotHistory.status = LotStatus.EXHAUSTED;
+    } else {
+        lotHistory.status = LotStatus.OPEN;
+    }
+}
+
+atomic calculate totalExpiration(PointsExpirationView, RewardLot[]) {
+    pointsExpirationView.pointsRemaining = rewardLots.remaining.sum;
+}
+
+readonly Scenario viewPointsExpiration(PointsExpirationSelection, PointsExpirationView, RewardLot[]) {
+    readPointsExpiration;
+    identify(pointsExpirationView);
+    findExpiringLots;
+    totalExpiration;
+}
+
+readonly Scenario viewRewardTransaction(RewardTransactionSelection, RewardLot, RewardRedemption, LotSelection, LotHistory) {
     checkTransactionKind;
     if (rewardTransactionSelection.kind == RewardTransactionKind.AWARD) {
+        selectAwardHistory;
         readTransactionAward;
+        identify(lotHistory);
+        findRewardLot by lotHistory;
         identify(rewardLot);
+        describeAward;
     } else {
         readTransactionRedemption;
         identify(rewardRedemption);

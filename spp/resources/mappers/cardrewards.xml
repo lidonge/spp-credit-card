@@ -3,19 +3,11 @@
 <mapper namespace="cardrewards">
 
   <select id="pointsExpiration" resultType="result">
-    select accountId, expiryDay, sum(remaining) as pointsRemaining
+    select accountId, expiryDay
     from REWARD_LOT
     where accountId = #{pointsExpirationSelection.accountId}
       and expiryDay = #{pointsExpirationSelection.expiryDay}
     group by accountId, expiryDay
-  </select>
-
-  <select id="transactionAward" resultType="result">
-    select accountId, expiryDay, txnId, categoryCode, amount, multiplierPct,
-           earned, remaining, refunded, clawed, unrecovered, status, lastReason
-    from REWARD_LOT
-    where accountId = #{rewardTransactionSelection.accountId}
-      and txnId = #{rewardTransactionSelection.transactionRef}
   </select>
 
   <select id="transactionRedemption" resultType="result">
@@ -25,4 +17,25 @@
       and redemptionId = #{rewardTransactionSelection.transactionRef}
   </select>
 
+  <select id="lotHistory" resultType="result">
+    select accountId, txnId, expiryDay, coalesce(refundTotal, 0) as refunded,
+           coalesce(pointsTaken, 0) as clawed, lastReason,
+           case when expiredTxn is null then false else true end as expired
+    from REWARD_LOT
+    left join (
+      select txnId as refundedTxn, sum(refundAmount) as refundTotal,
+             sum(points) as pointsTaken, max(priorRefund) as lastStart
+      from REWARD_REVERSAL where accountId = #{lotSelection.accountId} group by txnId
+    ) refunds on refundedTxn = txnId
+    left join (
+      select txnId as lastTxn, priorRefund as refundStart, reason as lastReason
+      from REWARD_REVERSAL where accountId = #{lotSelection.accountId}
+    ) latest on lastTxn = txnId and refundStart = lastStart
+    left join (
+      select txnId as expiredTxn from REWARD_EXPIRY where accountId = #{lotSelection.accountId}
+    ) expirations on expiredTxn = txnId
+    where accountId = #{lotSelection.accountId}
+      and (#{lotSelection.allLots} = true or txnId = #{lotSelection.txnId})
+    order by expiryDay, txnId
+  </select>
 </mapper>

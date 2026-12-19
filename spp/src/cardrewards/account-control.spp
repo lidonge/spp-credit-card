@@ -61,13 +61,8 @@ atomic calculate planBonus(RewardLot, RewardProgram, BonusGrant, PointsMove) {
     rewardLot.amount = 0;
     rewardLot.multiplierPct = 0;
     rewardLot.earned = bonusGrant.points;
-    rewardLot.remaining = bonusGrant.points;
-    rewardLot.refunded = 0;
-    rewardLot.clawed = 0;
-    rewardLot.unrecovered = 0;
     Date expiry = bonusGrant.grantedOn + rewardProgram.expiryMonths months;
     rewardLot.expiryDay = expiry.year * 10000 + expiry.month * 100 + expiry.day;
-    rewardLot.status = LotStatus.OPEN;
     pointsMove.points = bonusGrant.points;
 }
 
