@@ -182,8 +182,8 @@ Entity BillingAccount {
     business("Cardholder opted in to over-limit transactions, Reg Z 1026.56") boolean overLimitOptIn;
     business("Credit limit at opening, base of the first-year fee cap") long initialLimit;
     business("Date the account was opened, start of the first year of the fee cap") Date openedOn;
-    business("Capped fees (annual, cash advance, balance transfer, foreign transaction) charged in the first year after opening") long firstYearFees;
-    business("Cycle number of the last annual fee, 0 for none") int lastAnnualCycle;
+    business("First-year allowance left under the opening limit") quantum long feeRoom;
+    business("Counterpart of the unused first-year allowance") quantum long feeReserve;
     business("Sequence of the open billing cycle, from 1") int cycleNo;
     business("Days captured in the open cycle") int days;
     business("Sum of daily billed purchase balances in the open cycle") long sumBilledPurchase;
@@ -194,7 +194,6 @@ Entity BillingAccount {
     long sumCycleTransfer;
     long sumBilledPromo;
     long sumCyclePromo;
-    business("Fees charged since the last statement, minor units") long cycleFees;
     business("New balance of the last statement") long lastStatementBalance;
     business("Minimum payment of the last statement") long lastMinimumDue;
     business("The last statement balance was paid in full by its due date, so purchases have a grace period") boolean graceRestored;
@@ -203,12 +202,7 @@ Entity BillingAccount {
     boolean cashRevolved;
     boolean transferRevolved;
     boolean promoRevolved;
-    business("Cycle number of the last late fee, 0 for none") int lastLateCycle;
-    business("Cycle number of the last returned payment fee, 0 for none") int lastReturnedCycle;
-    business("Cycle number of the last over-limit fee, 0 for none") int lastOverLimitCycle;
     business("Interest charged this calendar year") long ytdInterest;
-    business("Fees charged this calendar year") long ytdFees;
-    business("Fees charged by assessFee and settleDueDate so far; numbers the FeeCharge records") long feeCount;
 }
 
 // Business journal of the fees charged on their own (assessFee, the late fee of settleDueDate), A-576: one record per
@@ -335,6 +329,7 @@ Contract FeeRequest {
     Date assessedOn;
     business("Fee to charge, set by computeFee") long feeAmount;
     business("The fee falls in the first year after account opening, so it counts toward the cap, Reg Z 1026.52(a)") boolean firstYear;
+    business("Room read before pricing a posting") long room;
     business("The violation repeats one of the previous six billing cycles") boolean repeatViolation;
 }
 
@@ -479,22 +474,28 @@ atomic calculate resetCycleBalances(BillingAccount) {
     billingAccount.sumCycleTransfer = 0;
     billingAccount.sumBilledPromo = 0;
     billingAccount.sumCyclePromo = 0;
-    billingAccount.cycleFees = 0;
 }
 
-atomic calculate initAccount(BillingAccount, BookOpening) {
+take BillingAccount as RegulatoryLimits { mapsame; }
+
+Role OpeningAllowance { long amount; }
+
+quantum update openFeeRoom(BillingAccount, OpeningAllowance) {
+    billingAccount.feeReserve -> billingAccount.feeRoom : openingAllowance.amount;
+}
+
+atomic calculate initAccount(BillingAccount, BookOpening, RegulatoryLimits, OpeningAllowance) {
+    long capBp = regulatoryLimits.firstYearFeeCapBp;
+    if (billingAccount.regimeCode == US_REGZ) {
+        capBp = min(capBp, REGZ_FIRST_YEAR_CAP_BP);
+    }
+    openingAllowance.amount = max(0, billingAccount.initialLimit * capBp / BASIS_POINT_DIVISOR);
     billingAccount.cycleNo = 1;
     resetCycleBalances;
     billingAccount.lastStatementBalance = 0;
     billingAccount.lastMinimumDue = 0;
-    billingAccount.lastLateCycle = 0;
-    billingAccount.lastReturnedCycle = 0;
-    billingAccount.lastOverLimitCycle = 0;
-    billingAccount.lastAnnualCycle = 0;
-    billingAccount.firstYearFees = 0;
     billingAccount.openedOn = bookOpening.openedOn;
     billingAccount.ytdInterest = 0;
-    billingAccount.ytdFees = 0;
     billingAccount.overLimitOptIn = false;
     billingAccount.graceRestored = true;
     billingAccount.fullPaidCycles = 0;
@@ -618,13 +619,13 @@ atomic calculate computeMinimumPayment(CardBalance, BillingTerms, Statement, Min
 
 // Statement balances reconcile: previous balance + new charges + interest + fees
 // - payments = new balance. A feed that does not reconcile stops the close.
-atomic check checkActivityReconciles(BillingAccount, CycleClose, Statement, MinimumPayment) {
+atomic check checkActivityReconciles(BillingAccount, CycleClose, Statement, MinimumPayment, FeeSummary) {
     require(billingAccount.lastStatementBalance + cycleClose.purchases + cycleClose.cashAdvances + cycleClose.balanceTransfers + cycleClose.promotionalCharges
-        + billingAccount.cycleFees + statement.interestTotal - cycleClose.paymentsAndCredits == minimumPayment.newBalance,
+        + feeSummary.cycleFees + statement.interestTotal - cycleClose.paymentsAndCredits == minimumPayment.newBalance,
         RejectionCode.ACTIVITY_MISMATCH);
 }
 
-atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleClose, MinimumPayment) {
+atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleClose, MinimumPayment, FeeSummary) {
     statement.accountId = billingAccount.accountId;
     statement.cycleNo = billingAccount.cycleNo;
     statement.statementOn = cycleClose.statementOn;
@@ -634,20 +635,20 @@ atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleCl
     statement.cashAdvances = cycleClose.cashAdvances;
     statement.balanceTransfers = cycleClose.balanceTransfers;
     statement.promotionalCharges = cycleClose.promotionalCharges;
-    statement.feesCharged = billingAccount.cycleFees;
+    statement.feesCharged = feeSummary.cycleFees;
     statement.paymentsAndCredits = cycleClose.paymentsAndCredits;
     statement.newBalance = minimumPayment.newBalance;
     statement.minimumDue = minimumPayment.minimumDue;
     statement.lateFeeIfLate = billingTerms.lateFeeFirst;
-    if (billingAccount.lastLateCycle > 0 && billingAccount.cycleNo - billingAccount.lastLateCycle <= 6) {
+    if (feeSummary.lastLateCycle > 0 && billingAccount.cycleNo - feeSummary.lastLateCycle <= 6) {
         statement.lateFeeIfLate = billingTerms.lateFeeRepeat;
     }
     if (cycleClose.newYear) {
         statement.ytdInterest = statement.interestTotal;
-        statement.ytdFees = billingAccount.cycleFees;
+        statement.ytdFees = feeSummary.cycleFees;
     } else {
         statement.ytdInterest = billingAccount.ytdInterest + statement.interestTotal;
-        statement.ytdFees = billingAccount.ytdFees + billingAccount.cycleFees;
+        statement.ytdFees = feeSummary.yearFees;
     }
 }
 
@@ -743,7 +744,6 @@ atomic calculate rollCycle(BillingAccount, Statement) {
     billingAccount.transferRevolved = !statement.transferGraceApplied;
     billingAccount.cashRevolved = !statement.cashGraceApplied;
     billingAccount.ytdInterest = statement.ytdInterest;
-    billingAccount.ytdFees = statement.ytdFees;
     billingAccount.cycleNo += 1;
     resetCycleBalances;
 }
@@ -752,10 +752,10 @@ atomic calculate rollCycle(BillingAccount, Statement) {
 // safe-harbour amount (first or repeat violation within six cycles), and by the
 // dollar amount of the violation; one penalty fee per event; one over-limit fee
 // per cycle and only with the opt-in (1026.56).
-atomic check checkFeeAllowed(BillingAccount, FeeRequest, OverLimitConsent) {
+atomic check checkFeeAllowed(BillingAccount, FeeRequest, OverLimitConsent, FeeSummary) {
     require(!feeRequest.sameEventFeeCharged, RejectionCode.MULTIPLE_PENALTY_FEES);
     if (feeRequest.feeType == FeeType.ANNUAL) {
-        require(billingAccount.lastAnnualCycle == 0 || billingAccount.cycleNo - billingAccount.lastAnnualCycle >= YEAR_CYCLES, RejectionCode.ANNUAL_FEE_ALREADY_CHARGED);
+        require(feeSummary.lastAnnualCycle == 0 || billingAccount.cycleNo - feeSummary.lastAnnualCycle >= YEAR_CYCLES, RejectionCode.ANNUAL_FEE_ALREADY_CHARGED);
     }
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
         boolean consent = billingAccount.overLimitOptIn;
@@ -764,19 +764,19 @@ atomic check checkFeeAllowed(BillingAccount, FeeRequest, OverLimitConsent) {
                 && feeRequest.assessedOn != null && overLimitConsent.confirmationDeliveredOn <= feeRequest.assessedOn;
         }
         require(consent, RejectionCode.OVER_LIMIT_NOT_OPTED_IN);
-        require(billingAccount.lastOverLimitCycle != billingAccount.cycleNo, RejectionCode.OVER_LIMIT_FEE_ALREADY_CHARGED);
+        require(feeSummary.lastOverLimitCycle != billingAccount.cycleNo, RejectionCode.OVER_LIMIT_FEE_ALREADY_CHARGED);
     }
 }
 
-atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest, FeeSummary) {
     feeRequest.firstYear = false;
     feeRequest.repeatViolation = false;
-    long last = billingAccount.lastLateCycle;
+    long last = feeSummary.lastLateCycle;
     if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
-        last = billingAccount.lastReturnedCycle;
+        last = feeSummary.lastReturnedCycle;
     }
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
-        last = billingAccount.lastOverLimitCycle;
+        last = feeSummary.lastOverLimitCycle;
     }
     if (last > 0 && billingAccount.cycleNo - last <= 6) {
         feeRequest.repeatViolation = true;
@@ -842,13 +842,8 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
         amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
     }
     markFirstYear;
-    long capBp = regulatoryLimits.firstYearFeeCapBp;
-    if (regulatoryLimits.regimeCode == US_REGZ && capBp > REGZ_FIRST_YEAR_CAP_BP) {
-        capBp = REGZ_FIRST_YEAR_CAP_BP;
-    }
-    long room = billingAccount.initialLimit * capBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
-    if (feeRequest.firstYear && amount > room) {
-        amount = max(room, 0);
+    if (feeRequest.firstYear) {
+        amount = min(amount, billingAccount.feeRoom);
     }
     feeRequest.feeAmount = amount;
 }
@@ -857,12 +852,7 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
 atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest) {
     markFirstYear;
     if (feeRequest.firstYear) {
-        long capBp = regulatoryLimits.firstYearFeeCapBp;
-        if (regulatoryLimits.regimeCode == US_REGZ && capBp > REGZ_FIRST_YEAR_CAP_BP) {
-            capBp = REGZ_FIRST_YEAR_CAP_BP;
-        }
-        decimal(38,0) room = billingAccount.initialLimit * capBp / BASIS_POINT_DIVISOR - billingAccount.firstYearFees;
-        room = max(room, 0);
+        long room = feeRequest.room;
         postingFees.cashFee = min(postingFees.cashFee, room);
         room = room - postingFees.cashFee;
         postingFees.foreignFee = min(postingFees.foreignFee, room);
@@ -870,7 +860,7 @@ atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, F
     }
 }
 
-atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
+atomic calculate computeFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest, FeeSummary) {
     if (feeRequest.feeType in {FeeType.LATE, FeeType.RETURNED_PAYMENT, FeeType.OVER_LIMIT}) {
         computePenaltyFee;
     } else {
@@ -882,42 +872,37 @@ atomic check checkFeeDue(FeeRequest) {
     require(feeRequest.feeAmount > 0, RejectionCode.NO_FEE_DUE);
 }
 
-atomic calculate recordFeeTotals(BillingAccount, FeeRequest) {
-    billingAccount.cycleFees = billingAccount.cycleFees + feeRequest.feeAmount;
-    billingAccount.ytdFees = billingAccount.ytdFees + feeRequest.feeAmount;
-    if (feeRequest.firstYear) {
-        billingAccount.firstYearFees = billingAccount.firstYearFees + feeRequest.feeAmount;
-    }
-}
-
-atomic calculate recordFee(BillingAccount, FeeRequest, FeeCharge) {
-    recordFeeTotals;
-    billingAccount.feeCount += 1;
+// The journal key prevents two charges from using the same account sequence number.
+atomic calculate recordFee(BillingAccount, FeeRequest, FeeCharge, FeeSummary) {
     feeCharge.accountId = billingAccount.accountId;
-    feeCharge.feeNo = billingAccount.feeCount;
+    feeCharge.feeNo = feeSummary.feeCount + 1;
     feeCharge.feeType = feeRequest.feeType;
     feeCharge.amount = feeRequest.feeAmount;
     feeCharge.cycleNo = billingAccount.cycleNo;
     feeCharge.chargedOn = feeRequest.assessedOn;
-    if (feeRequest.feeType == FeeType.LATE) {
-        billingAccount.lastLateCycle = billingAccount.cycleNo;
-    }
-    if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
-        billingAccount.lastReturnedCycle = billingAccount.cycleNo;
-    }
-    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
-        billingAccount.lastOverLimitCycle = billingAccount.cycleNo;
-    }
-    if (feeRequest.feeType == FeeType.ANNUAL) {
-        billingAccount.lastAnnualCycle = billingAccount.cycleNo;
-    }
 }
 
 atomic check checkStandaloneFee(FeeRequest) {
     require(feeRequest.feeType not in {FeeType.CASH_ADVANCE, FeeType.FOREIGN}, RejectionCode.USE_POSTING_FOR_FEE);
 }
 
-atomic query lockBillingAccount(BillingAccount);
+Role FeeSummary {
+    long cycleFees;
+    long yearFees;
+    long feeCount;
+    int lastAnnualCycle;
+    int lastLateCycle;
+    int lastReturnedCycle;
+    int lastOverLimitCycle;
+}
+
+atomic query summarizeFees(BillingAccount, FeeSummary);
+
+readonly Scenario viewFeeSummary(BillingAccount, FeeSummary) {
+    findBillingAccount;
+    identify(billingAccount);
+    summarizeFees;
+}
 
 atomic calculate stampDueDateFee(FeeCharge, DueDateRun) {
     feeCharge.chargedOn = dueDateRun.processedOn;
@@ -957,7 +942,10 @@ quantum update postInterest(InterestIncome, CardBalance, CardLine, Statement) {
     cardLine.available -> cardLine.used : statement.interestTotal;
 }
 
-quantum update postFee(FeeIncome, CardBalance, CardLine, FeeRequest) {
+quantum update postFee(FeeIncome, CardBalance, CardLine, FeeRequest, BillingAccount) {
+    if (feeRequest.firstYear) {
+        billingAccount.feeRoom -> billingAccount.feeReserve : feeRequest.feeAmount;
+    }
     feeIncome.total -> cardBalance.fees : feeRequest.feeAmount;
     cardLine.available -> cardLine.used : feeRequest.feeAmount;
 }
@@ -1021,7 +1009,7 @@ Scenario openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
 }
 
 // The balance buckets are opened by cardledger (openLedgerPosition) with the account.
-Scenario openBillingAccount(BillingAccount, BillingTerms, BookOpening, CardAgreement) {
+Scenario openBillingAccount(BillingAccount, BillingTerms, BookOpening, CardAgreement, RegulatoryLimits, OpeningAllowance) {
     checkOpeningInput;
     findBillingAccount;
     checkAccountAbsent;
@@ -1033,9 +1021,11 @@ Scenario openBillingAccount(BillingAccount, BillingTerms, BookOpening, CardAgree
     }
     identify(billingTerms);
     checkAccountTerms;
+    findRegulatoryLimits by billingAccount;
     initAccount;
     transaction {
         insertBillingAccount;
+        openFeeRoom bounds { billingAccount.feeReserve: [null, null]; };
     }
 }
 
@@ -1054,7 +1044,7 @@ Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCaptu
 }
 
 Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
-        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[]) {
+        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[], FeeSummary) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;
@@ -1074,6 +1064,7 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
     checkStatementAbsent;
     computeInterest;
     computeMinimumPayment;
+    summarizeFees;
     checkActivityReconciles;
     buildStatement;
     prepareDueCalendar;
@@ -1099,7 +1090,7 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
 }
 
 Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
-        CardAccount, CreditLimitNotice, CardAgreement, OverLimitConsent, FeeCharge) {
+        CardAccount, CreditLimitNotice, CardAgreement, OverLimitConsent, FeeCharge, FeeSummary) {
     checkStandaloneFee;
     findBillingAccount;
     identify(billingAccount);
@@ -1121,6 +1112,7 @@ Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, Regulato
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
         findOverLimitConsent by billingAccount;
     }
+    summarizeFees;
     checkFeeAllowed;
     if (feeRequest.feeType == FeeType.OVER_LIMIT) {
         findCardAccount by billingAccount;
@@ -1140,16 +1132,16 @@ Scenario assessFee(BillingAccount, CardBalance, CardLine, BillingTerms, Regulato
     recordFee;
     transaction {
         postFee bounds {
+            billingAccount.feeRoom: [0, null];
             feeIncome.total: [null, null];
             cardLine.available: [null, null];
         };
-        updateBillingAccount;
         insertFeeCharge;
     }
 }
 
 Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, BillingTerms, RegulatoryLimits, FeeIncome, FeeRequest,
-        Statement, DueDateRun, CardAgreement, FeeCharge) {
+        Statement, DueDateRun, CardAgreement, FeeCharge, FeeSummary) {
     findBillingAccount;
     identify(billingAccount);
     findStatement;
@@ -1171,6 +1163,7 @@ Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, Bi
     findFeeIncome;
     identify(feeIncome);
     checkAccountTerms;
+    summarizeFees;
     checkDueReached;
     evaluateDueDate;
     computeFee;
@@ -1179,6 +1172,7 @@ Scenario settleDueDate(BillingAccount, PaymentAccount, CardBalance, CardLine, Bi
         stampDueDateFee;
         transaction {
             postFee bounds {
+                billingAccount.feeRoom: [0, null];
                 feeIncome.total: [null, null];
                 cardLine.available: [null, null];
             };

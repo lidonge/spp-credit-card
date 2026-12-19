@@ -652,7 +652,7 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     given BillingTerms "BASE" { productCode = "BASE"; cashFeeBp = 100; cashFeeMin = 100; foreignFeeBp = 100 };
     given BillingTerms "FX" { productCode = "FX"; cashFeeBp = 300; cashFeeMin = 500; foreignFeeBp = 300 };
     given CardAgreement "A1" { accountId = "A1"; billingTermsCode = "FX" };
-    given BillingAccount "A1" { regimeCode = "US"; accountId = "A1"; productCode = "BASE"; cycleNo = 2; openedOn = "2026-12-01"; initialLimit = 100000; cycleFees = 0; ytdFees = 0 };
+    given BillingAccount "A1" { regimeCode = "US"; accountId = "A1"; productCode = "BASE"; cycleNo = 2; openedOn = "2026-12-01"; feeRoom = 25000; feeReserve = -25000; initialLimit = 100000; };
     given RegulatoryLimits "US" { regimeCode = "US"; firstFeeCap = 3200; repeatFeeCap = 4300; minGraceDays = 21; firstYearFeeCapBp = 2500; effectiveFrom = "2026-12-01" };
     request {
         clearingRecord = { networkId = "VISA"; recordRef = "FX-CASH"; recordType = PRESENTMENT; segment = CASH;
@@ -674,7 +674,9 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect CardLine "A1".held == 10000;
     expect CardLine "A1".available == 20000;
     expect PendingAuthorization "AUTH1".holdStatus == OPEN;
-    expect BillingAccount "A1".cycleFees == 0;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 0;
     request viewClearingTotals { networkClearing = { networkId = "VISA" } }
     expect reply.clearingTotals.cleared == 0;
     request cardbilling.openIncomeBooks {
@@ -697,9 +699,11 @@ test "A missing fee book rolls back foreign cash posting and an identical presen
     expect CardLine "A1".used == 11831;
     expect CardLine "A1".available == 18169;
     expect FeeIncome "FEES".total == -830;
-    expect BillingAccount "A1".cycleFees == 830;
-    expect BillingAccount "A1".ytdFees == 830;
-    expect BillingAccount "A1".firstYearFees == 830;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 830;
+    expect reply.feeSummary.yearFees == 830;
+    expect BillingAccount "A1".feeRoom == 24170;
     expect NetworkSettlement "VISA".position == -11001;
     request viewClearingTotals { networkClearing = { networkId = "VISA" } }
     expect reply.clearingTotals.cleared == 11001;

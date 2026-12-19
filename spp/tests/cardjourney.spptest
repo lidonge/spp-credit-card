@@ -170,7 +170,9 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect CardBalance "A1".fees == 23000;
     expect CardLine "A1".used == 88000;
     expect CardLine "A1".available == 412000;
-    expect BillingAccount "A1".lastLateCycle == 2;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.lastLateCycle == 2;
 
     // ---- step 9: the card is lost and replaced; the old number is declined, the new one buys ----
     request carddevice.reportCardStatus { card = { cardNumber = "4111110000000013" }; cardStatusReport = { target = LOST } }

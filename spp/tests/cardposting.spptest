@@ -222,7 +222,9 @@ test "A standalone cash posting charges the percentage or minimum fee with its p
         networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect accepted;
-    expect BillingAccount "A1".cycleFees == 600;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 600;
     request {
         cardTransaction = { txnId = "CASH2"; accountId = "A1"; cardNumber = "CARD"; segment = CASH;
             amount = 5000; postedOn = "2026-11-01" };
@@ -233,8 +235,10 @@ test "A standalone cash posting charges the percentage or minimum fee with its p
     expect CardBalance "A1".fees == 1100;
     expect CardLine "A1".used == 26100;
     expect CardLine "A1".available == 23900;
-    expect BillingAccount "A1".cycleFees == 1100;
-    expect BillingAccount "A1".ytdFees == 1100;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 1100;
+    expect reply.feeSummary.yearFees == 1100;
     expect FeeIncome "FEES".total == -1100;
     expect NetworkSettlement "NET1".position == -25000;
 }
@@ -251,7 +255,7 @@ test "Cash advance fees stop at the first-year cap and resume on the anniversary
     }
     expect accepted;
     expect CardBalance "A1".fees == 12000;
-    expect BillingAccount "A1".firstYearFees == 12000;
+    expect BillingAccount "A1".feeRoom == 500;
     request {
         cardTransaction = { txnId = "C2"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2026-11-03" };
         networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
@@ -259,7 +263,7 @@ test "Cash advance fees stop at the first-year cap and resume on the anniversary
     // 125.00 cap: only 5.00 room left, the rest of the fee is waived
     expect accepted;
     expect CardBalance "A1".fees == 12500;
-    expect BillingAccount "A1".firstYearFees == 12500;
+    expect BillingAccount "A1".feeRoom == 0;
     request {
         cardTransaction = { txnId = "C3"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 1000; postedOn = "2027-10-31" };
         networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
@@ -274,7 +278,7 @@ test "Cash advance fees stop at the first-year cap and resume on the anniversary
     // the anniversary: the full fee, outside the cap
     expect accepted;
     expect CardBalance "A1".fees == 24500;
-    expect BillingAccount "A1".firstYearFees == 12500;
+    expect BillingAccount "A1".feeRoom == 0;
 }
 
 test "A foreign cash advance takes the cash fee first and the foreign fee from the room left" scenario postTransaction {
@@ -291,7 +295,7 @@ test "A foreign cash advance takes the cash fee first and the foreign fee from t
     expect reply.fxQuote.foreignFee == 500;
     expect CardBalance "A1".fees == 12500;
     expect FeeIncome "FEES".total == -12500;
-    expect BillingAccount "A1".firstYearFees == 12500;
+    expect BillingAccount "A1".feeRoom == 0;
 }
 
 test "A cash advance fee dated before the account opened is rejected" scenario postTransaction {
@@ -323,7 +327,9 @@ test "A posting cannot swap in the limits of another regime than the account's" 
         networkSettlement = { networkId = "NET1" }; feeIncome = { bookId = "FEES" }; regulatoryLimits = { regimeCode = "US" }
     }
     expect accepted;
-    expect BillingAccount "A1".cycleFees == 600;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 600;
 }
 
 // Payment watermark (A-576 audit, proposal 1): a posting records how many receipts the account had when it was booked

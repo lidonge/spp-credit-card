@@ -5,7 +5,8 @@ application cardplatform;
 // of fees, the line used 3000 more.
 fixture chargedFee {
     given FeeIncome "FEE" { bookId = "FEE"; total = -3000; openedOn = "2026-01-01" };
-    given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; regimeCode = "US-REGZ"; cycleFees = 3000; ytdFees = 3000 };
+    given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; regimeCode = "US-REGZ"; cycleNo = 1 };
+    given FeeCharge "spp-composite:QTE.MQ" { accountId = "A1"; feeNo = 1; cycleNo = 1; feeType = ANNUAL; amount = 3000 };
     given CardBalance "A1" { accountId = "A1"; fees = 3000 };
     given CardLine "A1" { accountId = "A1"; available = 997000; used = 3000; held = 0 };
     fake cardledger.findCardBalance returns { accountId = "A1"; fees = 3000 }
@@ -25,8 +26,10 @@ test "A waived fee goes back to the fee book and the line, in whole" scenario wa
     expect CardBalance "A1".fees == 0;
     expect CardLine "A1".used == 0;
     expect CardLine "A1".available == 1000000;
-    expect BillingAccount "A1".cycleFees == 0;
-    expect BillingAccount "A1".ytdFees == 0;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 0;
+    expect reply.feeSummary.yearFees == 0;
     expect FeeWaiver "W1".amount == 3000;
     expect FeeWaiver "W1".reasonRef == "GOODWILL-1";
 }
@@ -40,7 +43,9 @@ test "A partial waiver leaves the rest of the fee and a waiver identifier is use
     expect accepted;
     expect FeeIncome "FEE".total == -2000;
     expect CardBalance "A1".fees == 2000;
-    expect BillingAccount "A1".cycleFees == 2000;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 2000;
     request {
         feeWaiverRequest = { waiverId = "W1"; accountId = "A1"; amount = 1000; reasonRef = "GOODWILL-1"; waivedOn = "2026-12-10" };
         feeIncome = { bookId = "FEE" }
@@ -53,7 +58,9 @@ test "A partial waiver leaves the rest of the fee and a waiver identifier is use
     }
     expect accepted;
     expect CardBalance "A1".fees == 0;
-    expect BillingAccount "A1".cycleFees == 0;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.cycleFees == 0;
 }
 
 test "More than the fees of the open cycle cannot be waived" scenario waiveFee {

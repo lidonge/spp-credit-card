@@ -211,7 +211,7 @@ atomic check checkStandInHoldRecovered(Card, StandInDecision) {
 Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, PendingAuthorization, NetworkClearing,
         PostingRequest, CardTransaction, CardAccount, CardLine, CardBalance, NetworkSettlement, PostingPlan,
         BillingAccount, PaymentAccount, ReplayBalance, Payment[], ReversalMoves, StandInDecision,
-        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits) {
+        FxQuote, PostingFees, BillingTerms, CardAgreement, FeeRequest, FeeIncome, FeeBook, RegulatoryLimits, FeeAllowance) {
     checkRecordInput;
     findClearingRecord(clearingRecord);
     checkRecordAbsent;
@@ -286,40 +286,46 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
             }
         }
     }
-    transaction {
-        if (postingRequest.kind in {PostingKind.POST_MATCHED, PostingKind.POST_FORCED}) {
-            prepareFeeInput;
-            if (fxQuote.transactionCurrency != BLANK || fxQuote.billingCurrency != BLANK
-                    || fxQuote.sourceAmount != 0 || fxQuote.minorRatePpm != 0) {
-                checkFxQuote;
-                convertBillingAmount;
-                checkConvertedAmount;
-                checkPostingQuote;
-                returnPostingQuote;
+    if (postingRequest.kind in {PostingKind.POST_MATCHED, PostingKind.POST_FORCED}) {
+        prepareFeeInput;
+        if (fxQuote.transactionCurrency != BLANK || fxQuote.billingCurrency != BLANK
+                || fxQuote.sourceAmount != 0 || fxQuote.minorRatePpm != 0) {
+            checkFxQuote;
+            convertBillingAmount;
+            checkConvertedAmount;
+            checkPostingQuote;
+            returnPostingQuote;
+        }
+        if (postingFees.cash || fxQuote.transactionCurrency != fxQuote.billingCurrency) {
+            identify(billingAccount);
+            findCardAgreement by billingAccount;
+            if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+                findBillingTerms by cardAgreement;
+            } else {
+                findBillingTerms by billingAccount;
             }
-            if (postingFees.cash || fxQuote.transactionCurrency != fxQuote.billingCurrency) {
-                identify(billingAccount);
-                findCardAgreement by billingAccount;
-                if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
-                    findBillingTerms by cardAgreement;
-                } else {
-                    findBillingTerms by billingAccount;
-                }
-                identify(billingTerms);
-                checkAccountTerms;
-                pricePostingFees;
-                if (postingFees.total > 0) {
-                    findRegulatoryLimits;
-                    identify(regulatoryLimits);
-                    checkAccountRegime;
-                    checkFirstYearDates;
-                    capPostingFees;
-                }
-                checkPostingFees;
-                usePostingFeeQuote;
+            identify(billingTerms);
+            checkAccountTerms;
+            pricePostingFees;
+            if (postingFees.total > 0) {
+                findRegulatoryLimits;
+                identify(regulatoryLimits);
+                checkAccountRegime;
+                checkFirstYearDates;
+                findFeeAllowance by billingAccount;
+                identify(feeAllowance);
+                readAllowance;
+                capPostingFees;
+            }
+            checkPostingFees;
+            usePostingFeeQuote;
+            if (feeRequest.feeAmount > 0) {
+                findFeeBook by feeIncome;
+                checkPostingFeeBook;
             }
         }
-        insertClearingRecord(clearingRecord);
+    }
+    transaction {
         if (postingRequest.kind != PostingKind.NONE) {
             if (paymentAccount) {
                 updatePaymentAccount;
@@ -349,7 +355,6 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                             cardBalance.cyclePromo: [0, null];
                         };
             } else {
-                insertCardTransaction;
                 if (postingRequest.kind == PostingKind.POST_CREDIT) {
                     bookMerchantCredit bounds {
                                 cardLine.used: [0, null];
@@ -372,15 +377,12 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                                 networkSettlement.position: [null, null];
                             };
                     if (feeRequest.feeAmount > 0) {
-                        findFeeBook by feeIncome;
-                        checkPostingFeeBook;
-                        lockBillingAccount;
-                        recordFeeTotals;
-                        bookPostingFees bounds { feeIncome.total: [null, null]; cardLine.available: [null, null]; };
-                        updateBillingAccount;
+                        bookPostingFees bounds { feeAllowance.feeRoom: [0, null]; feeIncome.total: [null, null]; cardLine.available: [null, null]; };
                     }
                 }
+                insertCardTransaction;
             }
         }
+        insertClearingRecord(clearingRecord);
     }
 }

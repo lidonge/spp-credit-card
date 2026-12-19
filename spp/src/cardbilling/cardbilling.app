@@ -54,6 +54,7 @@ tables entities {
     }
     table FEE_WAIVER(FeeWaiver) {
         primarykey(FeeWaiver.waiverId);
+        index byCycle(FeeWaiver.accountId, FeeWaiver.cycleNo);
     }
     table DAY_CAPTURE(DayCapture) {
         primarykey(DayCapture.captureId);
@@ -67,7 +68,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
-        repository billingAccount where (accountId == billingAccount.accountId) using records for update lockBillingAccount;
+        query feeSummary using mybatis "mappers/cardbilling.xml#fees" summarizeFees;
         repository nonReceivingDays where (regimeCode == dueCalendar.regimeCode and day >= dueCalendar.fromOn) using records nonReceivingDaysIn;
         repository statements where (accountId == billingAccount.accountId) using records statementsOf;
         query statementSummaries using mybatis "mappers/cardbilling.xml#statementHistory" readStatementHistory;

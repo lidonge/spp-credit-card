@@ -3,9 +3,11 @@ domain cardbilling;
 Enum FeeWaiverRejection { INVALID_WAIVER, WAIVER_EXISTS, WAIVER_EXCEEDS_CYCLE_FEES, WAIVER_EXCEEDS_FEE_BALANCE }
 
 // A fee charged in the open cycle is waived in whole or in part: the issuer gives the fee back, the reverse of postFee.
-// Fees already on a statement are not waived here. The first-year cap counter is not reduced, so a waived fee still
+// Fees already on a statement are not waived here. The first-year cap usage is not reduced, so a waived fee still
 // uses up the cap (the conservative side for the cardholder).
 Entity FeeWaiver {
+    int cycleNo;
+    long yearReduction;
     business("Issuer waiver identifier, makes the request idempotent") String waiverId;
     business("Card account number") String accountId;
     business("Fee given back, minor units") long amount;
@@ -33,15 +35,15 @@ atomic check requireNewFeeWaiver(FeeWaiver) {
     require(!feeWaiver, FeeWaiverRejection.WAIVER_EXISTS);
 }
 
-atomic check checkWaiverCovered(BillingAccount, CardBalance, FeeWaiverRequest) {
-    require(feeWaiverRequest.amount <= billingAccount.cycleFees, FeeWaiverRejection.WAIVER_EXCEEDS_CYCLE_FEES);
+atomic check checkWaiverCovered(FeeSummary, CardBalance, FeeWaiverRequest) {
+    require(feeWaiverRequest.amount <= feeSummary.cycleFees, FeeWaiverRejection.WAIVER_EXCEEDS_CYCLE_FEES);
     require(feeWaiverRequest.amount <= cardBalance.fees, FeeWaiverRejection.WAIVER_EXCEEDS_FEE_BALANCE);
 }
 
-atomic calculate recordFeeWaiver(BillingAccount, FeeWaiver, FeeWaiverRequest) {
+atomic calculate recordFeeWaiver(BillingAccount, FeeWaiver, FeeWaiverRequest, FeeSummary) {
     feeWaiver = feeWaiverRequest;
-    billingAccount.cycleFees = billingAccount.cycleFees - feeWaiverRequest.amount;
-    billingAccount.ytdFees = max(billingAccount.ytdFees - feeWaiverRequest.amount, 0);
+    feeWaiver.cycleNo = billingAccount.cycleNo;
+    feeWaiver.yearReduction = min(feeWaiverRequest.amount, feeSummary.yearFees);
 }
 
 quantum update refundFee(FeeIncome, CardBalance, CardLine, FeeWaiver) {
@@ -49,7 +51,7 @@ quantum update refundFee(FeeIncome, CardBalance, CardLine, FeeWaiver) {
     cardLine.used -> cardLine.available : feeWaiver.amount;
 }
 
-Scenario waiveFee(FeeWaiverRequest, FeeWaiver, BillingAccount, CardBalance, CardLine, FeeIncome) {
+Scenario waiveFee(FeeWaiverRequest, FeeWaiver, BillingAccount, CardBalance, CardLine, FeeIncome, FeeSummary) {
     validateFeeWaiver;
     findBillingAccount by feeWaiverRequest;
     identify(billingAccount);
@@ -61,15 +63,15 @@ Scenario waiveFee(FeeWaiverRequest, FeeWaiver, BillingAccount, CardBalance, Card
     identify(cardLine);
     findFeeIncome;
     identify(feeIncome);
+    summarizeFees;
     checkWaiverCovered;
     recordFeeWaiver;
     transaction {
-        insertFeeWaiver;
         refundFee bounds {
             feeIncome.total: [null, null];
             cardBalance.fees: [0, null];
             cardLine.used: [0, null];
         };
-        updateBillingAccount;
+        insertFeeWaiver;
     }
 }

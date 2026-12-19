@@ -60,8 +60,8 @@ test "A due date on a weekday is also the last timely day (statement date plus g
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "PLAIN"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAIN" }; interestIncome = { bookId = "INT" };
@@ -80,8 +80,8 @@ test "Without a weekend rule a Saturday due date stays the last timely day" scen
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "PLAIN"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAIN" }; interestIncome = { bookId = "INT" };
@@ -100,8 +100,8 @@ test "A Saturday due date is timely through the next Monday" scenario closeCycle
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
@@ -120,8 +120,8 @@ test "A holiday due date is timely through the next day payments are received" s
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
@@ -140,8 +140,8 @@ test "A Saturday due date before a Monday holiday is timely through Tuesday" sce
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
@@ -162,8 +162,8 @@ test "The due day of the month is the first such day at least the grace days aft
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "DAY15"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY15" }; interestIncome = { bookId = "INT" };
@@ -182,8 +182,8 @@ test "A due day of the 31st falls on the last day of a short month" scenario clo
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "DAY31"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY31" }; interestIncome = { bookId = "INT" };
@@ -202,8 +202,8 @@ test "A due day of the 30th falls on the 29th of a leap February" scenario close
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "DAY30"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY30" }; interestIncome = { bookId = "INT" };
@@ -222,8 +222,8 @@ test "The due day stays the same numerical day in the next statement" scenario c
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "DAY31"; cycleNo = 2; days = 30;
         sumBilledPurchase = 0; sumCyclePurchase = 0; lastStatementBalance = 0; lastMinimumDue = 0;
-        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0; ytdFees = 0;
-        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; overLimitOptIn = false
+        graceRestored = true; lastCycleRevolved = false; ytdInterest = 0;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
     };
     request {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "DAY31" }; interestIncome = { bookId = "INT" };
@@ -246,7 +246,7 @@ test "A run on the Saturday due date is too early when Monday is the last timely
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
         lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; ytdInterest = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
@@ -269,7 +269,7 @@ test "A run on Sunday is still too early" scenario settleDueDate {
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
         lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; ytdInterest = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
@@ -292,7 +292,7 @@ test "A minimum payment received on the Monday after a Saturday due date gets no
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
         lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; ytdInterest = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
@@ -308,7 +308,9 @@ test "A minimum payment received on the Monday after a Saturday due date gets no
     }
     expect accepted;
     expect CardBalance "A1".fees == 0;
-    expect BillingAccount "A1".lastLateCycle == 0;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.lastLateCycle == 0;
 }
 
 test "A minimum payment received on the Tuesday after a Saturday due date is late" scenario settleDueDate {
@@ -317,7 +319,7 @@ test "A minimum payment received on the Tuesday after a Saturday due date is lat
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
         lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-02-01"; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; ytdInterest = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-30"; timelyOn = "2027-02-01";
@@ -334,7 +336,9 @@ test "A minimum payment received on the Tuesday after a Saturday due date is lat
     // Late fee = min(configured 3000, safe harbour 3200, minimum due 2500) = 2500.
     expect accepted;
     expect transfer FeeIncome "FEE".total -> CardBalance "A1".fees : 2500;
-    expect BillingAccount "A1".lastLateCycle == 3;
+    request cardbilling.viewFeeSummary { billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.feeSummary.lastLateCycle == 3;
 }
 
 test "An older statement without a last timely day uses its due date" scenario settleDueDate {
@@ -343,7 +347,7 @@ test "An older statement without a last timely day uses its due date" scenario s
     given BillingAccount "A1" { regimeCode = "US-REGZ";
         accountId = "A1"; productCode = "WEEKEND"; cycleNo = 3;
         lastStatementBalance = 20000; lastMinimumDue = 2500; lastStatementId = "S-A1-2"; lastDueOn = "2027-01-25"; graceRestored = true;
-        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; cycleFees = 0; lastLateCycle = 0; lastReturnedCycle = 0; lastOverLimitCycle = 0; ytdInterest = 0; ytdFees = 0; overLimitOptIn = false; lastCycleRevolved = false
+        days = 0; sumBilledPurchase = 0; sumCyclePurchase = 0; sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; ytdInterest = 0; overLimitOptIn = false; lastCycleRevolved = false
     };
     given Statement "S-A1-2" {
         statementId = "S-A1-2"; accountId = "A1"; cycleNo = 2; statementOn = "2027-01-05"; daysInCycle = 31; dueOn = "2027-01-25";

@@ -22,9 +22,12 @@ bind pricePostingFees to cardbilling.pricePostingFees;
 bind checkFirstYearDates to cardbilling.checkFirstYearDates;
 bind capPostingFees to cardbilling.capPostingFees;
 bind checkPostingFees to cardbilling.checkPostingFees;
-bind lockBillingAccount to cardbilling.lockBillingAccount;
-bind recordFeeTotals to cardbilling.recordFeeTotals;
-bind updateBillingAccount to cardbilling.updateBillingAccount;
+
+play FeeAllowance by cardbilling.BillingAccount {
+    accountId = accountId;
+    feeRoom = feeRoom;
+    feeReserve = feeReserve;
+}
 
 play FeeIncome by cardbilling.FeeIncome {
     bookId = bookId;

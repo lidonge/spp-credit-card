@@ -22,6 +22,7 @@ Reference FeeRequest from cardbilling.FeeRequest {
     long feeAmount;
     Date assessedOn;
     boolean firstYear;
+    long room;
 }
 
 Reference RegulatoryLimits from cardbilling.RegulatoryLimits {
@@ -61,16 +62,24 @@ atomic check checkAccountRegime(BillingAccount, RegulatoryLimits);
 atomic check checkFirstYearDates(BillingAccount, FeeRequest);
 atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest);
 atomic check checkPostingFees(PostingFees);
-atomic query lockBillingAccount(BillingAccount);
-atomic calculate recordFeeTotals(BillingAccount, FeeRequest);
-atomic update updateBillingAccount(BillingAccount);
 
-quantum update bookPostingFees(FeeIncome, CardBalance, CardLine, FeeRequest) {
+Role FeeAllowance;
+take BillingAccount as FeeAllowance { mapsame; }
+
+atomic calculate readAllowance(FeeAllowance, FeeRequest) {
+    feeRequest.room = feeAllowance.feeRoom;
+}
+
+quantum update bookPostingFees(FeeIncome, CardBalance, CardLine, FeeRequest, FeeAllowance) {
+    if (feeRequest.firstYear) {
+        feeAllowance.feeRoom -> feeAllowance.feeReserve : feeRequest.feeAmount;
+    }
     feeIncome.total -> cardBalance.fees : feeRequest.feeAmount;
     cardLine.available -> cardLine.used : feeRequest.feeAmount;
 }
 
 atomic calculate prepareFeeInput(CardTransaction, FxQuote, PostingFees, FeeRequest) {
+    cardTransaction.postingFee = 0;
     postingFees.principal = cardTransaction.amount;
     postingFees.cash = cardTransaction.segment == BalanceSegment.CASH;
     feeRequest.feeAmount = 0;
@@ -84,7 +93,8 @@ atomic check checkPostingQuote(CardTransaction, FxQuote) {
     require(fxQuote.converted == cardTransaction.amount, RejectionCode.FX_POSTING_AMOUNT_MISMATCH);
 }
 
-atomic calculate usePostingFeeQuote(FxQuote, PostingFees, FeeRequest) {
+atomic calculate usePostingFeeQuote(FxQuote, PostingFees, FeeRequest, CardTransaction) {
+    cardTransaction.postingFee = postingFees.total;
     feeRequest.feeAmount = postingFees.total;
     fxQuote.foreignFee = postingFees.foreignFee;
 }

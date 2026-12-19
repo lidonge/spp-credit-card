@@ -3,7 +3,7 @@
 Rule (A-576): a scenario that makes quantum transfers writes the transfers and one final business journal record.
 Every other ordinary insert or update needs a business or regulatory basis, or it goes. Totals that can be derived
 from quantum positions or journals are queries, not counters; concurrency comes from quantum CAS and bounds, with
-bounded retry (A-556) for version conflicts, not from lock rows. This page lists what each of the 38 scenarios with
+bounded retry (A-556) for version conflicts, not from lock rows. This page lists what each of the 39 scenarios with
 `->` writes and reads, what was removed, what is kept and why, and the gaps that remain.
 
 Legend: Q = quantum updates, J = business journal record, O = other ordinary writes (longest path), L = locked reads.
@@ -17,24 +17,25 @@ Legend: Q = quantum updates, J = business journal record, O = other ordinary wri
 | Row cache of reference and master data (`readCache: caffeine;`) | not applied, see gap G4 | the 13 tables below were tried; the native test build fails without the optional cache module |
 
 The journal keys come from data the scenario already has: the transaction (`TransactionReversal`), the payment
-(`PaymentReturn`), the transaction and the amount refunded so far (`RewardReversal`), the expiry day (`RewardExpiry`), or a
+(`PaymentReturn`), the transaction and the amount refunded so far (`RewardReversal`), the expiry day (`RewardExpiry`), the next FeeCharge number from the journal (unique per account), or a
 change number on the row the scenario already updates for a kept reason (`CardAccount.changeCount`,
-`BillingAccount.feeCount`, `PaymentAccount.refundCount`), so no extra read or write is needed for the key.
+`PaymentAccount.refundCount`), so no extra read or write is needed for the key.
 
 ## Write inventory after the change
 
 | Scenario | Q | J | O kept | Basis of each O |
 | --- | --- | --- | --- | --- |
+| openBillingAccount | openFeeRoom | BillingAccount | - | first-year allowance created with the account |
 | openCardAccount | raiseLine | CardAccount | - | (CardLine insert opens the position, P) |
 | changeCreditLimit | lowerToLimit / raiseToLimit | AccountChange | CardAccount | credit and cash limit are account master data; `lastLimitDecreaseOn` / `limitBeforeDecrease` feed the 1026.9(c)(2)(vi) notice rule and the reduction-only over-limit fee check |
 | changeAccountStatus | closeLine (close only) | AccountChange | CardAccount | status: authorization refuses frozen and closed accounts (departures D1) |
 | authorize | placeHold | PendingAuthorization | - | |
 | expireHold | releaseHold | - (the hold row is the record) | PendingAuthorization.holdStatus | the expiry scan reads OPEN holds; deferred, see open items |
 | recoverStandInHold | placeHold | PendingAuthorization | - | |
-| waiveFee | refundFee | FeeWaiver | BillingAccount | fee totals (open item 2) |
+| waiveFee | refundFee | FeeWaiver | - | waiver leaves the opening allowance consumed |
 | closeCycle | postInterest, billBuckets | Statement | BillingAccount | cycle roll: cycleNo and lastStatementOn are needed; the copied statement fields are open item 6 |
-| assessFee | postFee | FeeCharge | BillingAccount | fee totals and last penalty cycles (1026.52(a), 1026.52(b), 1026.7(b)(6)), open item 2 |
-| settleDueDate | postFee (fee due) | FeeCharge (fee due) | BillingAccount | grace restored and full-paid cycles (1026.7(b)(12)(v)(B)); fee totals, open item 2 |
+| assessFee | postFee | FeeCharge | - | first-year room bounded at zero |
+| settleDueDate | postFee (fee due) | FeeCharge (fee due) | BillingAccount | grace and full-paid streak, 1026.7(b)(12)(v)(B) |
 | settleWithNetwork | settleNetwork | SettlementRecord | - (was 1) | |
 | settleChargebackWithNetwork | settleChargeback | RecoveryRecord | - (was 1) | |
 | sweepPaymentClearing | sweepPayments | SweepRecord | - | |
@@ -48,8 +49,8 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | closeNetworkCase | settleNetworkLoss | NetworkClosure | NetworkCase | same |
 | bookCardEvent | postJournal | GlJournal | - | |
 | reverseCardEvent | postJournal | GlJournal (+ GlReversal) | - | |
-| ingestPresentment | bookPosting / bookMerchantCredit / bookReversal, bookPostingFees | ClearingRecord (+ CardTransaction) | PaymentAccount, PendingAuthorization, BillingAccount (fee), replay Payment rows and CardTransaction (reversal) | was 4/5 O and 2 L, now 3/4 O and 1 L (lockBillingAccount, fees only); see open items 1-4 |
-| postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount, PendingAuthorization, BillingAccount (fee) | open items 1, 2, 4 |
+| ingestPresentment | bookPosting / bookMerchantCredit / bookReversal, bookPostingFees | ClearingRecord (+ CardTransaction) | PaymentAccount, PendingAuthorization, replay Payment rows and CardTransaction (reversal) | no billing lock, see items 1, 3, 4 |
+| postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount, PendingAuthorization | open items 1, 4 |
 | postMerchantCredit | bookMerchantCredit | CardTransaction | PaymentAccount | 1026.11(c) credit-balance clock (`holdingCredit`, `creditSince`), open item 1 |
 | reverseTransaction | bookReversal, unbookFunding | TransactionReversal | replay Payment rows, PaymentAccount, PendingAuthorization, CardTransaction.status | 1026.53 reallocation record, original status read by checkReversible; open items 1, 3, 4 |
 | applyPayment | receivePayment | Payment | PaymentAccount | paid-on-statement (due date run), receipt sequence (replay order), 1026.11(c) clock; open item 3 |
@@ -64,10 +65,17 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | assessOverdraftInterest | postOverdraftCharge | OverdraftCharge | - | |
 | authorizeStandIn | useDailyAllowance | StandInDecision | - | (StandInBudget insert opens the day's position, P) |
 
-O on the longest path: 36 before, 33 after. Scenarios without a journal: 9 before, 0 after (expireHold keeps the
-hold row it updates as its record).
+### Fees (item 2)
 
-## Open items (not done in this change, with the reason)
+Opening funds the first-year room from its account reserve. Annual, transfer, cash and foreign fees
+consume it with a zero floor in the same transaction as the charge. The posting stores its fee on
+CardTransaction. The APP query behind `viewFeeSummary` combines these charges with FeeCharge and
+FeeWaiver for the open cycle and carries forward the previous statement's year total. Closing counts
+each charge once and resets to the open cycle on a new year. Waivers calculate the smaller of
+the refund and year-to-date fees before transferring the refund. The last penalty and annual cycles
+come from FeeCharge, whose next number is guarded by its primary key.
+
+## Open items
 
 1. `PaymentAccount.allocationRevision` (postings). It is never read, but its write is what orders a posting against a
    concurrent receipt: `stampPosting` stamps the receipt count as the posting's `paymentWatermark`, and a reversal
@@ -79,12 +87,6 @@ hold row it updates as its record).
    receipt commits. Today both end in a version conflict on the PaymentAccount row and a retry. A quantum bound
    cannot express this (it limits a position's value, not "nothing moved since I read it"), and a journal unique key
    does not help because the posting and the receipt write different journals. Kept; SDK gap G1 below.
-2. Fee totals on BillingAccount (`cycleFees`, `ytdFees`, `firstYearFees`, `lastLateCycle`, `lastReturnedCycle`,
-   `lastOverLimitCycle`, `lastAnnualCycle`) and `lockBillingAccount` on the posting path. `firstYearFees` caps the fees
-   of the first year (1026.52(a)): the cap needs a guard, so it should become a quantum room position with bounds
-   rather than a journal sum. The other totals can be sums over FeeCharge plus the posted fee amounts. Not done here
-   because about 40 test fixtures seed these columns directly and the waiver clamp (`max(ytdFees - amount, 0)`, kept
-   by the lead's decision) has to be re-expressed as "compute min(amount, ytd) first, then transfer".
 3. Payment-side copies on PaymentAccount (`paidOnStatement`, `paidAfterDue`) and the rewrite of later Payment rows on
    reversal (`storeReplayPayments`). Depend on item 1.
 4. `PendingAuthorization.holdStatus` MATCHED/OPEN on postings and reversals, and EXPIRED in expireHold: could be
@@ -97,7 +99,7 @@ hold row it updates as its record).
    be one record).
 7. Reward lots: `PointsBalance.points` (quantum) and the sum of `RewardLot.remaining` record the same fact twice.
 
-## Reads of the quantum-transfer scenarios
+## Read baseline before items 2 and 4–7
 
 Reads are the find, lock and query steps before and inside the transaction (static count, every branch counted).
 "Cacheable" marks primary-key reads of reference or master tables without quantum facts that `readCache: caffeine;`

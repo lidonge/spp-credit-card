@@ -57,4 +57,30 @@
     where accountId = #{statementSelection.accountId} and statementId = #{statementSelection.statementId}
   </select>
 
+
+  <!-- Posted fees remain charged on a principal reversal. Waivers reduce only the open cycle. -->
+  <select id="fees" resultType="result">
+    select coalesce(max(feeNo), 0) as feeCount,
+           coalesce(max(case when feeType = 'ANNUAL' then cycleNo end), 0) as lastAnnualCycle,
+           coalesce(max(case when feeType = 'LATE' then cycleNo end), 0) as lastLateCycle,
+           coalesce(max(case when feeType = 'RETURNED_PAYMENT' then cycleNo end), 0) as lastReturnedCycle,
+           coalesce(max(case when feeType = 'OVER_LIMIT' then cycleNo end), 0) as lastOverLimitCycle,
+           coalesce(sum(netFee), 0) as cycleFees,
+           coalesce(sum(yearAmount), 0) as yearFees
+    from (
+      select feeNo, feeType, cycleNo,
+             case when cycleNo = #{billingAccount.cycleNo} then amount else 0 end as netFee,
+             case when cycleNo = #{billingAccount.cycleNo} then amount else 0 end as yearAmount
+      from FEE_CHARGE where accountId = #{billingAccount.accountId}
+      union all
+      select 0, null, cycleNo, postingFee, postingFee from CARD_TRANSACTION
+      where accountId = #{billingAccount.accountId} and cycleNo = #{billingAccount.cycleNo}
+      union all
+      select 0, null, cycleNo, -amount, -yearReduction from FEE_WAIVER
+      where accountId = #{billingAccount.accountId} and cycleNo = #{billingAccount.cycleNo}
+      union all
+      select 0, null, cycleNo, 0, ytdFees from STATEMENT
+      where accountId = #{billingAccount.accountId} and cycleNo = #{billingAccount.cycleNo} - 1
+    ) entries
+  </select>
 </mapper>

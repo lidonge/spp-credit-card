@@ -41,7 +41,7 @@ Reg Z 1026.52(a)(1) caps the fees a consumer must pay as a condition of opening 
 limit in the first year after opening; under the Official Interpretation 52(a)(2)-1 the annual fee and the fees for
 transactions the consumer is required to pay (cash advance, balance transfer, foreign transaction) count toward it, while
 late payment, over-the-limit and returned-payment fees are outside it (52(a)(2)(ii)). The platform follows this:
-`BillingAccount.firstYearFees` accumulates the annual, balance transfer, cash advance and foreign transaction fees charged
+The quantum allowance `BillingAccount.feeRoom` is consumed by the annual, balance transfer, cash advance and foreign transaction fees charged
 in the first year; penalty fees never count.
 
 * The first year is measured from `BillingAccount.openedOn` (set by `openBillingAccount` from `bookOpening.openedOn`): from
@@ -54,11 +54,11 @@ in the first year; penalty fees never count.
   dated before `openedOn` (`FEE_BEFORE_ACCOUNT_OPENED`).
 * The cap base is `BillingAccount.initialLimit`, the credit limit at opening (1026.52(a)(1)). It is fixed when the billing
   account is opened; a later credit limit increase or decrease does not change the cap base, and fees already charged stay
-  counted in `firstYearFees`.
+  counted against the opening allowance.
 * For regime `US-REGZ`, `configureRegulatoryLimits` rejects a `firstYearFeeCapBp` below 0 or above 2500
   (`FIRST_YEAR_CAP_ABOVE_REGZ`); a lower cap, even 0, is allowed, and the fee calculation also holds a stored US-REGZ value to
   2500. Other regimes are an explicit profile and are not checked.
-* A fee above the room left (initial limit times `firstYearFeeCapBp`, less `firstYearFees`) is reduced to the room and the
+* A fee above the room left (initial limit times `firstYearFeeCapBp`, less prior capped charges) is reduced to the room and the
   excess is waived, down to zero; a zero fee is rejected by `assessFee` (`NO_FEE_DUE`) or simply not booked on the posting path.
 * The cash advance fee and the foreign transaction fee of one posting are capped in that order: the cash fee takes the room
   first, the foreign fee gets what is left. Both are computed before the transaction (`cardbilling.capPostingFees`), on
