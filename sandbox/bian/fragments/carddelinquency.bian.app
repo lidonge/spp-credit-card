@@ -75,7 +75,7 @@
 
 @parameter(path="CardCollections/{cardcollectionsid}/Resolution/{resolutionid}/Retrieve", method="GET", tag="BIAN CardCollections")
 @payload(request = "DelinquencyState.accountId=path.resolutionid, DelinquencyState.accountId=path.cardcollectionsid",
-         response = "CardCollectionsResolutionDecision=DelinquencyState.stage, SppProfile.AccountReference=ChargeOffRecord.accountId, SppProfile.ChargedOffOn=ChargeOffRecord.chargedOffOn, SppProfile.ChargedOffMinorUnits=ChargeOffRecord.total, SppProfile.LossBookReference=ChargeOffRecord.lossId, SppProfile.RecoveredMinorUnits=DelinquencyState.recoveredTotal")
+         response = "CardCollectionsResolutionDecision=DelinquencyState.stage, SppProfile.AccountReference=ChargeOffRecord.accountId, SppProfile.ChargedOffOn=ChargeOffRecord.chargedOffOn, SppProfile.ChargedOffMinorUnits=ChargeOffRecord.total, SppProfile.LossBookReference=ChargeOffRecord.lossId, SppProfile.RecoveredMinorUnits=ChargeOffRecord.recoveredTotal")
 { viewChargeOffResolution; }
 
 // ---- G1 aliases and collection routes (A-571) ----
@@ -102,12 +102,12 @@
 
 @parameter(path="CardCollections/{cardcollectionsid}/Retrieve", method="GET", tag="BIAN CardCollections")
 @payload(request = "DelinquencyState.accountId=path.cardcollectionsid",
-         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn, SppProfile.ChargedOffMinorUnits=DelinquencyState.chargedOffTotal")
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn, SppProfile.ChargedOffMinorUnits=ChargeOffRecord.total")
 { viewDelinquency; }
 
 @parameter(path="CardCollections/{cardcollectionsid}/Assignment/{assignmentid}/Retrieve", method="GET", tag="BIAN CardCollections")
 @payload(request = "DelinquencyState.accountId=path.cardcollectionsid, DelinquencyState.accountId=path.assignmentid",
-         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn, SppProfile.ChargedOffMinorUnits=DelinquencyState.chargedOffTotal")
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=DelinquencyState.accountId, CardAccountStatus.AccountStatus.StatusReason=DelinquencyState.stage, SppProfile.DaysPastDue=DelinquencyState.dpd, SppProfile.AgeBucket=DelinquencyState.bucket, SppProfile.PenaltyStatus=DelinquencyState.penaltyStatus, SppProfile.NextReviewOn=DelinquencyState.nextReviewOn, SppProfile.ChargedOffMinorUnits=ChargeOffRecord.total")
 { viewDelinquency; }
 
 @parameter(path="DelinquentAccountHandling/{delinquentaccounthandlingid}/Retrieve", method="GET", tag="BIAN DelinquentAccountHandling")

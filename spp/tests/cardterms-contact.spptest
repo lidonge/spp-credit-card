@@ -57,7 +57,8 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
 }
 
 test "Current and charged-off accounts have no delinquency contact" scenario planDelinquencyContact {
-    given DelinquencyState "A1" { accountId = "A1"; stage = CHARGED_OFF };
+    given DelinquencyState "A1" { accountId = "A1"; stage = CHARGE_OFF_ELIGIBLE };
+    given ChargeOffRecord "A1" { accountId = "A1"; total = 0; recoveredTotal = 0; recoverySource = 0 };
     given DelinquencyState "A2" { accountId = "A2"; stage = CURRENT };
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }

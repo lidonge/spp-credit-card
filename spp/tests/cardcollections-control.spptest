@@ -213,15 +213,16 @@ test "The payment terms of a plan can be read back" scenario viewCollectionPlan 
 }
 
 test "The charge-off resolution shows what was written off and what has been recovered" scenario viewChargeOffResolution {
-    given DelinquencyState "A1" { accountId = "A1"; stage = CHARGED_OFF; chargedOffTotal = 42000; recoveredTotal = 10000; recoveryCount = 1 };
-    given ChargeOffRecord "A1" { accountId = "A1"; chargedOffOn = "2026-11-01"; lossId = "LOSS"; principal = 36000; interest = 4000; fees = 2000; total = 42000 };
+    given DelinquencyState "A1" { accountId = "A1"; stage = CHARGE_OFF_ELIGIBLE; };
+    given RecoveryEntry "spp-composite:QTE.MQ" { accountId = "A1"; seqNo = 1; amount = 10000 };
+    given ChargeOffRecord "A1" { recoveredTotal = 10000; recoverySource = -10000; accountId = "A1"; chargedOffOn = "2026-11-01"; lossId = "LOSS"; principal = 36000; interest = 4000; fees = 2000; total = 42000 };
     given DelinquencyState "A2" { accountId = "A2"; stage = LATE_COLLECTIONS };
     request { delinquencyState = { accountId = "A1" } }
     expect accepted;
     expect reply.chargeOffRecord.total == 42000;
     expect reply.chargeOffRecord.principal == 36000;
     expect reply.chargeOffRecord.lossId == "LOSS";
-    expect reply.delinquencyState.recoveredTotal == 10000;
+    expect reply.chargeOffRecord.recoveredTotal == 10000;
     request { delinquencyState = { accountId = "A2" } }
     expect rejected PARTICIPANT_NOT_IDENTIFIED;
 }

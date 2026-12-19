@@ -115,9 +115,11 @@ atomic calculate prepareResolution(ResolutionRecord, DelinquencyResolution) {
     delinquencyResolution = resolutionRecord;
 }
 
-Scenario recordPromiseToPay(PromiseTerms, DelinquencyState, PaymentPromise) {
+Scenario recordPromiseToPay(PromiseTerms, DelinquencyState, PaymentPromise, ChargeOffRecord) {
     findDelinquencyState by promiseTerms;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkAgeable;
     checkDelinquent;
     checkPromiseTerms;
@@ -138,8 +140,10 @@ Scenario settlePaymentPromise(PromiseSettlement, PaymentPromise, Payment, Promis
     transaction { insertPromiseResult; }
 }
 
-Scenario recordDelinquencyResolution(ResolutionRecord, DelinquencyState, DelinquencyResolution) {
+Scenario recordDelinquencyResolution(ResolutionRecord, DelinquencyState, DelinquencyResolution, ChargeOffRecord) {
     findDelinquencyState by resolutionRecord;
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkResolution;
     findDelinquencyResolution by resolutionRecord;
     requireNewResolution;

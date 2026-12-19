@@ -90,6 +90,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query recoveryHistory using mybatis "mappers/carddelinquency.xml#recoveries" summarizeRecoveries;
         query delinquencyContact using mybatis "mappers/carddelinquency.xml#contact" readDelinquencyContact;
         query planInstallment using mybatis "mappers/carddelinquency.xml#installment" readDelinquencyPayment;
         query recoveryEntry using mybatis "mappers/carddelinquency.xml#recovery" readCollectionsPayment;

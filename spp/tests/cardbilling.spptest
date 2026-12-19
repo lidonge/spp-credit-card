@@ -197,6 +197,7 @@ test "An active penalty APR replaces a lower rate in the interest and on the sta
     // interest = 3,500,000 * 2900 / 3,650,000 = 2780.8 -> 2781. New balance 150000 + 2781 = 152781.
     // Minimum = max(2500, 2781 + 1500) = 4281.
     fake carddelinquency.findDelinquencyState returns { accountId = "A1"; penaltyStatus = ACTIVE }
+    fake carddelinquency.findChargeOffRecord returns {}
     given BillingAccount "A1" { regimeCode = "US";
         accountId = "A1"; productCode = "GOLD"; cycleNo = 2; days = 30;
         sumBilledPurchase = 3000000; sumCyclePurchase = 500000; lastStatementBalance = 100000; lastMinimumDue = 2500;

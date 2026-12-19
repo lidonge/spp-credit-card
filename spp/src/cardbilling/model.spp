@@ -71,6 +71,12 @@ Reference PaymentAccount from cardpayment.PaymentAccount {
 take BillingAccount as PaymentAccount { mapsame; }
 
 // Penalty APR status kept by carddelinquency (Reg Z 1026.55(b)(4)).
+Reference ChargeOffRecord from carddelinquency.ChargeOffRecord {
+    business("Written-off account") String accountId;
+    Date chargedOffOn;
+}
+take BillingAccount as ChargeOffRecord { mapsame; }
+
 Reference DelinquencyState from carddelinquency.DelinquencyState {
     business("Card account number") String accountId;
     PenaltyStatus penaltyStatus;
@@ -547,8 +553,8 @@ atomic check checkStatementAbsent(Statement) {
 // statement was paid in full by its due date the purchases of the cycle bear no
 // interest; a balance still on the last statement after a revolving cycle bears
 // trailing interest until it is paid.
-atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState, Statement) {
-    statement.penaltyApplied = delinquencyState && delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE && billingTerms.penaltyAprBp > 0;
+atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState, Statement, ChargeOffRecord) {
+    statement.penaltyApplied = chargeOffRecord.chargedOffOn == null && delinquencyState && delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE && billingTerms.penaltyAprBp > 0;
     int floorBp = statement.penaltyApplied ? billingTerms.penaltyAprBp : 0;
     statement.aprPurchaseBp = max(billingTerms.purchaseAprBp, floorBp);
     statement.aprCashBp = max(billingTerms.cashAprBp, floorBp);
@@ -1044,7 +1050,7 @@ Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCaptu
 }
 
 Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
-        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[], FeeSummary) {
+        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[], FeeSummary, ChargeOffRecord) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;
@@ -1059,6 +1065,9 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
     findInterestIncome;
     identify(interestIncome);
     findDelinquencyState by billingAccount;
+    if (delinquencyState && delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
+        findChargeOffRecord by billingAccount;
+    }
     checkAccountTerms;
     checkCycleEnded;
     checkStatementAbsent;

@@ -132,9 +132,6 @@ Entity DelinquencyState {
     business("Number of the latest statement already counted for the cure rule") long lastCountedCycle;
     business("Day the next review of the penalty APR is due while it is active, six months after the rate took effect or the last review, Reg Z 1026.59(a)") Date nextReviewOn;
     business("Reviews of the penalty APR done so far") long reviewCount;
-    business("Total written off") long chargedOffTotal;
-    business("Total recovered after charge-off") long recoveredTotal;
-    long recoveryCount;
     long reageCount;
     Date reagedOn;
 }
@@ -188,7 +185,10 @@ Entity StageEvent {
     Date occurredOn;
 }
 
+// Per-account recoveries cannot exceed the loss, even when the book holds losses of other accounts.
 Entity ChargeOffRecord {
+    quantum long recoverySource;
+    quantum long recoveredTotal;
     business("Card account number") String accountId;
     Date chargedOffOn;
     business("Loss book the balance was written to") String lossId;
@@ -196,6 +196,24 @@ Entity ChargeOffRecord {
     long interest;
     long fees;
     business("Principal, interest and fees written off") long total;
+}
+
+Role RecoveryHistory { long recoveryCount; }
+atomic query summarizeRecoveries(DelinquencyState, RecoveryHistory);
+
+atomic calculate includeChargeOff(DelinquencyState, ChargeOffRecord) {
+    if (chargeOffRecord) {
+        delinquencyState.stage = DelinquencyStage.CHARGED_OFF;
+        delinquencyState.stageChanges += 1;
+        delinquencyState.penaltyStatus = PenaltyStatus.NONE;
+    }
+}
+
+take CollectionPlan as ChargeOffRecord { mapsame; }
+atomic calculate includePlanDefault(CollectionPlan, ChargeOffRecord) {
+    if (chargeOffRecord && collectionPlan.status == PlanStatus.ACTIVE) {
+        defaultPlan;
+    }
 }
 
 Entity RecoveryEntry {
@@ -319,9 +337,6 @@ atomic calculate initState(DelinquencyState) {
     delinquencyState.penaltyNoticeNo = 0;
     delinquencyState.onTimeCount = 0;
     delinquencyState.lastCountedCycle = 0;
-    delinquencyState.chargedOffTotal = 0;
-    delinquencyState.recoveredTotal = 0;
-    delinquencyState.recoveryCount = 0;
 }
 
 // A statement is satisfied when its minimum was received; its minimum is figured on the whole balance, so it also settles the
@@ -518,14 +533,13 @@ atomic calculate planChargeOff(DelinquencyState, CardBalance, CardLine, ChargeOf
     chargeOffRecord.total = chargeOffRecord.principal + chargeOffRecord.interest + chargeOffRecord.fees;
     delinquencyState.stage = DelinquencyStage.CHARGED_OFF;
     delinquencyState.stageChanges += 1;
-    delinquencyState.chargedOffTotal = chargeOffRecord.total;
     delinquencyState.penaltyStatus = PenaltyStatus.NONE;
 }
 
-atomic check checkRecovery(DelinquencyState, RecoveryRequest) {
+atomic check checkRecovery(DelinquencyState, RecoveryRequest, ChargeOffRecord) {
     require(delinquencyState.stage == DelinquencyStage.CHARGED_OFF, RejectionCode.NOT_CHARGED_OFF);
     require(recoveryRequest.amount > 0, RejectionCode.RECOVERY_NOT_POSITIVE);
-    require(recoveryRequest.amount <= delinquencyState.chargedOffTotal - delinquencyState.recoveredTotal,
+    require(recoveryRequest.amount <= chargeOffRecord.total - chargeOffRecord.recoveredTotal,
         RejectionCode.RECOVERY_EXCEEDS_LOSS);
 }
 
@@ -535,11 +549,10 @@ atomic check checkRecoveryBook(ChargeOffRecord, ChargeOffLoss) {
         RejectionCode.RECOVERY_LOSS_MISMATCH);
 }
 
-atomic calculate planRecovery(DelinquencyState, RecoveryRequest, RecoveryEntry) {
-    delinquencyState.recoveredTotal = delinquencyState.recoveredTotal + recoveryRequest.amount;
-    delinquencyState.recoveryCount += 1;
+atomic calculate planRecovery(DelinquencyState, RecoveryRequest, RecoveryEntry, RecoveryHistory) {
+    recoveryHistory.recoveryCount += 1;
     recoveryEntry.accountId = delinquencyState.accountId;
-    recoveryEntry.seqNo = delinquencyState.recoveryCount;
+    recoveryEntry.seqNo = recoveryHistory.recoveryCount;
     recoveryEntry.receivedOn = recoveryRequest.receivedOn;
     recoveryEntry.amount = recoveryRequest.amount;
 }
@@ -566,7 +579,8 @@ quantum update writeOff(ChargeOffLoss, CardBalance, CardLine, IssuerPool, Charge
     issuerPool.unassigned -> cardLine.available : chargeOffRun.overLimitDeficit;
 }
 
-quantum update recordRecovery(ChargeOffLoss, RecoveryRequest) {
+quantum update recordRecovery(ChargeOffLoss, RecoveryRequest, ChargeOffRecord) {
+    chargeOffRecord.recoverySource -> chargeOffRecord.recoveredTotal : recoveryRequest.amount;
     chargeOffLoss.total -> chargeOffLoss.recovered : recoveryRequest.amount;
 }
 
@@ -579,9 +593,11 @@ Scenario openChargeOffLoss(ChargeOffLoss, LossOpening) {
     }
 }
 
-Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent) {
+Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice, StageEvent, ChargeOffRecord) {
     checkAccountId;
     findDelinquencyState;
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     if (!delinquencyState) {
         initState;
     }
@@ -620,9 +636,11 @@ Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[
 }
 
 Scenario chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLoss, CardBalance, CardLine, IssuerPool,
-        CollectionPlan, CardAccount) {
+        CardAccount) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkChargeOffEligible;
     findCardAccount by delinquencyState;
     checkAccountFrozen;
@@ -635,66 +653,50 @@ Scenario chargeOff(DelinquencyState, ChargeOffRecord, ChargeOffRun, ChargeOffLos
     findChargeOffLoss;
     identify(chargeOffLoss);
     checkWritable;
-    findCollectionPlan by delinquencyState;
     planChargeOff;
-    if (collectionPlan && collectionPlan.status == PlanStatus.ACTIVE) {
-        defaultPlan;
-        transaction {
-            updateCollectionPlan;
-            insertChargeOffRecord;
-            updateDelinquencyState;
-            writeOff bounds {
-                cardBalance.billedPurchase: [0, null];
-                cardBalance.billedCash: [0, null];
-                cardBalance.billedTransfer: [0, null];
-                cardBalance.billedPromo: [0, null];
-                cardBalance.interest: [0, null];
-                cardBalance.fees: [0, null];
-                cardLine.used: [0, null];
-                cardLine.available: [0, null];
-                issuerPool.unassigned: [null, null];
-            };
-        }
-    } else {
-        transaction {
-            insertChargeOffRecord;
-            updateDelinquencyState;
-            writeOff bounds {
-                cardBalance.billedPurchase: [0, null];
-                cardBalance.billedCash: [0, null];
-                cardBalance.billedTransfer: [0, null];
-                cardBalance.billedPromo: [0, null];
-                cardBalance.interest: [0, null];
-                cardBalance.fees: [0, null];
-                cardLine.used: [0, null];
-                cardLine.available: [0, null];
-                issuerPool.unassigned: [null, null];
-            };
-        }
+    transaction {
+        writeOff bounds {
+            cardBalance.billedPurchase: [0, null];
+            cardBalance.billedCash: [0, null];
+            cardBalance.billedTransfer: [0, null];
+            cardBalance.billedPromo: [0, null];
+            cardBalance.interest: [0, null];
+            cardBalance.fees: [0, null];
+            cardLine.used: [0, null];
+            cardLine.available: [0, null];
+            issuerPool.unassigned: [null, null];
+        };
+        insertChargeOffRecord;
     }
 }
 
-Scenario recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss, ChargeOffRecord) {
+Scenario recoverAfterChargeOff(DelinquencyState, RecoveryRequest, RecoveryEntry, ChargeOffLoss, ChargeOffRecord, RecoveryHistory) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     findChargeOffLoss;
     identify(chargeOffLoss);
     checkRecovery;
-    findChargeOffRecord by delinquencyState;
+    summarizeRecoveries;
     checkRecoveryBook;
     planRecovery;
     transaction {
-        insertRecoveryEntry;
-        updateDelinquencyState;
         recordRecovery bounds {
             chargeOffLoss.total: [0, null];
+            chargeOffRecord.recoverySource: [null, null];
+            chargeOffRecord.recoveredTotal: [0, chargeOffRecord.total];
         };
+        insertRecoveryEntry;
     }
 }
 
-readonly Scenario viewDelinquency(DelinquencyState) {
+readonly Scenario viewDelinquency(DelinquencyState, ChargeOffRecord, RecoveryHistory) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
+    summarizeRecoveries;
 }
 
 atomic check checkDelinquent(DelinquencyState) {
@@ -780,13 +782,13 @@ atomic calculate applyReage(DelinquencyState, CollectionPlan, ReageRun, StageEve
     collectionPlan.status = PlanStatus.REAGED;
 }
 
-atomic check checkAgencyPlacement(DelinquencyState, AgencyPlacement, AgencyAssignment) {
+atomic check checkAgencyPlacement(DelinquencyState, AgencyPlacement, AgencyAssignment, ChargeOffRecord) {
     require(!agencyPlacement || agencyPlacement.recalled, RejectionCode.AGENCY_ALREADY_ASSIGNED);
     require(agencyAssignment.agencyId != BLANK && agencyAssignment.placedOn != null, RejectionCode.INVALID_AGENCY_PLACEMENT);
     require(delinquencyState.stage == DelinquencyStage.LATE_COLLECTIONS
         || delinquencyState.stage == DelinquencyStage.CHARGE_OFF_ELIGIBLE
         || (delinquencyState.stage == DelinquencyStage.CHARGED_OFF
-            && delinquencyState.recoveredTotal < delinquencyState.chargedOffTotal), RejectionCode.AGENCY_NOT_ELIGIBLE);
+            && chargeOffRecord.recoveredTotal < chargeOffRecord.total), RejectionCode.AGENCY_NOT_ELIGIBLE);
 }
 
 atomic calculate assignAgency(DelinquencyState, AgencyPlacement, AgencyAssignment) {
@@ -796,9 +798,11 @@ atomic calculate assignAgency(DelinquencyState, AgencyPlacement, AgencyAssignmen
     agencyPlacement.recalledOn = null;
 }
 
-Scenario openCollectionPlan(DelinquencyState, CollectionPlan, PlanTerms) {
+Scenario openCollectionPlan(DelinquencyState, CollectionPlan, PlanTerms, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkAgeable;
     checkDelinquent;
     findCollectionPlan by delinquencyState;
@@ -816,9 +820,11 @@ Scenario openCollectionPlan(DelinquencyState, CollectionPlan, PlanTerms) {
 }
 
 // The front end posts collections payments through cardpayment before recording a qualifying installment.
-Scenario recordPlanInstallment(DelinquencyState, CollectionPlan, Payment, PlanInstallment, PlanReview) {
+Scenario recordPlanInstallment(DelinquencyState, CollectionPlan, Payment, PlanInstallment, PlanReview, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkAgeable;
     findCollectionPlan by delinquencyState;
     identify(collectionPlan);
@@ -834,9 +840,11 @@ Scenario recordPlanInstallment(DelinquencyState, CollectionPlan, Payment, PlanIn
     }
 }
 
-Scenario defaultCollectionPlan(CollectionPlan, PlanReview) {
+Scenario defaultCollectionPlan(CollectionPlan, PlanReview, ChargeOffRecord) {
     findCollectionPlan;
     identify(collectionPlan);
+    findChargeOffRecord by collectionPlan;
+    includePlanDefault;
     checkActivePlan;
     checkMissedInstallment;
     defaultPlan;
@@ -846,9 +854,11 @@ Scenario defaultCollectionPlan(CollectionPlan, PlanReview) {
 }
 
 // The front end confirms that the completed workout's installments are settled before requesting re-aging.
-Scenario reageAccount(DelinquencyState, CollectionPlan, ReageRun, StageEvent) {
+Scenario reageAccount(DelinquencyState, CollectionPlan, ReageRun, StageEvent, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkAgeable;
     checkDelinquent;
     findCollectionPlan by delinquencyState;
@@ -862,9 +872,11 @@ Scenario reageAccount(DelinquencyState, CollectionPlan, ReageRun, StageEvent) {
     }
 }
 
-Scenario placeWithAgency(DelinquencyState, AgencyPlacement, AgencyAssignment, CollectionsHold) {
+Scenario placeWithAgency(DelinquencyState, AgencyPlacement, AgencyAssignment, CollectionsHold, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     findCollectionsHold by delinquencyState;
     checkNotOnHold;
     findAgencyPlacement by delinquencyState;
@@ -940,9 +952,11 @@ atomic calculate stampContactDelivery(DelinquencyContact, ContactDelivery) {
     delinquencyContact.deliveryReference = contactDelivery.deliveryReference;
 }
 
-readonly Scenario planDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact) {
+readonly Scenario planDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     keyAccounts;
     statementsOf;
     paymentsOf;
@@ -954,9 +968,11 @@ readonly Scenario planDelinquencyContact(DelinquencyState, BillingAccount, Payme
     }
 }
 
-Scenario recordDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact, ContactDelivery, CollectionsHold) {
+Scenario recordDelinquencyContact(DelinquencyState, BillingAccount, PaymentAccount, Statement[], Payment[], AgeingInput, AgeingRun, ContactRun, DelinquencyContact, ContactDelivery, CollectionsHold, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     findCollectionsHold by delinquencyState;
     checkNotOnHold;
     keyAccounts;
@@ -1002,9 +1018,11 @@ atomic calculate planPenaltyReviewDue(DelinquencyState, PenaltyReviewRun) {
         && penaltyReviewRun.reviewedOn >= delinquencyState.nextReviewOn;
 }
 
-Scenario reviewPenaltyApr(DelinquencyState, PenaltyReviewRun, PenaltyReview) {
+Scenario reviewPenaltyApr(DelinquencyState, PenaltyReviewRun, PenaltyReview, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     checkPenaltyReview;
     applyPenaltyReview;
     transaction {
@@ -1013,8 +1031,10 @@ Scenario reviewPenaltyApr(DelinquencyState, PenaltyReviewRun, PenaltyReview) {
     }
 }
 
-readonly Scenario planPenaltyReview(DelinquencyState, PenaltyReviewRun) {
+readonly Scenario planPenaltyReview(DelinquencyState, PenaltyReviewRun, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     planPenaltyReviewDue;
 }

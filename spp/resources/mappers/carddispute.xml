@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="carddispute">
+  <select id="dispute" resultType="result">
+    select disputeId,
+           case when outcomeId is null then
+                    case when ackId is null then 'OPEN' else 'ACKNOWLEDGED' end
+                when creditedAmount = provisionalAmount then 'WON'
+                when creditedAmount = 0 then 'LOST'
+                else 'PARTIALLY_WON' end as status,
+           case when acknowledgedOn &gt; acknowledgeBy then true else false end as acknowledgedLate,
+           case when filingId is null then false else true end as chargebackRaised,
+           networkCaseId as chargebackCaseId
+    from DISPUTE_CASE
+    left join (select disputeId as ackId, acknowledgedOn from DISPUTE_ACK) ack on ackId = disputeId
+    left join (select disputeId as filingId, networkCaseId from CHARGEBACK) filing on filingId = disputeId
+    left join (select disputeId as outcomeId, creditedAmount from DISPUTE_OUTCOME) resolved on outcomeId = disputeId
+    where disputeId = #{disputeCase.disputeId}
+  </select>
+
+  <select id="pending" resultType="result">
+    select case when count(*) = 0 then true else false end as pending
+    from CLAIM_FINDING where txnId = #{issuerClaim.txnId}
+  </select>
+
+  <select id="protection" resultType="result">
+    select #{claimProtection.accountId} accountId, coalesce(sum(protectedAmount), 0) protectedAmount
+    from ISSUER_CLAIM
+    left join (select txnId as foundId from CLAIM_FINDING) finding on foundId = txnId
+    where accountId = #{claimProtection.accountId} and foundId is null
+  </select>
+</mapper>

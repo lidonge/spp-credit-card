@@ -109,15 +109,27 @@ Entity DisputeCase {
 take DisputeCase as CardBalance { mapsame; }
 take DisputeCase as CardLine { mapsame; }
 
-// Mutable part of a case. It holds no Date: in the Basic test repository a row that has a Date and is updated fails
-// with PERSISTENCE_VERSION_CONFLICT, so dates live in the insert-only DisputeCase and DisputeOutcome.
-Entity DisputeState {
+// Independent correspondence and filing journals feed the case view.
+Entity DisputeAcknowledgement {
+    business("Dispute case number") String disputeId;
+    Date acknowledgedOn;
+}
+
+Entity Chargeback {
+    business("Dispute case number") String disputeId;
+    business("Case reference the acquirer assigned") String networkCaseId;
+}
+
+Role DisputeState {
     business("Dispute case number") String disputeId;
     DisputeStatus status;
     business("The acknowledgement went out after the 30 days") boolean acknowledgedLate;
     business("A chargeback was raised against the acquirer") boolean chargebackRaised;
     business("Case reference of the chargeback") String chargebackCaseId;
 }
+
+take DisputeState as DisputeCase { mapsame; }
+atomic query readDisputeState(DisputeCase, DisputeState);
 
 // Written once, when the case is resolved.
 Entity DisputeOutcome {
@@ -264,7 +276,9 @@ atomic check checkAcknowledgeable(DisputeCase, DisputeState, Acknowledgement) {
     require(acknowledgement.acknowledgedOn >= disputeCase.noticeReceivedOn, RejectionCode.ACKNOWLEDGED_BEFORE_NOTICE);
 }
 
-atomic calculate applyAcknowledgement(DisputeCase, DisputeState, Acknowledgement) {
+atomic calculate applyAcknowledgement(DisputeCase, DisputeState, Acknowledgement, DisputeAcknowledgement) {
+    disputeAcknowledgement.disputeId = disputeCase.disputeId;
+    disputeAcknowledgement.acknowledgedOn = acknowledgement.acknowledgedOn;
     disputeState.acknowledgedLate = acknowledgement.acknowledgedOn > disputeCase.acknowledgeBy;
     disputeState.status = DisputeStatus.ACKNOWLEDGED;
 }
@@ -275,7 +289,9 @@ atomic check checkChargebackFiling(DisputeState, ChargebackFiling) {
     require(!disputeState.chargebackRaised, RejectionCode.CHARGEBACK_ALREADY_RAISED);
 }
 
-atomic calculate applyChargebackFiling(DisputeState, ChargebackFiling) {
+atomic calculate applyChargebackFiling(DisputeState, ChargebackFiling, Chargeback) {
+    chargeback.disputeId = disputeState.disputeId;
+    chargeback.networkCaseId = chargebackFiling.networkCaseId;
     disputeState.chargebackRaised = true;
     disputeState.chargebackCaseId = chargebackFiling.networkCaseId;
 }
@@ -408,8 +424,6 @@ Scenario openDispute(DisputeCase, DisputeState, CardTransaction, DisputeSuspense
     planLiability;
     planProvisional;
     transaction {
-        insertDisputeCase;
-        insertDisputeState;
         holdProvisional bounds {
             cardBalance.billedPurchase: [0, null];
             cardBalance.billedCash: [0, null];
@@ -418,28 +432,29 @@ Scenario openDispute(DisputeCase, DisputeState, CardTransaction, DisputeSuspense
             cardBalance.creditBalance: [null, 0];
             cardLine.used: [0, null];
         };
+        insertDisputeCase;
     }
 }
 
-Scenario acknowledgeDispute(DisputeCase, DisputeState, Acknowledgement) {
+Scenario acknowledgeDispute(DisputeCase, DisputeState, Acknowledgement, DisputeAcknowledgement) {
     findDisputeCase;
     identify(disputeCase);
-    findDisputeState;
-    identify(disputeState);
+    readDisputeState;
     checkAcknowledgeable;
     applyAcknowledgement;
     transaction {
-        updateDisputeState;
+        insertDisputeAcknowledgement;
     }
 }
 
-Scenario raiseChargeback(DisputeState, ChargebackFiling) {
-    findDisputeState;
-    identify(disputeState);
+Scenario raiseChargeback(DisputeState, ChargebackFiling, DisputeCase, Chargeback) {
+    findDisputeCase by disputeState;
+    identify(disputeCase);
+    readDisputeState;
     checkChargebackFiling;
     applyChargebackFiling;
     transaction {
-        updateDisputeState;
+        insertChargeback;
     }
 }
 
@@ -447,8 +462,7 @@ Scenario resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, D
         InterestIncome, FeeIncome) {
     findDisputeCase;
     identify(disputeCase);
-    findDisputeState;
-    identify(disputeState);
+    readDisputeState;
     findDisputeOutcome;
     checkOutcomeAbsent;
     checkResolvable;
@@ -465,8 +479,6 @@ Scenario resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, D
     planResolution;
     applyResolution;
     transaction {
-        insertDisputeOutcome;
-        updateDisputeState;
         settleDispute bounds {
             disputeSuspense.position: [0, null];
             interestIncome.total: [null, null];
@@ -475,14 +487,14 @@ Scenario resolveDispute(DisputeCase, DisputeState, DisputeOutcome, Resolution, D
             cardLine.available: [null, null];
             cardLine.used: [0, null];
         };
+        insertDisputeOutcome;
     }
 }
 
 readonly Scenario viewDispute(DisputeCase, DisputeState) {
     findDisputeCase;
     identify(disputeCase);
-    findDisputeState;
-    identify(disputeState);
+    readDisputeState;
 }
 
 // Purchase claims under §1026.12(c). Keep the disputed amount within the limit
@@ -503,6 +515,9 @@ Entity IssuerClaim {
     long relatedInterest;
     long relatedFees;
     long protectedAmount;
+}
+
+Role ClaimStatus {
     boolean pending;
 }
 
@@ -554,26 +569,26 @@ atomic check checkClaimEligibility(IssuerClaim, CardTransaction, ClaimEligibilit
         RejectionCode.AMOUNT_ABOVE_TRANSACTION);
 }
 
-atomic calculate openClaimProtection(IssuerClaim) {
+atomic calculate openClaimProtection(IssuerClaim, ClaimStatus) {
     issuerClaim.protectedAmount = issuerClaim.cyclePrincipal + issuerClaim.billedPrincipal
         + issuerClaim.relatedInterest + issuerClaim.relatedFees;
-    issuerClaim.pending = true;
+    claimStatus.pending = true;
 }
 
 atomic check checkPositiveProtection(IssuerClaim) {
     require(issuerClaim.protectedAmount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
 }
 
-atomic check checkClaimFinding(IssuerClaim, ClaimFinding, ClaimReview) {
-    require(issuerClaim.pending, RejectionCode.CLAIM_NOT_PENDING);
+atomic check checkClaimFinding(IssuerClaim, ClaimFinding, ClaimReview, ClaimStatus) {
+    require(claimStatus.pending, RejectionCode.CLAIM_NOT_PENDING);
     require(claimFinding.decision != null && claimFinding.evidenceReference != BLANK
         && claimReview.decidedOn != null && claimReview.decidedOn >= issuerClaim.receivedOn
         && claimFinding.explanationDeliveredOn != null && claimFinding.explanationDeliveredOn >= claimReview.decidedOn
         && claimFinding.deliveryReference != BLANK, RejectionCode.CLAIM_EVIDENCE_REQUIRED);
 }
 
-atomic calculate closeClaimProtection(IssuerClaim, ClaimFinding, ClaimReview) {
-    issuerClaim.pending = false;
+atomic calculate closeClaimProtection(IssuerClaim, ClaimFinding, ClaimReview, ClaimStatus) {
+    claimStatus.pending = false;
     claimFinding.txnId = issuerClaim.txnId;
     claimFinding.decidedOn = claimReview.decidedOn;
 }
@@ -599,13 +614,10 @@ quantum update absorbIssuerClaim(IssuerClaim, DisputeSuspense, CardLine) {
     cardLine.protectedCredit -> cardLine.available : issuerClaim.protectedAmount;
 }
 
-atomic query findClaimsOfAccount(ClaimProtection, IssuerClaim[]);
+atomic query readClaimStatus(IssuerClaim, ClaimStatus);
+atomic query sumClaimProtection(ClaimProtection);
 
-atomic calculate sumClaimProtection(ClaimProtection, IssuerClaim[]) {
-    claimProtection.protectedAmount = issuerClaims[pending].protectedAmount.sum;
-}
-
-Scenario openIssuerClaim(IssuerClaim, ClaimEligibility, CardTransaction, DisputeSuspense, CardBalance, CardLine) {
+Scenario openIssuerClaim(IssuerClaim, ClaimEligibility, CardTransaction, DisputeSuspense, CardBalance, CardLine, ClaimStatus) {
     findIssuerClaim;
     findCardTransaction by issuerClaim;
     checkClaimEligibility;
@@ -618,7 +630,6 @@ Scenario openIssuerClaim(IssuerClaim, ClaimEligibility, CardTransaction, Dispute
     findCardLine by issuerClaim;
     identify(cardLine);
     transaction {
-        insertIssuerClaim;
         holdIssuerClaim bounds {
             cardBalance.cyclePurchase: [0, null];
             cardBalance.billedPurchase: [0, null];
@@ -626,12 +637,14 @@ Scenario openIssuerClaim(IssuerClaim, ClaimEligibility, CardTransaction, Dispute
             cardBalance.fees: [0, null];
             cardLine.used: [0, null];
         };
+        insertIssuerClaim;
     }
 }
 
-Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspense, CardBalance, CardLine) {
+Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspense, CardBalance, CardLine, ClaimStatus) {
     findIssuerClaim;
     identify(issuerClaim);
+    readClaimStatus;
     checkClaimFinding;
     findDisputeSuspense;
     identify(disputeSuspense);
@@ -642,21 +655,18 @@ Scenario resolveIssuerClaim(IssuerClaim, ClaimFinding, ClaimReview, DisputeSuspe
     closeClaimProtection;
     if (claimFinding.decision == ClaimDecision.DENIED) {
         transaction {
-            updateIssuerClaim;
-            insertClaimFinding;
             restoreIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.protectedCredit: [0, null]; };
+            insertClaimFinding;
         }
     } else {
         transaction {
-            updateIssuerClaim;
-            insertClaimFinding;
             absorbIssuerClaim bounds { disputeSuspense.position: [0, null]; cardLine.protectedCredit: [0, null]; };
+            insertClaimFinding;
         }
     }
 }
 
-readonly Scenario viewClaimProtection(ClaimProtection, IssuerClaim[]) {
-    findClaimsOfAccount;
+readonly Scenario viewClaimProtection(ClaimProtection) {
     sumClaimProtection;
 }
 
@@ -702,10 +712,8 @@ Entity NetworkCase {
     NetworkStage stage;
     business("Amount the issuer charged back to the merchant side") long chargebackAmount;
     business("Amount the merchant side presented again (second presentment)") long representedAmount;
-    NetworkOutcome outcome;
     business("Terms flag copied at opening: a network loss goes back to the cardholder") boolean reverseCreditOnLoss;
-    business("Part of the receivable the network returns") long recoveredAmount;
-    business("Part of the receivable the network does not return") long lostAmount;
+
 }
 
 take NetworkCase as DisputeCase { mapsame; }
@@ -736,7 +744,21 @@ Entity Arbitration {
     Date filedOn;
     business("Amount the merchant side contests, taken from its second presentment") long contestedAmount;
 }
-Entity NetworkClosure { business("Dispute case number") String disputeId; Date closedOn; NetworkOutcome outcome; }
+Entity NetworkClosure {
+    business("Dispute case number") String disputeId;
+    Date closedOn;
+    NetworkOutcome outcome;
+    long recoveredAmount;
+    long lostAmount;
+}
+
+take NetworkCase as NetworkClosure { mapsame; }
+
+atomic calculate applyClosure(NetworkCase, NetworkClosure) {
+    if (networkClosure) {
+        networkCase.stage = NetworkStage.CLOSED;
+    }
+}
 
 take NetworkCase as NetworkFiling { mapsame; }
 take NetworkCase as Representment { mapsame; }
@@ -779,7 +801,7 @@ atomic check checkNetworkTermsAbsent(NetworkDisputeTerms) {
 }
 
 atomic check checkNetworkOpening(DisputeCase, DisputeState, NetworkCase, NetworkDisputeTerms, NetworkOpening) {
-    require(disputeCase && disputeState, RejectionCode.TRANSACTION_NOT_FOUND);
+    require(disputeCase, RejectionCode.TRANSACTION_NOT_FOUND);
     require(disputeState.chargebackRaised, RejectionCode.CHARGEBACK_REQUIRED);
     require(networkDisputeTerms, RejectionCode.NETWORK_TERMS_REQUIRED);
     require(!networkCase, RejectionCode.NETWORK_CASE_EXISTS);
@@ -794,8 +816,6 @@ atomic calculate stampNetworkCase(NetworkCase, NetworkDisputeTerms, NetworkFilin
     networkCase.reverseCreditOnLoss = networkDisputeTerms.reverseCreditOnLoss;
     networkCase.chargebackAmount = networkOpening.chargebackAmount;
     networkCase.representedAmount = 0;
-    networkCase.recoveredAmount = 0;
-    networkCase.lostAmount = 0;
     networkFiling.disputeId = networkCase.disputeId;
     networkFiling.filedOn = networkOpening.filedOn;
 }
@@ -900,15 +920,15 @@ atomic calculate planNetworkClosing(NetworkCase, DisputeCase, DisputeOutcome, Ne
     networkClosing.toBilledTransfer = disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? networkClosing.toReversed : 0;
     networkClosing.toBilledPromo = disputeCase.segment == BalanceSegment.PROMOTIONAL ? networkClosing.toReversed : 0;
     networkCase.stage = NetworkStage.CLOSED;
-    networkCase.outcome = networkClosing.outcome;
-    networkCase.recoveredAmount = networkClosing.recovered;
-    networkCase.lostAmount = networkClosing.lost;
+
 }
 
 atomic calculate recordNetworkClosure(NetworkClosure, NetworkCase, NetworkClosing) {
     networkClosure.disputeId = networkCase.disputeId;
     networkClosure.closedOn = networkClosing.closedOn;
     networkClosure.outcome = networkClosing.outcome;
+    networkClosure.recoveredAmount = networkClosing.recovered;
+    networkClosure.lostAmount = networkClosing.lost;
 }
 
 // The network lost: the receivable shrinks by the lost part, which either stays the issuer's loss or goes back to the
@@ -935,7 +955,7 @@ Scenario setNetworkDisputeTerms(NetworkDisputeTerms, NetworkTermsSetting) {
 
 Scenario openNetworkCase(DisputeCase, DisputeState, NetworkCase, NetworkFiling, NetworkDisputeTerms, NetworkOpening) {
     findDisputeCase;
-    findDisputeState;
+    readDisputeState;
     findNetworkCase;
     findNetworkDisputeTerms by networkCase;
     checkNetworkOpening;
@@ -946,9 +966,11 @@ Scenario openNetworkCase(DisputeCase, DisputeState, NetworkCase, NetworkFiling, 
     }
 }
 
-Scenario receiveRepresentment(NetworkCase, NetworkFiling, NetworkDisputeTerms, Representment, RepresentmentNotice) {
+Scenario receiveRepresentment(NetworkCase, NetworkFiling, NetworkDisputeTerms, Representment, RepresentmentNotice, NetworkClosure) {
     findNetworkCase;
     identify(networkCase);
+    findNetworkClosure by networkCase;
+    applyClosure;
     findNetworkFiling by networkCase;
     identify(networkFiling);
     findNetworkDisputeTerms by networkCase;
@@ -961,9 +983,11 @@ Scenario receiveRepresentment(NetworkCase, NetworkFiling, NetworkDisputeTerms, R
     }
 }
 
-Scenario filePreArbitration(NetworkCase, Representment, NetworkDisputeTerms, PreArbitration, PreArbitrationNotice) {
+Scenario filePreArbitration(NetworkCase, Representment, NetworkDisputeTerms, PreArbitration, PreArbitrationNotice, NetworkClosure) {
     findNetworkCase;
     identify(networkCase);
+    findNetworkClosure by networkCase;
+    applyClosure;
     findRepresentment by networkCase;
     identify(representment);
     findNetworkDisputeTerms by networkCase;
@@ -976,9 +1000,11 @@ Scenario filePreArbitration(NetworkCase, Representment, NetworkDisputeTerms, Pre
     }
 }
 
-Scenario answerPreArbitration(NetworkCase, PreArbitration, NetworkDisputeTerms, PreArbitrationResponse, PreArbitrationAnswer) {
+Scenario answerPreArbitration(NetworkCase, PreArbitration, NetworkDisputeTerms, PreArbitrationResponse, PreArbitrationAnswer, NetworkClosure) {
     findNetworkCase;
     identify(networkCase);
+    findNetworkClosure by networkCase;
+    applyClosure;
     findPreArbitration by networkCase;
     identify(preArbitration);
     findNetworkDisputeTerms by networkCase;
@@ -991,9 +1017,11 @@ Scenario answerPreArbitration(NetworkCase, PreArbitration, NetworkDisputeTerms, 
     }
 }
 
-Scenario fileArbitration(NetworkCase, PreArbitrationResponse, Arbitration, ArbitrationNotice) {
+Scenario fileArbitration(NetworkCase, PreArbitrationResponse, Arbitration, ArbitrationNotice, NetworkClosure) {
     findNetworkCase;
     identify(networkCase);
+    findNetworkClosure by networkCase;
+    applyClosure;
     findPreArbitrationResponse by networkCase;
     identify(preArbitrationResponse);
     checkArbitration;
@@ -1008,6 +1036,8 @@ Scenario closeNetworkCase(NetworkCase, DisputeCase, DisputeOutcome, NetworkClosu
         DisputeSuspense, CardBalance, CardLine) {
     findNetworkCase;
     identify(networkCase);
+    findNetworkClosure by networkCase;
+    applyClosure;
     findDisputeCase by networkCase;
     identify(disputeCase);
     findDisputeOutcome by networkCase;
@@ -1021,8 +1051,6 @@ Scenario closeNetworkCase(NetworkCase, DisputeCase, DisputeOutcome, NetworkClosu
     planNetworkClosing;
     recordNetworkClosure;
     transaction {
-        insertNetworkClosure;
-        updateNetworkCase;
         settleNetworkLoss bounds {
             disputeSuspense.networkRecoverable: [0, null];
             disputeSuspense.absorbed: [null, null];
@@ -1033,10 +1061,13 @@ Scenario closeNetworkCase(NetworkCase, DisputeCase, DisputeOutcome, NetworkClosu
             cardLine.available: [null, null];
             cardLine.used: [0, null];
         };
+        insertNetworkClosure;
     }
 }
 
-readonly Scenario viewNetworkCase(NetworkCase) {
+readonly Scenario viewNetworkCase(NetworkCase, NetworkClosure) {
     findNetworkCase;
     identify(networkCase);
+    findNetworkClosure by networkCase;
+    applyClosure;
 }

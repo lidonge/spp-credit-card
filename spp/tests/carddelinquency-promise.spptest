@@ -38,7 +38,8 @@ test "A promise needs a reference, a positive amount and a due day not before th
 
 test "Current and charged-off accounts take no promise to pay" scenario recordPromiseToPay {
     given DelinquencyState "A1" { accountId = "A1"; dpd = 0; stage = CURRENT };
-    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE };
+    given ChargeOffRecord "A2" { accountId = "A2"; total = 0; recoveredTotal = 0; recoverySource = 0 };
     request { promiseTerms = { accountId = "A1"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
     expect rejected ACCOUNT_NOT_DELINQUENT;
     request { promiseTerms = { accountId = "A2"; promiseRef = "PTP-1"; amount = 4000; recordedOn = "2026-12-10"; dueOn = "2026-12-15" } }
@@ -90,7 +91,8 @@ test "Returned, earlier or other-account payments cannot settle a promise" scena
 
 test "A cured account records a cure and a charged-off account a charge-off resolution" scenario recordDelinquencyResolution {
     given DelinquencyState "A1" { accountId = "A1"; dpd = 0; stage = CURRENT };
-    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE };
+    given ChargeOffRecord "A2" { accountId = "A2"; total = 0; recoveredTotal = 0; recoverySource = 0 };
     request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CURED; resolvedOn = "2026-12-20" } }
     expect accepted;
     expect DelinquencyResolution "spp-composite:QTE.UkVTLTE".kind == CURED;
@@ -103,7 +105,8 @@ test "A cured account records a cure and a charged-off account a charge-off reso
 
 test "A resolution must match the account state and be complete" scenario recordDelinquencyResolution {
     use lateAccount;
-    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE };
+    given ChargeOffRecord "A2" { accountId = "A2"; total = 0; recoveredTotal = 0; recoverySource = 0 };
     request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CURED; resolvedOn = "2026-12-20" } }
     expect rejected RESOLUTION_NOT_SUPPORTED;
     request { resolutionRecord = { accountId = "A1"; resolutionRef = "RES-1"; kind = CHARGED_OFF; resolvedOn = "2026-12-20" } }

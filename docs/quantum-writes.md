@@ -40,13 +40,13 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | settleChargebackWithNetwork | settleChargeback | RecoveryRecord | - (was 1) | |
 | sweepPaymentClearing | sweepPayments | SweepRecord | - | |
 | sweepRecoveredCash | sweepRecoveries | SweepRecord | - | |
-| chargeOff | writeOff | ChargeOffRecord | CollectionPlan, DelinquencyState | collections stage read by ageing and collections; open item 5 |
-| recoverAfterChargeOff | recordRecovery | RecoveryEntry | DelinquencyState | recoveryCount numbers RecoveryEntry; open item 5 |
-| openDispute | holdProvisional | DisputeCase | DisputeState | 1026.13 state machine; open item 5 |
-| resolveDispute | settleDispute | DisputeOutcome | DisputeState | same |
+| chargeOff | writeOff | ChargeOffRecord | - | the record ends ageing and defaults an active plan |
+| recoverAfterChargeOff | recordRecovery | RecoveryEntry | - | loss book and per-account recovery bound |
+| openDispute | holdProvisional | DisputeCase | - | |
+| resolveDispute | settleDispute | DisputeOutcome | - | |
 | openIssuerClaim | holdIssuerClaim | IssuerClaim | - | |
-| resolveIssuerClaim | restore / absorbIssuerClaim | ClaimFinding | IssuerClaim.pending | read by the protection sum and the BIAN facade; open item 5 |
-| closeNetworkCase | settleNetworkLoss | NetworkClosure | NetworkCase | same |
+| resolveIssuerClaim | restore / absorbIssuerClaim | ClaimFinding | - | |
+| closeNetworkCase | settleNetworkLoss | NetworkClosure | - | |
 | bookCardEvent | postJournal | GlJournal | - | |
 | reverseCardEvent | postJournal | GlJournal (+ GlReversal) | - | |
 | ingestPresentment | bookPosting / bookMerchantCredit / bookReversal, bookPostingFees | ClearingRecord (+ CardTransaction) | PaymentAccount, replay Payment rows and CardTransaction (reversal) | no billing lock, see items 1, 3 |
@@ -84,6 +84,15 @@ posting uses its own `T:` transaction key. Reversal therefore frees the match fo
 The authorization view, cash-limit check, posting lookup and due scan join the current journal
 entry. Fraud flagging is independent of the reservation.
 
+### Disputes and collections (item 5)
+
+DisputeState is a query over the case, acknowledgement, chargeback and resolution. A finding
+ends claim protection. NetworkClosure supplies the terminal stage and the recovery split. These
+views also feed subsequent checks and the facade. ChargeOffRecord overrides ageing, ends the
+penalty rate and defaults an active plan. The loss book is shared, so the account's quantum
+recovery position also has its own upper bound, the amount written off. The next recovery
+number comes from RecoveryEntry.
+
 ## Open items
 
 1. `PaymentAccount.allocationRevision` (postings). It is never read, but its write is what orders a posting against a
@@ -98,9 +107,6 @@ entry. Fraud flagging is independent of the reservation.
    does not help because the posting and the receipt write different journals. Kept; SDK gap G1 below.
 3. Payment-side copies on PaymentAccount (`paidOnStatement`, `paidAfterDue`) and the rewrite of later Payment rows on
    reversal (`storeReplayPayments`). Depend on item 1.
-5. Dispute, collections and claim states (DisputeState, NetworkCase status, IssuerClaim.pending, DelinquencyState
-   recovery totals, CollectionPlan DEFAULTED): derivable from the outcome / closure / finding / recovery / charge-off
-   records, but read by the 1026.13 deadlines, ageing and the BIAN facade.
 6. closeCycle copies of the last statement onto BillingAccount; reverseCardEvent writes GlReversal and GlJournal (could
    be one record).
 7. Reward lots: `PointsBalance.points` (quantum) and the sum of `RewardLot.remaining` record the same fact twice.

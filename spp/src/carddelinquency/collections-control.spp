@@ -92,9 +92,11 @@ atomic calculate applyAgencyRecall(AgencyPlacement, AgencyRecall) {
 }
 
 // BIAN CardCollections / DelinquentAccountHandling Control.
-Scenario controlCollections(DelinquencyState, CollectionsHold, HoldInstruction) {
+Scenario controlCollections(DelinquencyState, CollectionsHold, HoldInstruction, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     findCollectionsHold by delinquencyState;
     checkHoldChange;
     applyHoldChange;
@@ -110,9 +112,11 @@ Scenario controlCollections(DelinquencyState, CollectionsHold, HoldInstruction) 
 }
 
 // BIAN CardCollections UpdatePaymentTerms: the remaining installments of an active plan, with paid ones kept.
-Scenario amendCollectionPlan(CollectionPlan, PlanAmendment) {
+Scenario amendCollectionPlan(CollectionPlan, PlanAmendment, ChargeOffRecord) {
     findCollectionPlan;
     identify(collectionPlan);
+    findChargeOffRecord by collectionPlan;
+    includePlanDefault;
     checkActivePlan;
     checkPlanAmendment;
     applyPlanAmendment;
@@ -122,9 +126,11 @@ Scenario amendCollectionPlan(CollectionPlan, PlanAmendment) {
 }
 
 // BIAN CardCollections Request: the issuer tells the agency to stop working the account.
-Scenario recallFromAgency(DelinquencyState, AgencyPlacement, AgencyRecall) {
+Scenario recallFromAgency(DelinquencyState, AgencyPlacement, AgencyRecall, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
+    findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     findAgencyPlacement by delinquencyState;
     identify(agencyPlacement);
     checkAgencyRecall;
@@ -135,9 +141,11 @@ Scenario recallFromAgency(DelinquencyState, AgencyPlacement, AgencyRecall) {
 }
 
 // BIAN CardCollections RetrievePaymentTerms.
-readonly Scenario viewCollectionPlan(CollectionPlan) {
+readonly Scenario viewCollectionPlan(CollectionPlan, ChargeOffRecord) {
     findCollectionPlan;
     identify(collectionPlan);
+    findChargeOffRecord by collectionPlan;
+    includePlanDefault;
 }
 
 // BIAN CardCollections RetrieveResolution: what was written off and what has been recovered since.
@@ -145,5 +153,6 @@ readonly Scenario viewChargeOffResolution(DelinquencyState, ChargeOffRecord) {
     findDelinquencyState;
     identify(delinquencyState);
     findChargeOffRecord by delinquencyState;
+    includeChargeOff;
     identify(chargeOffRecord);
 }

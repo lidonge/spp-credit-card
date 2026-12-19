@@ -10,13 +10,13 @@
 
 @parameter(path="CardCase/{cardcaseid}/Control", method="PUT", tag="BIAN CardCase")
 @payload(request = "NetworkCase.disputeId=path.cardcaseid, NetworkClosing.closedOn=body.x-spp-network-closed-on, NetworkClosing.outcome=body.x-spp-network-outcome, DisputeSuspense.suspenseId=body.x-spp-suspense-reference",
-         response = "CardTransactionReference.TransactionIdentification.IdentifierValue=DisputeCase.txnId, x-spp-case-reference=NetworkCase.disputeId, x-spp-network-stage=NetworkCase.stage, x-spp-network-closed-on=NetworkClosure.closedOn, x-spp-network-outcome=NetworkCase.outcome, x-spp-network-recovered-minor-units=NetworkCase.recoveredAmount, x-spp-network-lost-minor-units=NetworkCase.lostAmount")
+         response = "CardTransactionReference.TransactionIdentification.IdentifierValue=DisputeCase.txnId, x-spp-case-reference=NetworkCase.disputeId, x-spp-network-stage=NetworkCase.stage, x-spp-network-closed-on=NetworkClosure.closedOn, x-spp-network-outcome=NetworkClosure.outcome, x-spp-network-recovered-minor-units=NetworkClosure.recoveredAmount, x-spp-network-lost-minor-units=NetworkClosure.lostAmount")
 { closeNetworkCase; }
 
 // Issuer claims use the posted transaction reference as the case reference.
 @parameter(path="CardCase/{cardcaseid}/Execute", method="PUT", tag="BIAN CardCase")
 @payload(request = "IssuerClaim.txnId=path.cardcaseid, ClaimReview.decidedOn=body.x-spp-decided-on, ClaimFinding.decision=body.x-spp-claim-decision, ClaimFinding.evidenceReference=body.x-spp-investigation-reference, ClaimFinding.explanationDeliveredOn=body.x-spp-explanation-delivered-on, ClaimFinding.deliveryReference=body.x-spp-delivery-reference, DisputeSuspense.suspenseId=body.x-spp-suspense-reference",
-         response = "CardTransactionReference.TransactionIdentification.IdentifierValue=ClaimFinding.txnId, x-spp-case-reference=ClaimFinding.txnId, x-spp-claim-pending=IssuerClaim.pending, x-spp-claim-decision=ClaimFinding.decision, x-spp-decided-on=ClaimFinding.decidedOn, x-spp-investigation-reference=ClaimFinding.evidenceReference")
+         response = "CardTransactionReference.TransactionIdentification.IdentifierValue=ClaimFinding.txnId, x-spp-case-reference=ClaimFinding.txnId, x-spp-claim-pending=ClaimStatus.pending, x-spp-claim-decision=ClaimFinding.decision, x-spp-decided-on=ClaimFinding.decidedOn, x-spp-investigation-reference=ClaimFinding.evidenceReference")
 { resolveIssuerClaim; }
 
 @parameter(path="CardCase/{cardcaseid}/Retrieve", method="GET", tag="BIAN CardCase")
@@ -26,7 +26,7 @@
 
 @parameter(path="CardCase/{cardcaseid}/Request", method="PUT", tag="BIAN CardCase")
 @payload(request = "IssuerClaim.txnId=path.cardcaseid, IssuerClaim.accountId=body.ProductInstanceReference.ProductAgreementIdentification.IdentifierValue, IssuerClaim.receivedOn=body.Date.TimeIndication, IssuerClaim.cyclePrincipal=body.x-spp-cycle-principal-minor-units, IssuerClaim.billedPrincipal=body.x-spp-billed-principal-minor-units, IssuerClaim.relatedInterest=body.x-spp-related-interest-minor-units, IssuerClaim.relatedFees=body.x-spp-related-fees-minor-units, ClaimEligibility.merchantResolutionAttempted=body.x-spp-merchant-resolution-attempted, ClaimEligibility.sameState=body.x-spp-same-state, ClaimEligibility.distanceVerified=body.x-spp-distance-verified, ClaimEligibility.distanceMiles=body.x-spp-distance-miles, ClaimEligibility.verifiedException=body.x-spp-verified-exception, DisputeSuspense.suspenseId=body.x-spp-suspense-reference",
-         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=IssuerClaim.accountId, CardTransactionReference.TransactionIdentification.IdentifierValue=IssuerClaim.txnId, Date.TimeIndication=IssuerClaim.receivedOn, x-spp-case-reference=IssuerClaim.txnId, x-spp-claim-pending=IssuerClaim.pending, x-spp-protected-amount-minor-units=IssuerClaim.protectedAmount")
+         response = "ProductInstanceReference.ProductAgreementIdentification.IdentifierValue=IssuerClaim.accountId, CardTransactionReference.TransactionIdentification.IdentifierValue=IssuerClaim.txnId, Date.TimeIndication=IssuerClaim.receivedOn, x-spp-case-reference=IssuerClaim.txnId, x-spp-claim-pending=ClaimStatus.pending, x-spp-protected-amount-minor-units=IssuerClaim.protectedAmount")
 { openIssuerClaim; }
 
 @parameter(path="CardCase/{cardcaseid}/Chargeback/{chargebackid}/Update", method="PUT", tag="BIAN CardCase")

@@ -41,7 +41,7 @@ play FeeIncome by cardbilling.FeeIncome {
 tables entities {
     table ISSUER_CLAIM(IssuerClaim) {
         primarykey(IssuerClaim.txnId);
-        index byAccount(IssuerClaim.accountId, IssuerClaim.pending);
+        index byAccount(IssuerClaim.accountId);
     }
     table CLAIM_FINDING(ClaimFinding) {
         primarykey(ClaimFinding.txnId);
@@ -53,8 +53,11 @@ tables entities {
         primarykey(DisputeCase.disputeId);
         index byAccount(DisputeCase.accountId);
     }
-    table DISPUTE_STATE(DisputeState) {
-        primarykey(DisputeState.disputeId);
+    table DISPUTE_ACK(DisputeAcknowledgement) {
+        primarykey(DisputeAcknowledgement.disputeId);
+    }
+    table CHARGEBACK(Chargeback) {
+        primarykey(Chargeback.disputeId);
     }
     table DISPUTE_OUTCOME(DisputeOutcome) {
         primarykey(DisputeOutcome.disputeId);
@@ -87,6 +90,8 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
-        repository issuerClaimArray where (accountId == claimProtection.accountId) using records findClaimsOfAccount;
+        query disputeState using mybatis "mappers/carddispute.xml#dispute" readDisputeState;
+        query claimStatus using mybatis "mappers/carddispute.xml#pending" readClaimStatus;
+        query claimProtection using mybatis "mappers/carddispute.xml#protection" sumClaimProtection;
     }
 }

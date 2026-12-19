@@ -40,7 +40,8 @@ test "Plan terms require a future or same-day due date, an amount and enough wor
 
 test "Current and charged-off accounts cannot open delinquency plans" scenario openCollectionPlan {
     given DelinquencyState "A1" { accountId = "A1"; dpd = 0; stage = CURRENT };
-    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGED_OFF };
+    given DelinquencyState "A2" { accountId = "A2"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE };
+    given ChargeOffRecord "A2" { accountId = "A2"; total = 0; recoveredTotal = 0; recoverySource = 0 };
     request { delinquencyState = { accountId = "A1" }; planTerms = {
         kind = ARRANGEMENT; agreedOn = "2026-12-10"; firstDueOn = "2026-12-15"; installmentAmount = 3000; installmentCount = 1
     } }
@@ -204,8 +205,12 @@ test "A late account is assigned to one agency and the placement is recorded" sc
 
 test "Agency placement is available for unpaid charged-off balances" scenario placeWithAgency {
     given DelinquencyState "A1" { accountId = "A1"; dpd = 20; stage = EARLY };
-    given DelinquencyState "A2" { accountId = "A2"; stage = CHARGED_OFF; chargedOffTotal = 5000; recoveredTotal = 5000 };
-    given DelinquencyState "A3" { accountId = "A3"; stage = CHARGED_OFF; chargedOffTotal = 5000; recoveredTotal = 1000 };
+    given DelinquencyState "A2" { accountId = "A2"; stage = CHARGE_OFF_ELIGIBLE; };
+    given ChargeOffRecord "A2" { accountId = "A2"; total = 5000; recoveredTotal = 5000; recoverySource = -5000 };
+    given RecoveryEntry "spp-composite:QTI.MQ" { accountId = "A2"; seqNo = 1; amount = 5000 };
+    given DelinquencyState "A3" { accountId = "A3"; stage = CHARGE_OFF_ELIGIBLE; };
+    given ChargeOffRecord "A3" { accountId = "A3"; total = 5000; recoveredTotal = 1000; recoverySource = -1000 };
+    given RecoveryEntry "spp-composite:QTM.MQ" { accountId = "A3"; seqNo = 1; amount = 1000 };
     request { delinquencyState = { accountId = "A1" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }
     expect rejected AGENCY_NOT_ELIGIBLE;
     request { delinquencyState = { accountId = "A2" }; agencyAssignment = { agencyId = "AG1"; placedOn = "2026-12-10" } }

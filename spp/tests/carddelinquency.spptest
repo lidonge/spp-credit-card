@@ -393,7 +393,8 @@ test "An account without an id is rejected" scenario ageAccount {
 }
 
 test "A charged-off account is not aged again" scenario ageAccount {
-    given DelinquencyState "A9" { accountId = "A9"; stage = CHARGED_OFF; chargedOffTotal = 1000; recoveredTotal = 0 };
+    given DelinquencyState "A9" { accountId = "A9"; stage = CHARGE_OFF_ELIGIBLE; };
+    given ChargeOffRecord "A9" { accountId = "A9"; total = 1000; recoveredTotal = 0; recoverySource = 0 };
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     fake cardbilling.statementsOf returns { statements = [{ statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
@@ -415,7 +416,7 @@ fixture writeOffBooks {
 fixture eligible {
     use writeOffBooks;
     given DelinquencyState "A1" { accountId = "A1"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGE_OFF_ELIGIBLE; penaltyStatus = ACTIVE;
-        chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 4 };
+        stageChanges = 4 };
 }
 
 // Billed purchases 39000 + billed promotional principal 1000 + interest 1500 + fees 500 = 42000 = CardLine.used: the buckets agree with the credit line.
@@ -435,7 +436,7 @@ test "Charge-off writes the billed buckets off and releases the line" scenario c
     expect reply.chargeOffRecord.fees == 500;
     expect reply.chargeOffRecord.total == 42000;
     expect reply.delinquencyState.stage == CHARGED_OFF;
-    expect reply.delinquencyState.chargedOffTotal == 42000;
+    expect reply.chargeOffRecord.total == 42000;
     expect reply.delinquencyState.penaltyStatus == NONE;
     expect ChargeOffLoss "LOSS".total == 42000;
     expect CardBalance "A1".billedPurchase == 0;
@@ -450,7 +451,7 @@ test "Charge-off writes the billed buckets off and releases the line" scenario c
 test "An account that is not charge-off eligible is not written off" scenario chargeOff {
     use writeOffBooks;
     given DelinquencyState "A1" { accountId = "A1"; dpd = 120; bucket = DPD_120_149; stage = LATE_COLLECTIONS; penaltyStatus = NONE;
-        chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 3 };
+        stageChanges = 3 };
     request {
         delinquencyState = { accountId = "A1" };
         chargeOffRun = { chargedOffOn = "2026-12-10" };
@@ -515,7 +516,7 @@ test "A ledger that disagrees with the credit line blocks the charge-off" scenar
 test "Cash advance and transfer buckets are written off with the purchases" scenario chargeOff {
     use writeOffBooks;
     given DelinquencyState "A7" { accountId = "A7"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGE_OFF_ELIGIBLE; penaltyStatus = ACTIVE;
-        chargedOffTotal = 0; recoveredTotal = 0; recoveryCount = 0; stageChanges = 4 };
+        stageChanges = 4 };
     given CardLine "A7" { accountId = "A7"; available = 8000; held = 0; used = 42000 };
     given CardBalance "A7" { accountId = "A7"; billedPurchase = 30000; billedCash = 6000; billedTransfer = 4000; interest = 1500; fees = 500 };
     fake cardaccount.findCardLine returns { accountId = "A7"; available = 8000; held = 0; used = 42000 }
@@ -541,8 +542,9 @@ test "The loss book is opened once" scenario openChargeOffLoss {
 }
 
 fixture chargedOff {
-    given DelinquencyState "A1" { accountId = "A1"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGED_OFF; penaltyStatus = NONE;
-        chargedOffTotal = 42000; recoveredTotal = 0; recoveryCount = 0; stageChanges = 5 };
+    given DelinquencyState "A1" { accountId = "A1"; dpd = 185; bucket = DPD_180_PLUS; stage = CHARGE_OFF_ELIGIBLE; penaltyStatus = NONE;
+        stageChanges = 4 };
+    given ChargeOffRecord "A1" { accountId = "A1"; total = 42000; recoveredTotal = 0; recoverySource = 0 };
     given ChargeOffLoss "LOSS" { lossId = "LOSS"; total = 42000; openedOn = "2026-01-01" };
 }
 
@@ -551,13 +553,13 @@ test "Recoveries after charge-off are recorded up to the written-off amount" sce
     use chargedOff;
     request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-15"; amount = 10000 } }
     expect accepted;
-    expect reply.delinquencyState.recoveredTotal == 10000;
+    expect reply.chargeOffRecord.recoveredTotal == 10000;
     expect reply.recoveryEntry.seqNo == 1;
     request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-20"; amount = 32001 } }
     expect rejected RECOVERY_EXCEEDS_LOSS;
     request { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-20"; amount = 32000 } }
     expect accepted;
-    expect reply.delinquencyState.recoveredTotal == 42000;
+    expect reply.chargeOffRecord.recoveredTotal == 42000;
     expect reply.recoveryEntry.seqNo == 2;
     expect ChargeOffLoss "LOSS".total == 0;
     expect ChargeOffLoss "LOSS".recovered == 42000;
@@ -571,7 +573,7 @@ test "A recovery must be positive" scenario recoverAfterChargeOff {
 
 test "Only a charged-off account has recoveries" scenario recoverAfterChargeOff {
     use chargedOff;
-    given DelinquencyState "A5" { accountId = "A5"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE; chargedOffTotal = 0; recoveredTotal = 0 };
+    given DelinquencyState "A5" { accountId = "A5"; dpd = 200; stage = CHARGE_OFF_ELIGIBLE; };
     request { delinquencyState = { accountId = "A5" }; chargeOffLoss = { lossId = "LOSS" }; recoveryRequest = { receivedOn = "2026-12-15"; amount = 100 } }
     expect rejected NOT_CHARGED_OFF;
 }
@@ -580,7 +582,7 @@ test "A delinquency state can be read back" scenario viewDelinquency {
     use chargedOff;
     request { delinquencyState = { accountId = "A1" } }
     expect accepted;
-    expect reply.delinquencyState.chargedOffTotal == 42000;
+    expect reply.chargeOffRecord.total == 42000;
 }
 
 test "Charge-off closes an active plan and recovery debits the same loss book" scenario chargeOff {
@@ -596,13 +598,17 @@ test "Charge-off closes an active plan and recovery debits the same loss book" s
     }
     expect accepted;
     expect ChargeOffRecord "A1".lossId == "LOSS";
-    expect CollectionPlan "A1".status == DEFAULTED;
+    request viewCollectionPlan { collectionPlan = { accountId = "A1" } }
+    expect accepted;
+    expect reply.collectionPlan.status == DEFAULTED;
     request recoverAfterChargeOff { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "OTHER" };
         recoveryRequest = { receivedOn = "2026-12-15"; amount = 10000 } }
     expect rejected RECOVERY_LOSS_MISMATCH;
     expect ChargeOffLoss "OTHER".total == 90000;
     expect ChargeOffLoss "LOSS".total == 42000;
-    expect DelinquencyState "A1".recoveryCount == 0;
+    request viewDelinquency { delinquencyState = { accountId = "A1" } }
+    expect accepted;
+    expect reply.recoveryHistory.recoveryCount == 0;
     request recoverAfterChargeOff { delinquencyState = { accountId = "A1" }; chargeOffLoss = { lossId = "LOSS" };
         recoveryRequest = { receivedOn = "2026-12-15"; amount = 10000 } }
     expect accepted;
