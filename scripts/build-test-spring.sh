@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the platform for the Spring Boot + MyBatis target and run the .spptest suites as JUnit 5 (H2 by default).
-# For PostgreSQL 16 set SPP_VERIFY_PG_URL, SPP_VERIFY_PG_USER and SPP_VERIFY_PG_PASSWORD with an isolated database.
+# This script always runs on H2: the generated tests give every Spring test context its own embedded database, so pointing
+# them at one shared PostgreSQL database does not work (the schema is not created per context). A PostgreSQL run needs a
+# test-only initializer that gives each context its own schema; it is not part of this script.
 # Needs JDK 25, Maven and a Basic CLI jar built from spp-basic with the Spring cross-domain support (BASIC_CLI_JAR).
 # Usage: scripts/build-test-spring.sh [output directory]
 #
@@ -20,12 +22,6 @@ cp -R "$here/spp/resources/mappers" "$stage/src/mappers"
 cp "$here/spp/tests/"*.spptest "$stage/tests/"
 rm -rf "$out"
 export SPP_SPRING_SKIP_UNSUPPORTED_TESTS=true
-if [ -n "${SPP_VERIFY_PG_URL:-}" ]; then
-  # The generated app reads SPRING_DATASOURCE_* from the environment (it overrides the H2 default in application.properties).
-  export SPRING_DATASOURCE_URL="$SPP_VERIFY_PG_URL"
-  export SPRING_DATASOURCE_USERNAME="${SPP_VERIFY_PG_USER:?set SPP_VERIFY_PG_USER with SPP_VERIFY_PG_URL}"
-  export SPRING_DATASOURCE_PASSWORD="${SPP_VERIFY_PG_PASSWORD:?set SPP_VERIFY_PG_PASSWORD with SPP_VERIFY_PG_URL}"
-fi
 java --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED \
   --add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED \
   --add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED \
