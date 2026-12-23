@@ -20,6 +20,12 @@ cp -R "$here/spp/resources/mappers" "$stage/src/mappers"
 cp "$here/spp/tests/"*.spptest "$stage/tests/"
 rm -rf "$out"
 export SPP_SPRING_SKIP_UNSUPPORTED_TESTS=true
+if [ -n "${SPP_VERIFY_PG_URL:-}" ]; then
+  # The generated app reads SPRING_DATASOURCE_* from the environment (it overrides the H2 default in application.properties).
+  export SPRING_DATASOURCE_URL="$SPP_VERIFY_PG_URL"
+  export SPRING_DATASOURCE_USERNAME="${SPP_VERIFY_PG_USER:?set SPP_VERIFY_PG_USER with SPP_VERIFY_PG_URL}"
+  export SPRING_DATASOURCE_PASSWORD="${SPP_VERIFY_PG_PASSWORD:?set SPP_VERIFY_PG_PASSWORD with SPP_VERIFY_PG_URL}"
+fi
 java --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED \
   --add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED \
   --add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED \
