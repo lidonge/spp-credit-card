@@ -15,7 +15,7 @@ chk() {  # name expected-status METHOD path [json]
 chk "malformed JSON body"           400 POST /card-accounts '{not json'
 chk "unknown card account"          404 POST /card-accounts/NOSUCH '{}'
 chk "unknown card"                  404 GET  /cards/0000000000000000
-chk "status change not allowed"     422 POST /card-accounts/A1/change-account-status '{"issuerPool":{"poolId":"POOL"},"statusChange":{"target":"ACTIVE"}}'
+chk "status change not allowed"     400 POST /card-accounts/A1/change-account-status '{"issuerPool":{"poolId":"POOL"},"statusChange":{"target":"ACTIVE"}}'
 chk "unknown path"                  404 GET  /no-such-path
 chk "method not allowed (proxy)"    405 DELETE /cards/1
 exit $fail

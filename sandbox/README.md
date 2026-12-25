@@ -10,7 +10,7 @@ in both sandboxes.
 
 Run from the repository root with JDK 25, Maven, Docker Compose, curl, and Bash
 with GNU date (`gdate` from coreutils on macOS). Set `BASIC_CLI_JAR` to the
-Basic CLI built from SDK revision `dd9a4b26fe480bf15f489076602c904c2258707f`
+Basic CLI built from SDK revision `99633e8ac366e6492f879e4330d7ff69435d74e8`
 and install the matching Maven artifacts. Maven honors `MAVEN_OPTS`.
 
 ```sh

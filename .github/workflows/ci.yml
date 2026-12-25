@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: lidonge/spp-basic
-          ref: dd9a4b26fe480bf15f489076602c904c2258707f
+          ref: 99633e8ac366e6492f879e4330d7ff69435d74e8
           path: spp-basic
       - uses: actions/setup-java@v4
         with:
