@@ -3,7 +3,7 @@
 Rule (A-576): a scenario that makes quantum transfers writes the transfers and one final business journal record.
 Every other ordinary insert or update needs a business or regulatory basis, or it goes. Totals that can be derived
 from quantum positions or journals are queries, not counters; concurrency comes from quantum CAS and bounds, with
-bounded retry (A-556) for version conflicts, not from lock rows. This page lists what each of the 39 scenarios with
+bounded retry for version conflicts, not from lock rows. This page lists what each of the 41 scenarios with
 `->` writes and reads, what was removed, what is kept and why, and the gaps that remain.
 
 Legend: Q = quantum updates, J = business journal record, O = other ordinary writes (longest path), L = locked reads.
@@ -13,7 +13,7 @@ Legend: Q = quantum updates, J = business journal record, O = other ordinary wri
 | Change | Scenarios | Effect |
 | --- | --- | --- |
 | Clearing control totals are sums over the records (`sumNetworkClearing`, APP SQL); `NetworkClearing` keeps only the tolerance and the settlement hold | ingestPresentment, settleWithNetwork, settleChargebackWithNetwork, reconcileNetwork | the per-network row is no longer written or locked by clearing, cash settlement or chargeback collection: 3 O and 1 L fewer, and no global serialization point per network |
-| Business journal added | changeCreditLimit, changeAccountStatus (`AccountChange`); assessFee, settleDueDate (`FeeCharge`); reverseTransaction (`TransactionReversal`); reversePayment (`PaymentReturn`); refundCreditBalance (`CreditRefund`); reversePoints (`RewardReversal`); expirePoints (`RewardExpiry`) | every scenario with `->` now ends with a journal record |
+| Business journal added | changeCreditLimit, changeAccountStatus (`AccountChange`); assessFee, settleDueDate (`FeeCharge`); reverseTransaction (`TransactionReversal`); reversePayment (`PaymentReturn`); refundCreditBalance (`CreditRefund`); reversePoints (`RewardReversal`); expirePoints (`RewardExpiry`) | the listed scenarios end with a journal record |
 | Row cache of reference and master data (`readCache: caffeine;`) | not applied, see gap G4 | the 13 tables below were tried; the native test build fails without the optional cache module |
 
 The journal keys come from data the scenario already has: the transaction (`TransactionReversal`), the payment
@@ -54,6 +54,7 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount | open item 1 |
 | postMerchantCredit | bookMerchantCredit | CardTransaction | PaymentAccount | 1026.11(c) credit-balance clock (`holdingCredit`, `creditSince`), open item 1 |
 | reverseTransaction | bookReversal, unbookFunding | TransactionReversal | replay Payment rows, PaymentAccount, CardTransaction.status | 1026.53 reallocation record, original status read by checkReversible; open items 1, 3 |
+| planAutopay (same bank) | payDirectly | - | - | the transfer itself credits the statement, with no external order |
 | applyPayment | receivePayment | Payment | PaymentAccount | paid-on-statement (due date run), receipt sequence (replay order), 1026.11(c) clock; open item 3 |
 | reversePayment | returnPayment | PaymentReturn | Payment.returned, PaymentAccount | same |
 | refundCreditBalance | payOutCredit | CreditRefund | PaymentAccount | 1026.11(c) clock reset (`holdingCredit`) |
@@ -105,7 +106,10 @@ number comes from RecoveryEntry.
 
 The previous statement is unique by account and cycle. Closing reads its grace flags, balance
 and year-to-date interest. Payment and autopay use that same statement for the minimum, balance
-and last timely date. A due run checks ownership and cycle against the supplied statement.
+and last timely date. A local autopay credits the card's statement in one transfer. The
+debit balance has a zero floor and the statement credit has the planned amount as a ceiling.
+A second transfer planned against the same opening balance would exceed that ceiling.
+A due run checks ownership and cycle against the supplied statement.
 Ordinary GL entries have a null original event. A reversal names its original in GlJournal
 under a unique index, so both the duplicate check and the audit trail use the posting itself.
 
@@ -192,11 +196,14 @@ not set yet because of gap G4.
 | carddispute.resolveIssuerClaim | 4 | 5 | 0 |
 | carddispute.closeNetworkCase | 6 | 7 | 0 |
 | cardbilling.openBillingAccount | 0 | 5 | 4 |
-| **Total** | 240 | 258 | 62 |
+| cardautopay.planAutopay | - | 7 | 0 |
+| **Total** | 240 | 265 | 62 |
 
 | Entity or query | Cacheable | Scenarios |
 | --- | --- | --- |
-| BillingAccount | no (quantum position) | 10 — applyPayment, assessFee, closeCycle, ingestPresentment, openBillingAccount, postTransaction, reversePayment, reverseTransaction, settleDueDate, waiveFee |
+| AutopayInstruction | no (current arrangement) | 1 — planAutopay |
+| AutopayPayment | no (duplicate check, external only) | 1 — planAutopay |
+| BillingAccount | no (quantum position) | 11 — planAutopay, applyPayment, assessFee, closeCycle, ingestPresentment, openBillingAccount, postTransaction, reversePayment, reverseTransaction, settleDueDate, waiveFee |
 | BillingTerms | yes (blocked by G4) | 7 — applyPayment, assessFee, closeCycle, ingestPresentment, openBillingAccount, postTransaction, settleDueDate |
 | Card | yes (blocked by G4) | 4 — authorize, ingestPresentment, postTransaction, recoverStandInHold |
 | CardAccount | yes (blocked by G4) | 12 — assessFee, authorize, changeAccountStatus, changeCreditLimit, chargeOff, expireHold, ingestPresentment, openCardAccount, postMerchantCredit, postTransaction, recoverStandInHold, reverseTransaction |
@@ -209,6 +216,7 @@ not set yet because of gap G4.
 | ChargeOffRecord | no (quantum position) | 3 — chargeOff, closeCycle, recoverAfterChargeOff |
 | ClearingRecord | no (record / duplicate check, must be current) | 1 — ingestPresentment |
 | CreditLimitNotice | no (state written by other scenarios) | 1 — assessFee |
+| DebitAccount | no (quantum position) | 1 — planAutopay |
 | DelinquencyState | no (state written by other scenarios) | 3 — chargeOff, closeCycle, recoverAfterChargeOff |
 | DisputeCase | no (record / duplicate check, must be current) | 3 — closeNetworkCase, openDispute, resolveDispute |
 | DisputeOutcome | no (record / duplicate check, must be current) | 2 — closeNetworkCase, resolveDispute |
@@ -232,7 +240,7 @@ not set yet because of gap G4.
 | OverLimitConsent | yes (blocked by G4) | 2 — assessFee, authorize |
 | OverdraftCharge | no (record / duplicate check, must be current) | 1 — assessOverdraftInterest |
 | Payment | no (record / duplicate check, must be current) | 2 — applyPayment, reversePayment |
-| PaymentAccount | no (state written by other scenarios) | 8 — applyPayment, ingestPresentment, postMerchantCredit, postTransaction, refundCreditBalance, reversePayment, reverseTransaction, settleDueDate |
+| PaymentAccount | no (state written by other scenarios) | 9 — planAutopay, applyPayment, ingestPresentment, postMerchantCredit, postTransaction, refundCreditBalance, reversePayment, reverseTransaction, settleDueDate |
 | PaymentClearing | no (quantum position) | 4 — applyPayment, refundCreditBalance, reversePayment, sweepPaymentClearing |
 | PendingAuthorization | no (authorization record) | 3 — authorize, expireHold, recoverStandInHold |
 | PointsAccountControl | yes (blocked by G4) | 2 — redeemPoints, redeemRewardAward |
@@ -250,7 +258,7 @@ not set yet because of gap G4.
 | StandInAllowance | yes (blocked by G4) | 1 — authorizeStandIn |
 | StandInBudget | no (quantum position) | 1 — authorizeStandIn |
 | StandInDecision | no (record / duplicate check, must be current) | 3 — authorizeStandIn, ingestPresentment, recoverStandInHold |
-| Statement | no (record / duplicate check, must be current) | 1 — settleDueDate |
+| Statement | no (quantum position) | 2 — planAutopay, settleDueDate |
 | SweepRecord | no (record / duplicate check, must be current) | 2 — sweepPaymentClearing, sweepRecoveredCash |
 | findAllGlAccounts | no (query by a non-key column; state or G2) | 2 — bookCardEvent, reverseCardEvent |
 | findHoldsOfAccount | no (query by a non-key column; state or G2) | 1 — authorize |
@@ -266,7 +274,7 @@ not set yet because of gap G4.
 | readDisputeState | no (current journal query) | 1 — resolveDispute |
 | readLotHistories | no (current journal query) | 1 — reversePoints |
 | readPostingHold | no (current journal query) | 3 — ingestPresentment, postTransaction, reverseTransaction |
-| readPriorStatement | no (current statement) | 3 — applyPayment, closeCycle, reversePayment |
+| readPriorStatement | no (current statement) | 4 — applyPayment, closeCycle, planAutopay, reversePayment |
 | summarizeFees | no (current journal query) | 4 — assessFee, closeCycle, settleDueDate, waiveFee |
 | summarizeRecoveries | no (current journal query) | 1 — recoverAfterChargeOff |
 

@@ -30,8 +30,9 @@ for broader business coverage.
 ## Autopay receipts
 
 `GET /PaymentOrderInitiation/{paymentorderinitiationid}/OrderInitiation/{orderinitiationid}/Retrieve`
-previews the latest statement by statement ID. Its `Spp.paymentId` identifies the payment that
-`planAutopay` creates. For `Exchange`, use the card account as `paymentorderinitiationid` and the
+previews the latest statement by statement ID. For a local debit the preview gives the
+amount available for direct transfer and a blank `Spp.paymentId`. For external funding
+`Spp.paymentId` identifies the payment that `planAutopay` creates. For `Exchange`, use the card account as `paymentorderinitiationid` and the
 planned payment ID as `orderinitiationid`. The account must own the payment.
 
 ```http

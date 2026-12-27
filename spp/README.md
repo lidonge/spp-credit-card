@@ -131,18 +131,26 @@ old card to `REPLACED` in the same transaction (`updateOldCard`, a played role w
 
 ### Autopay payments and receipts
 
-`cardautopay.planAutopay` creates one `AutopayPayment` per statement. It returns `autopayRun.paymentId`,
-`statementId` and `amount`. The identifier is `AUTO-` followed by the statement ID. Use it as
-`payment.paymentId` when posting the receipt with `cardpayment.applyPayment` and when reversing
-that posting with `cardpayment.reversePayment`. Those services handle the funds. Autopay tracks
-the channel's response to the order.
+`cardautopay.planAutopay` looks up the standing arrangement's `fundingAccount` in the bank's
+debit accounts. It returns `autopayRun.sameBank`, `statementId` and `amount`. The read-only
+`previewAutopayRun` uses the same lookup and calculation. Both count only payments on the
+selected statement. The preview shows zero when there is nothing to transfer. Planning
+then rejects `NOTHING_DUE` and leaves the statement eligible for a later run.
 
-The plan and preview use `PaymentAccount.paidOnStatement` only for the same statement.
-Minimum and statement modes subtract those net credits from the minimum due and statement
-balance respectively. Fixed mode caps the requested amount at the remaining balance.
-For example, a minimum of 7000 with 2000 already credited produces a debit of 5000.
-The preview shows zero when covered. Planning then rejects `NOTHING_DUE` and leaves the
-statement eligible for a later run if a payment is returned.
+**Same bank.** The bank opens a `DebitAccount` with `cardaccount.openDebitAccount`.
+The account's `available` position holds the funds supplied by the bank. The minimum,
+statement balance or fixed target (capped at the statement balance) is reduced by
+`PaymentAccount.paidOnStatement` for this statement. The smaller of this remainder
+and the available funds moves once from `DebitAccount.available` to the card account's
+`Statement.directPaid`. A minimum of 7000 with 2000 already credited and 3000 available
+transfers 3000. The statement records the transfer for the due date and prevents a
+second run. The plan returns a blank `paymentId` and finishes without an order or receipt.
+
+**External account.** When the funding account is outside the bank, planning creates one
+`AutopayPayment` per statement. Minimum and statement modes deduct the same-statement
+credits. Fixed mode caps the requested amount at the remaining balance. The
+`autopayRun.paymentId` is `AUTO-` followed by the statement ID. Use it as `payment.paymentId`
+when posting with `cardpayment.applyPayment` and reversing with `cardpayment.reversePayment`.
 
 Send the account and the planned ID to `recordAutopayOutcome`. For example, to report a return:
 

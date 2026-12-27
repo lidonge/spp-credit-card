@@ -111,8 +111,8 @@ One formula, in `computeMinimumPayment`, configured per product in `BillingTerms
 `pct * whole new balance`; then at least `minPaymentFloor`, at most the new balance, never
 below 0. cardpayment reads `Statement.minimumDue` for the preceding cycle.
 
-`settleDueDate` reads the payments counted toward the statement from
-`cardpayment.PaymentAccount` (`paidOnStatement`, tagged with the statement id): paid >=
+`settleDueDate` adds the statement's direct debit payments (`Statement.directPaid`) to the
+timely payments in `cardpayment.PaymentAccount` for the same statement. Paid >=
 statement balance restores grace, paid < minimum makes the late fee due. (Before the
 integration this was derived from the remaining billed buckets, which missed payments
 allocated to open-cycle buckets.)
