@@ -469,7 +469,9 @@ test "A legacy statement uses its disclosed date to classify a late receipt" sce
 }
 
 test "A posted manual payment reduces the subsequent local debit on the same statement" scenario applyPayment {
-    use statementOpen;
+    use statementBalances;
+    given BillingAccount "A1" { accountId = "A1"; cycleNo = 3; productCode = "GOLD" };
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 176500; minimumDue = 7000 };
     given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 6000 };
     request {
         payment = { paymentId = "P1"; accountId = "A1"; amount = 2000; receivedOn = "2026-12-05"; channel = "ACH" };
