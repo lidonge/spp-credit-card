@@ -774,6 +774,7 @@
   "recordAutopayOutcomeRest": {
     "template": {
       "autopayOutcome": {
+        "paymentId": "AUTO-AUTO-OUTCOME-STMT",
         "paid": true
       }
     },

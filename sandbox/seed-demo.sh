@@ -192,6 +192,10 @@ JSON
 cycle_account CYCLE-DEMO 910 open
 cycle_account DUE-DEMO 911 statement
 cycle_account AUTO-PLAN 912 statement
+cycle_account AUTO-OUTCOME 921 statement
+demo /autopay-instructions/AUTO-OUTCOME/plan-autopay <<JSON
+{"billingAccount":{"accountId":"AUTO-OUTCOME"}}
+JSON
 cycle_account CLAIM-DEMO 913 statement
 cycle_account CLAIM-RESOLVE 915 statement
 cycle_account PASTDUE-DEMO 914 statement

@@ -85,7 +85,7 @@ transfer between two domains is a local transfer.
 | cardpayment | `payBalance` (Scenario) | Credit Card / CardPayment / Initiate | CD COBIL00C |
 | cardpayment | `reversePayment` (Scenario): returned payment | Credit Card / Repayment / Control | FN reverse-replay |
 | cardautopay | `setupAutopay`, `cancelAutopay` (Scenario) | Payment Order Initiation / OrderInitiation / Initiate, Control | SD |
-| cardautopay | `planAutopay` (Scenario), `recordAutopayOutcome` (Scenario) | Payment Order Initiation / OrderInitiation / Execute, Update | SD |
+| cardautopay | `planAutopay` (Scenario), `recordAutopayOutcome` (Scenario) | Payment Order Initiation / OrderInitiation / Execute, Exchange by payment ID | SD |
 | carddispute | `openDispute`, `resolveDispute` (Scenario) | Card Case / Resolution / Initiate, Update | RZ §1026.13 |
 | carddispute | `raiseChargeback` (Scenario) | Card Case / Chargeback / Execute | SD |
 | carddispute | `openNetworkCase`, `receiveRepresentment`, `filePreArbitration`, `answerPreArbitration`, `fileArbitration`, `closeNetworkCase` (Scenario) | Card Case / Arbitration / Initiate, Update, Execute | network rule summaries |
