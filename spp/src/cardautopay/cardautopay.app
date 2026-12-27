@@ -13,6 +13,9 @@ tables entities {
     table AUTOPAY(AutopayInstruction) {
         primarykey(AutopayInstruction.accountId);
     }
+    table AUTOPAY_PAYMENT(AutopayPayment) {
+        primarykey(AutopayPayment.paymentId);
+    }
 }
 
 scope {

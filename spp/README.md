@@ -127,6 +127,35 @@ Tests seed the played rows with `given` and fake the owners' reads; the legs are
 `cardbilling.assessFee` also charges the service fees of the product terms: `ANNUAL` (once in twelve cycles) and `BALANCE_TRANSFER` (share of
 `feeRequest.baseAmount`); `CASH_ADVANCE` (share with a least fee) and `FOREIGN` are charged by the posting flow. All four share the cap of 25 percent
 of the initial limit in the first year after opening (departures D3). `carddevice.replaceCard` issues the successor (next sequence, `replacesCard`) and retires the
-old card to `REPLACED` in the same transaction (`updateOldCard`, a played role written back to its player). `cardautopay` keeps the standing instruction (minimum, statement balance or fixed
-amount): `planAutopay` returns the amount for `cardpayment.applyPayment`, `recordAutopayOutcome` suspends the instruction after two
-returned payments. The lifecycle journey is one real cross-domain test, `tests/cardjourney.spptest` (ten steps, no fakes).
+old card to `REPLACED` in the same transaction (`updateOldCard`, a played role written back to its player).
+
+### Autopay payments and receipts
+
+`cardautopay.planAutopay` creates one `AutopayPayment` per statement. It returns `autopayRun.paymentId`,
+`statementId` and `amount`. The identifier is `AUTO-` followed by the statement ID. Use it as
+`payment.paymentId` when posting the receipt with `cardpayment.applyPayment` and when reversing
+that posting with `cardpayment.reversePayment`. Those services handle the funds. Autopay tracks
+the channel's response to the order.
+
+The plan and preview use `PaymentAccount.paidOnStatement` only for the same statement.
+Minimum and statement modes subtract those net credits from the minimum due and statement
+balance respectively. Fixed mode caps the requested amount at the remaining balance.
+For example, a minimum of 7000 with 2000 already credited produces a debit of 5000.
+The preview shows zero when covered. Planning then rejects `NOTHING_DUE` and leaves the
+statement eligible for a later run if a payment is returned.
+
+Send the account and the planned ID to `recordAutopayOutcome`. For example, to report a return:
+
+```json
+{
+  "autopayInstruction": {"accountId": "A1"},
+  "autopayOutcome": {"paymentId": "AUTO-S1", "action": "RETURN"}
+}
+```
+
+`CONFIRM` confirms a planned payment. `RETURN` reports a failed debit or a returned confirmation.
+`RESTORE` resolves a return. Callers using `paid` can send `true` for confirmation or `false` for
+return. Restoration requires the explicit action so a replayed confirmation cannot undo a return.
+Repeated receipts have no effect. A late receipt updates its payment only. For the latest planned
+statement, a confirmation or restoration clears the failure count and two consecutive distinct
+returns suspend the instruction. The cross-domain example is in `tests/cardjourney.spptest`.

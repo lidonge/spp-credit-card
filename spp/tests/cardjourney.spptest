@@ -9,7 +9,7 @@ application cardplatform;
 //  3 cardbilling annual fee 30000                   8 cardbilling due date: late fee 3000
 //  4 cardauth authorize 40000 (hold)                9 carddevice replace the lost card, cardauth declines the old one
 //  5 cardledger post T1 (from the hold), T2         10 carddispute dispute of T2 (25000)
-//  11 carddelinquency age the account from S1 and P1: 20 days past due
+//  11 carddelinquency age the account from S1 and AUTO-S1: 20 days past due
 // Credit line invariant after every step: available + held + used = 500000.
 test "Card lifecycle journey across the platform domains" scenario openIssuerPool {
     // ---- books and positions the platform needs before the first customer ----
@@ -206,12 +206,18 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect accepted;
     expect reply.autopayRun.amount == 10000;
     expect reply.autopayRun.statementId == "S1";
+    expect reply.autopayRun.paymentId == "AUTO-S1";
     request cardpayment.applyPayment {
-        payment = { paymentId = "P1"; accountId = "A1"; amount = 10000; receivedOn = "2027-01-10"; channel = "AUTOPAY" };
+        payment = { paymentId = "AUTO-S1"; accountId = "A1"; amount = 10000; receivedOn = "2027-01-10"; channel = "AUTOPAY" };
         paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
-    expect Payment "P1".minimumApplied == 10000;
+    expect Payment "AUTO-S1".minimumApplied == 10000;
+    request cardautopay.recordAutopayOutcome {
+        autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = true }
+    }
+    expect accepted;
+    expect AutopayPayment "AUTO-S1".status == CONFIRMED;
     expect CardBalance "A1".fees == 20000;
     expect CardLine "A1".used == 85000;
     expect CardLine "A1".available == 415000;
@@ -280,7 +286,7 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect CardLine "A1".available == 436000;
     expect CardLine "A1".held == 1000;
 
-    // ---- step 11: the account is aged from the real statement S1 and payment P1 (no ageing input in the request) ----
+    // ---- step 11: the account is aged from the real statement S1 and payment AUTO-S1 (no ageing input in the request) ----
     request carddelinquency.ageAccount {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-14" };
         ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 }
