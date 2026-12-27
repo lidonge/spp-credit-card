@@ -53,7 +53,6 @@ const int WARNING_ROUNDED_YEARS_LIMIT_MONTHS = 42;
 const String US_REGZ = "US-REGZ";
 const int REGZ_FIRST_YEAR_CAP_BP = 2500;
 const int SATURDAY = 6;
-const int DUE_WINDOW_DAYS = 14;
 
 // Positions of other domains, played in the APP from their owners (one quantum
 // store): the balance buckets of cardledger.CardBalance (money space) and the
@@ -282,7 +281,7 @@ Entity Statement {
     business("Fees charged year to date, Reg Z 1026.7(b)(6)") long ytdFees;
 }
 
-// The statements of an account, read by carddelinquency to age it.
+// The statements of a billing account, including the original disclosed dates.
 atomic query statementsOf(BillingAccount, Statement[]);
 
 Contract BookOpening {
@@ -311,7 +310,7 @@ Contract DueCalendar {
     business("Regime whose non-receiving days apply") String regimeCode;
     business("Due date before the non-receiving days are applied") Date nominalOn;
     business("First day of the calendar window read for the due date") Date fromOn;
-    business("Last day of the calendar window read for the due date") Date toOn;
+    business("First receiving day on or after the disclosed due date") Date toOn;
 }
 
 Contract DueDateRun {
@@ -436,7 +435,6 @@ atomic calculate prepareDueCalendar(BillingAccount, BillingTerms, CycleClose, Du
         }
     }
     dueCalendar.fromOn = dueCalendar.nominalOn;
-    dueCalendar.toOn = dueCalendar.nominalOn + DUE_WINDOW_DAYS days;
 }
 
 // A payment due on a day the issuer does not receive payments is timely when received the next day it does
@@ -444,10 +442,10 @@ atomic calculate prepareDueCalendar(BillingAccount, BillingTerms, CycleClose, Du
 atomic calculate setDueDates(Statement, BillingTerms, DueCalendar, NonReceivingDay[]) {
     statement.dueOn = dueCalendar.nominalOn;
     Date timely = dueCalendar.nominalOn;
-    while (timely < dueCalendar.toOn
-        && ((billingTerms.mailClosedOnWeekends && timely.dayOfWeek >= SATURDAY) || nonReceivingDays[day == timely].length > 0)) {
+    while ((billingTerms.mailClosedOnWeekends && timely.dayOfWeek >= SATURDAY) || nonReceivingDays[day == timely].length > 0) {
         timely = timely + 1 day;
     }
+    dueCalendar.toOn = timely;
     statement.timelyOn = timely;
 }
 

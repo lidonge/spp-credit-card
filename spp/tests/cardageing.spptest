@@ -1,0 +1,107 @@
+domain carddelinquency;
+application cardplatform;
+
+fixture extendedDueDate {
+    given BillingAccount "A1" { accountId = "A1"; regimeCode = "US-REGZ"; productCode = "GOLD"; cycleNo = 6 };
+    given Statement "S5" { statementId = "S5"; accountId = "A1"; cycleNo = 5; dueOn = "2027-05-29"; timelyOn = "2027-06-01"; newBalance = 2500; minimumDue = 2500 };
+    request cardbilling.listStatements { statementAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.statementSummaries[0].dueOn == "2027-05-29";
+}
+
+test "The weekend and holiday extension keeps the account current through Tuesday" scenario ageAccount {
+    use extendedDueDate;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-01" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+    expect reply.delinquencyState.bucket == CURRENT;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 1;
+    expect reply.delinquencyState.bucket == DPD_1_29;
+}
+
+test "Contact and penalty notice days both start after the extension" scenario ageAccount {
+    use extendedDueDate;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 9;
+    request planDelinquencyContact { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" } }
+    expect accepted;
+    expect reply.contactRun.due == false;
+    request recordDelinquencyContact {
+        delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-11" };
+        contactDelivery = { deliveredOn = "2027-06-11"; deliveryReference = "MAIL-1" }
+    }
+    expect accepted;
+    expect reply.delinquencyContact.oldestUnpaidDueOn == "2027-06-01";
+    expect reply.delinquencyContact.contactKind == EARLY_REMINDER;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-31" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 60;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-08-01" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 61;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    expect Statement "S5".dueOn == "2027-05-29";
+}
+
+fixture payableStatement {
+    use extendedDueDate;
+    given CardLine "A1" { accountId = "A1"; used = 2500; available = 7500 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 2500 };
+    given BillingTerms "GOLD" { productCode = "GOLD"; lateFeeFirst = 3000; purchaseAprBp = 2000 };
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200 };
+    given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-12-01" };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; openedOn = "2026-12-01" };
+}
+
+test "Full payment on June 1 after a Saturday and Monday closure" scenario ageAccount {
+    use payableStatement;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-01"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "P1".creditedAfterDue == false;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-02" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    request planDelinquencyContact { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-11" } }
+    expect accepted;
+    expect reply.contactRun.due == false;
+}
+
+test "Full payment on June 2 after a Saturday and Monday closure" scenario ageAccount {
+    use payableStatement;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-02"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "P1".creditedAfterDue == true;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-02" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 2500;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+    expect reply.delinquencyState.penaltyStatus == NONE;
+    request planDelinquencyContact { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-11" } }
+    expect accepted;
+    expect reply.contactRun.due == false;
+}

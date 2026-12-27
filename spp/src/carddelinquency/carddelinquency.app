@@ -10,7 +10,6 @@ header responseContext {
 }
 
 
-bind statementsOf to cardbilling.statementsOf;
 bind paymentsOf to cardpayment.paymentsOf;
 
 play CardBalance by cardledger.CardBalance {
@@ -90,6 +89,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query statements using mybatis "mappers/cardbilling.xml#ageingStatements" statementsOf;
         query recoveryHistory using mybatis "mappers/carddelinquency.xml#recoveries" summarizeRecoveries;
         query delinquencyContact using mybatis "mappers/carddelinquency.xml#contact" readDelinquencyContact;
         query planInstallment using mybatis "mappers/carddelinquency.xml#installment" readDelinquencyPayment;

@@ -155,12 +155,12 @@ Model:
 
 Simplifications, not compliance claims:
 * The weekend rule defaults to off so that existing terms behave as before; a configuration that models mail must set it.
-* The calendar is read over a 14-day window after the due date; a longer run of closed days stops at the window end.
+* The calendar covers consecutive closures through the first receiving day, including closures beyond two weeks.
 * The cut-off hour is the one already modelled in `cardpayment` (receipt through 5 p.m. counts that day, 1026.10(b)(2)(ii));
   nothing new for the hour. Payments by methods other than mail are not separated (1026.10(d)(2) lets an issuer that accepts
   them on the due date skip the rule; here the calendar is the issuer's statement of when it accepts payments).
-* `carddelinquency` still ages from `dueOn`, the disclosed date. A payment received on the last timely day is not late for the
-  fee or the grace period, but the delinquency counter and the notices still count from the disclosed due date.
+* The ageing projection supplies the last timely day to `carddelinquency`. Days past due, penalty notices and collection
+  contacts count from that day. Older statements without `timelyOn` use the disclosed date for both payment and ageing.
 * Only the due date is changed; the minimum-payment warning (1026.7(b)(12)) is separate work. A transitional cycle after a
   change of due day (comment 7(b)(11)-7) is not modelled; the due day is a term of the product.
 

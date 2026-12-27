@@ -405,3 +405,31 @@ test "A due day of the month above 31 is rejected, 1 to 31 accepted" scenario co
     expect accepted;
     expect BillingTerms "OK".dueDayOfMonth == 31;
 }
+
+test "A closure beyond two weeks ends on the first receiving day" scenario closeCycle {
+    use dueBooks;
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wMQ" { regimeCode = "US-REGZ"; day = "2027-06-01"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wMg" { regimeCode = "US-REGZ"; day = "2027-06-02"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wMw" { regimeCode = "US-REGZ"; day = "2027-06-03"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wNA" { regimeCode = "US-REGZ"; day = "2027-06-04"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wNw" { regimeCode = "US-REGZ"; day = "2027-06-07"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wOA" { regimeCode = "US-REGZ"; day = "2027-06-08"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0wOQ" { regimeCode = "US-REGZ"; day = "2027-06-09"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0xMA" { regimeCode = "US-REGZ"; day = "2027-06-10"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0xMQ" { regimeCode = "US-REGZ"; day = "2027-06-11"; reason = "Closed" };
+    given NonReceivingDay "spp-composite:VVMtUkVHWg.MjAyNy0wNi0xNA" { regimeCode = "US-REGZ"; day = "2027-06-14"; reason = "Closed" };
+    given BillingAccount "A1" { regimeCode = "US-REGZ";
+        accountId = "A1"; productCode = "WEEKEND"; cycleNo = 2; lastStatementOn = "2027-04-04"; days = 30;
+        sumBilledPurchase = 0; sumCyclePurchase = 0;
+        graceRestored = true;
+        sumBilledCash = 0; sumCycleCash = 0; sumBilledTransfer = 0; sumCycleTransfer = 0; overLimitOptIn = false
+    };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "WEEKEND" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S-A1-2" };
+        cycleClose = { statementOn = "2027-05-04"; purchases = 0; cashAdvances = 0; balanceTransfers = 0; paymentsAndCredits = 0; newYear = false }
+    }
+    expect accepted;
+    expect Statement "S-A1-2".dueOn == "2027-05-29";
+    expect Statement "S-A1-2".timelyOn == "2027-06-15";
+}

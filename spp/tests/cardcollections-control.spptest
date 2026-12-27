@@ -89,7 +89,7 @@ test "An account on hold receives no delinquency notice" scenario recordDelinque
         holdInstruction = { action = HOLD; reason = MILITARY_SERVICE; decidedOn = "2027-01-05"; reference = "SCRA-1" } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    given Statement "S1" { accountId = "A1"; statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 };
     fake cardpayment.paymentsOf returns { payments = [] }
     request {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" };
@@ -100,7 +100,6 @@ test "An account on hold receives no delinquency notice" scenario recordDelinque
         holdInstruction = { action = RELEASE; decidedOn = "2027-01-10"; reference = "SCRA-1-END" } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" };

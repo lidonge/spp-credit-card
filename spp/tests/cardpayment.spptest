@@ -455,3 +455,15 @@ test "A receipt on the Monday after a Saturday due date is timely, one on the Tu
     expect Payment "TUE".creditedOn == "2027-02-02";
     expect PaymentAccount "A1".paidAfterDue == 1000;
 }
+
+test "A legacy statement uses its disclosed date to classify a late receipt" scenario applyPayment {
+    use statementBalances;
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; minimumDue = 7000; dueOn = "2027-02-01" };
+    request {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 7000; receivedOn = "2027-02-02"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "P1".creditedAfterDue == true;
+    expect PaymentAccount "A1".paidAfterDue == 7000;
+}

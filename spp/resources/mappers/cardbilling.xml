@@ -84,8 +84,14 @@
     ) entries
   </select>
 
+  <select id="ageingStatements" resultType="result">
+    select statementId, cycleNo, coalesce(timelyOn, dueOn) as "DUEON", minimumDue
+    from STATEMENT
+    where accountId = #{delinquencyState.accountId}
+  </select>
+
   <select id="prior" resultType="result">
-    select statementId, newBalance, minimumDue, timelyOn, ytdInterest,
+    select statementId, newBalance, minimumDue, coalesce(timelyOn, dueOn) as "TIMELYON", ytdInterest,
            graceApplied, cashGraceApplied, transferGraceApplied, promoGraceApplied
     from STATEMENT
     where accountId = #{priorCycle.accountId} and cycleNo = #{priorCycle.cycleNo} - 1

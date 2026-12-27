@@ -86,14 +86,14 @@ take DelinquencyState as CardAccount { mapsame; }
 take DelinquencyState as BillingAccount { mapsame; }
 take DelinquencyState as PaymentAccount { mapsame; }
 
-Reference Statement from cardbilling.Statement {
+Role Statement {
     business("Statement identifier") String statementId;
     int cycleNo;
-    Date dueOn;
+    business("Last timely day for ageing, falling back to the disclosed date on older statements") Date dueOn;
     long minimumDue;
 }
 
-atomic query statementsOf(BillingAccount, Statement[]);
+atomic query statementsOf(DelinquencyState, Statement[]);
 atomic query paymentsOf(PaymentAccount, Payment[]);
 
 // Positions of other domains, played in the APP from their owners (one quantum store): the balance buckets, the credit

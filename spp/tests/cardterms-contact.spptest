@@ -4,7 +4,7 @@ application cardplatform;
 test "Contact is timed from the oldest overdue due date and recorded once per milestone" scenario planDelinquencyContact {
     given DelinquencyState "A1" { accountId = "A1"; stage = EARLY };
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    given Statement "S1" { accountId = "A1"; statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 };
     fake cardpayment.paymentsOf returns { payments = [] }
     request {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-10" }
@@ -12,7 +12,6 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
     expect accepted;
     expect reply.contactRun.due == false;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" }
@@ -20,7 +19,6 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
     expect accepted;
     expect reply.contactRun.due == true;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-11" };
@@ -29,7 +27,6 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
     expect accepted;
     expect reply.delinquencyContact.contactKind == EARLY_REMINDER;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-12" };
@@ -37,7 +34,6 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
     }
     expect rejected CONTACT_NOT_DUE;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-31" };
@@ -46,7 +42,6 @@ test "Contact is timed from the oldest overdue due date and recorded once per mi
     expect accepted;
     expect reply.delinquencyContact.contactKind == FOLLOW_UP;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
     fake cardpayment.paymentsOf returns { payments = [] }
     request recordDelinquencyContact {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-01" };
@@ -61,7 +56,7 @@ test "Current and charged-off accounts have no delinquency contact" scenario pla
     given ChargeOffRecord "A1" { accountId = "A1"; total = 0; recoveredTotal = 0; recoverySource = 0 };
     given DelinquencyState "A2" { accountId = "A2"; stage = CURRENT };
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
+    given Statement "S1" { accountId = "A1"; statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 };
     fake cardpayment.paymentsOf returns { payments = [] }
     request {
         delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-01" }
@@ -69,8 +64,8 @@ test "Current and charged-off accounts have no delinquency contact" scenario pla
     expect accepted;
     expect reply.contactRun.due == false;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardbilling.statementsOf returns { statements = [{ statementId = "S1"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 }] }
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S1"; minimumApplied = 400; creditedAfterDue = true }] }
+    given Statement "S1B" { accountId = "A2"; statementId = "S1B"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 };
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S1B"; minimumApplied = 400; creditedAfterDue = true }] }
     request {
         delinquencyState = { accountId = "A2" }; ageingRun = { asOf = "2027-05-01" }
     }
