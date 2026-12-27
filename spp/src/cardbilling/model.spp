@@ -235,6 +235,7 @@ Entity DayCapture {
 Entity Statement {
     business("Statement identifier, assigned by the caller") String statementId;
     business("Card account number") String accountId;
+    business("Funds paid directly into this card account for this statement") quantum long directPaid;
     int cycleNo;
     business("Statement closing date, Reg Z 1026.7(b)(10)") Date statementOn;
     business("Days in the billing cycle, Reg Z 1026.7(b)(10)") int daysInCycle;
@@ -913,6 +914,7 @@ atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
 // payment under the minimum makes the late fee due (1026.52(b)).
 atomic calculate evaluateDueDate(BillingAccount, PaymentAccount, FeeRequest, Statement) {
     long paid = paymentAccount.statementId == statement.statementId ? paymentAccount.paidOnStatement - paymentAccount.paidAfterDue : 0;
+    paid += statement.directPaid;
     billingAccount.graceRestored = paid >= statement.newBalance;
     if (billingAccount.graceRestored) {
         billingAccount.fullPaidCycles += 1;

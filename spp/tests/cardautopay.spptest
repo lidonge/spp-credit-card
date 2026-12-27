@@ -4,8 +4,12 @@ application cardplatform;
 // The statement S1 of account A1: balance 176500, minimum 7000. The billing account is read
 // from cardbilling (faked here, real in the journey test).
 fixture statement {
+    fake cardpayment.findPaymentAccount returns {}
     fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; }
     given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 176500; minimumDue = 7000 };
+    request cardbilling.listStatements { statementAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.statementSummaries[0].statementId == "S1";
 }
 
 fixture minimumAutopay {
@@ -51,15 +55,24 @@ test "A fixed autopay needs a positive amount and a funding account" scenario se
 
 test "The minimum mode pays the minimum due and runs once per statement" scenario planAutopay {
     use minimumAutopay;
+    given DebitAccount "CHK-2" { fundingAccount = "CHK-2"; available = 100 };
     request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
+    expect reply.autopayRun.sameBank == false;
+    expect DebitAccount "CHK-2".available == 100;
+    expect Statement "S1".directPaid == 0;
     expect reply.autopayRun.amount == 7000;
     expect reply.autopayRun.statementId == "S1";
+    expect reply.autopayRun.paymentId == "AUTO-S1";
+    expect AutopayPayment "AUTO-S1".accountId == "A1";
+    expect AutopayPayment "AUTO-S1".statementId == "S1";
+    expect AutopayPayment "AUTO-S1".amount == 7000;
+    expect AutopayPayment "AUTO-S1".status == PLANNED;
     request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect rejected ALREADY_RUN_FOR_STATEMENT;
 }
 
-test "The statement mode pays the statement balance, the fixed mode at most the balance" scenario planAutopay {
+test "The statement mode pays the statement balance" scenario planAutopay {
     use statement;
     request setupAutopay {
         autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = STATEMENT; fixedAmount = 0 };
@@ -69,8 +82,11 @@ test "The statement mode pays the statement balance, the fixed mode at most the 
     request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
     expect reply.autopayRun.amount == 176500;
-    request cancelAutopay { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2026-12-20" } }
-    expect accepted;
+}
+
+test "Fixed mode is capped at the remaining balance" scenario planAutopay {
+    use statement;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
     request setupAutopay {
         autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 900000 };
         autopayChange = { effectiveOn = "2026-12-21" }
@@ -78,23 +94,94 @@ test "The statement mode pays the statement balance, the fixed mode at most the 
     expect accepted;
     request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
-    expect reply.autopayRun.amount == 176500;
+    expect reply.autopayRun.amount == 174500;
 }
 
-test "Two returned autopay payments in a row suspend the instruction" scenario recordAutopayOutcome {
+fixture firstReturn {
     use minimumAutopay;
-    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
     expect accepted;
     expect AutopayInstruction "A1".failures == 1;
     expect AutopayInstruction "A1".status == ACTIVE;
-    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = true } }
+}
+
+fixture secondPlan {
+    use firstReturn;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
-    expect AutopayInstruction "A1".failures == 0;
-    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
-    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    expect reply.autopayRun.paymentId == "AUTO-S2";
+}
+
+test "Two distinct returned payments suspend the instruction until the second is restored" scenario recordAutopayOutcome {
+    use secondPlan;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; paid = false } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 2;
     expect AutopayInstruction "A1".status == SUSPENDED;
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect rejected AUTOPAY_NOT_ACTIVE;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RESTORE } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S2".status == RESTORED;
+    expect AutopayPayment "AUTO-S1".status == RETURNED;
+    expect AutopayInstruction "A1".status == ACTIVE;
+    expect AutopayInstruction "A1".failures == 0;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RESTORE } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; paid = false } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S2".status == RESTORED;
+    expect AutopayInstruction "A1".failures == 0;
+}
+
+test "A current confirmation clears the streak and a late restore affects only the older payment" scenario recordAutopayOutcome {
+    use secondPlan;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = RESTORE } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S1".status == RESTORED;
+    expect AutopayPayment "AUTO-S2".status == PLANNED;
+    expect AutopayInstruction "A1".failures == 1;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; paid = true } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S2".status == CONFIRMED;
+    expect AutopayInstruction "A1".failures == 0;
+}
+
+test "A late return is recorded against its own payment only" scenario recordAutopayOutcome {
+    use minimumAutopay;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S1".status == RETURNED;
+    expect AutopayPayment "AUTO-S2".status == PLANNED;
+    expect AutopayInstruction "A1".failures == 0;
+    expect AutopayInstruction "A1".lastRunStatement == "S2";
+}
+
+test "Receipts require a planned payment belonging to the instruction" scenario recordAutopayOutcome {
+    use minimumAutopay;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    expect rejected PAYMENT_ID_REQUIRED;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "UNKNOWN"; paid = false } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = RESTORE } }
+    expect rejected PAYMENT_NOT_RETURNED;
+    given AutopayInstruction "A2" { accountId = "A2"; status = ACTIVE; failures = 0 };
+    request { autopayInstruction = { accountId = "A2" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
+    expect rejected PAYMENT_ACCOUNT_MISMATCH;
+    expect AutopayPayment "AUTO-S1".status == PLANNED;
+    expect AutopayInstruction "A2".failures == 0;
 }
 
 test "A cancel before the set-up day is rejected" scenario cancelAutopay {
@@ -121,15 +208,19 @@ test "Read the stored autopay arrangement before and after suspension" scenario 
     expect reply.autopayInstruction.failures == 0;
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
-    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
     expect accepted;
-    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paid = false } }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; paid = false } }
     expect accepted;
     request { autopaySelection = { accountId = "A1" } }
     expect accepted;
     expect reply.autopayInstruction.status == SUSPENDED;
     expect reply.autopayInstruction.failures == 2;
-    expect reply.autopayInstruction.lastRunStatement == "S1";
+    expect reply.autopayInstruction.lastRunStatement == "S2";
 }
 
 test "Reading autopay rejects an unknown account or cancelled arrangement" scenario viewAutopayArrangement {
@@ -143,4 +234,156 @@ test "Reading autopay rejects an unknown account or cancelled arrangement" scena
     expect accepted;
     request { autopaySelection = { accountId = "A1" } }
     expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "A manual payment reduces the minimum before the debit" scenario planAutopay {
+    use minimumAutopay;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 5000;
+}
+
+test "A repeated return for one statement cannot suspend the arrangement" scenario recordAutopayOutcome {
+    use minimumAutopay;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 1;
+    expect AutopayInstruction "A1".status == ACTIVE;
+    expect AutopayPayment "AUTO-S1".status == RETURNED;
+}
+
+test "Only credits on the selected statement reduce the minimum" scenario planAutopay {
+    use minimumAutopay;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S0"; paidOnStatement = 7000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 7000;
+}
+
+test "A covered minimum creates no order and leaves the statement eligible after a reversal" scenario planAutopay {
+    use minimumAutopay;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 8000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected NOTHING_DUE;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 5000;
+}
+
+test "A confirm replay cannot undo a return" scenario recordAutopayOutcome {
+    use minimumAutopay;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = CONFIRM } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = CONFIRM } }
+    expect accepted;
+    expect reply.autopayOutcome.changed == false;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = RETURN } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = CONFIRM } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S1".status == RETURNED;
+    expect AutopayInstruction "A1".failures == 1;
+}
+
+test "A local debit pays only the available amount in one transfer without a channel order" scenario planAutopay {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 3000 };
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.sameBank == true;
+    expect reply.autopayRun.paymentId == "";
+    expect reply.autopayRun.statementId == "S1";
+    expect reply.autopayRun.amount == 3000;
+    expect transfer DebitAccount "CHK-1".available -> Statement "S1".directPaid : 3000;
+    expect DebitAccount "CHK-1".available == 0;
+    expect Statement "S1".directPaid == 3000;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = true } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected ALREADY_RUN_FOR_STATEMENT;
+    expect Statement "S1".directPaid == 3000;
+}
+
+test "A local debit subtracts only payments on the current statement" scenario planAutopay {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 9000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 5000;
+    expect DebitAccount "CHK-1".available == 4000;
+    expect Statement "S1".directPaid == 5000;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 3000;
+    expect DebitAccount "CHK-1".available == 1000;
+    expect Statement "S2".directPaid == 3000;
+    expect Statement "S1".directPaid == 5000;
+}
+
+test "An empty local account leaves the statement eligible for a later run" scenario planAutopay {
+    use minimumAutopay;
+    request cardaccount.openDebitAccount { debitOpening = { fundingAccount = "CHK-1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected NOTHING_DUE;
+    expect DebitAccount "CHK-1".available == 0;
+    expect Statement "S1".directPaid == 0;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 8000 };
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect DebitAccount "CHK-1".available == 1000;
+    expect Statement "S1".directPaid == 7000;
+}
+
+test "An already covered local minimum leaves the debit balance intact" scenario planAutopay {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 8000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 7000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected NOTHING_DUE;
+    expect DebitAccount "CHK-1".available == 8000;
+    expect Statement "S1".directPaid == 0;
+}
+
+test "The local fixed target is reduced by the amount already paid" scenario planAutopay {
+    use statement;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 9000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 6000 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 4000;
+    expect DebitAccount "CHK-1".available == 5000;
+    expect Statement "S1".directPaid == 4000;
+}
+
+test "A local statement payment uses the remaining balance when funds suffice" scenario planAutopay {
+    use statement;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 200000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = STATEMENT; fixedAmount = 0 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 174500;
+    expect DebitAccount "CHK-1".available == 25500;
+    expect Statement "S1".directPaid == 174500;
 }

@@ -212,6 +212,7 @@
   "carddelinquency.settlePaymentPromise": {"path": "/CardCollections/PLAN-PAY/Payment/PLAN-PAYMENT/Update", "body": {"PaymentTransaction": {"TransactionDate": {"TransactionDate": {"DateTimeContent": "2027-02-17"}}}, "SppProfile": {"PromiseReference": "PTP-DEMO"}}},
   "carddelinquency.recordDelinquencyResolution": {"path": "/DelinquentAccountHandling/RECOVERY-DEMO/Resolution/RESOLUTION-NEW/Update", "body": {"DelinquentAccountResolutionTaskResult": {"Task": "CHARGED_OFF"}, "DelinquentAccountResolutionActionPlan": {"AgreementDate": {"DateTimeContent": "2027-07-26"}}}},
   "cardautopay.previewAutopayRun": {"path": "/PaymentOrderInitiation/AUTO-PREVIEW/OrderInitiation/AUTO-PREVIEW-STMT/Retrieve"},
+  "cardautopay.recordAutopayOutcome": {"path": "/PaymentOrderInitiation/AUTO-OUTCOME/OrderInitiation/AUTO-AUTO-OUTCOME-STMT/Exchange", "body": {"PaymentOrderProcedureInstanceStatus": {"StatusReason": "CONFIRM"}}},
   "cardoffer.viewOfferFulfilment": {"path": "/CustomerOffer/OFFER-VIEW/ProductInitialization/TERMS-GRANT/Retrieve"},
   "cardoffer.requestOfferReferral": {"path": "/CustomerOffer/OFFER-REFER/Request", "body": {"CustomerOfferProcessingTask": {"WorkstepDescription": "SPECIALIST-DEMO", "WorkstepDateTime": {"DateTimeContent": "2026-12-18"}}}},
   "cardeligibility.requestEligibilityReview": {"path": "/CustomerProductAndServiceEligibility/ELIGIBILITY-REVIEW/Request", "body": {"Spp": {"reasonRef": "SPECIALIST-DEMO"}, "Date": {"DateContent": "2026-12-18"}}},

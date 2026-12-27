@@ -144,7 +144,8 @@ def issue_card(api, account, serial, *, activate=True):
 
 def open_trading_books(api, account):
     api.native("/card-balances", cardBalance={"accountId": account}, positionOpening={"openedOn": DAY})
-    api.bian("cardbilling.openBillingAccount", **{"ACCOUNT-PLAN": account})
+    # The first daily capture must be on the opening date.
+    api.bian("cardbilling.openBillingAccount", **{"ACCOUNT-PLAN": account, BOOK_DAY: DAY})
     api.native("/payment-accounts", paymentAccount={"accountId": account}, opening={"openedOn": DAY})
 
 
@@ -432,16 +433,17 @@ def seed_clearing(api):
 
 
 def seed_behaviour_i(api):
-    # An autopay whose account has a closed statement (AUTO-PREVIEW-STMT) for the order preview.
-    account = "AUTO-PREVIEW"
-    card = trading_account(api, account, 970)
-    purchase(api, account, card, account + "-TXN", 30000)
-    api.native(f"/billing-accounts/{account}/capture-daily-balance",
-               cardBalance={"accountId": account},
-               dayCapture={"accountId": account, "captureId": account + "-CAP", "asOf": DAY},
-               dailyCapture={"asOf": DAY})
-    close_cycle(api, account)
-    api.bian("cardautopay.setupAutopay", **{"AUTO-NEW": account})
+    # Keep the preview unplanned and give Exchange its own outstanding payment.
+    for account, serial in (("AUTO-PREVIEW", 970), ("AUTO-OUTCOME", 972)):
+        card = trading_account(api, account, serial)
+        purchase(api, account, card, account + "-TXN", 30000)
+        api.native(f"/billing-accounts/{account}/capture-daily-balance",
+                   cardBalance={"accountId": account},
+                   dayCapture={"accountId": account, "captureId": account + "-CAP", "asOf": DAY},
+                   dailyCapture={"asOf": DAY})
+        close_cycle(api, account)
+        api.bian("cardautopay.setupAutopay", **{"AUTO-NEW": account})
+    api.native("/autopay-instructions/AUTO-OUTCOME/plan-autopay", billingAccount={"accountId": "AUTO-OUTCOME"})
     # A points account on the card account DEMO1 (purchases posted): the redemption quote reads its card balance.
     api.bian("cardrewards.openPointsAccount", **{"REWARDS-NEW": "DEMO1"})
     reward_award(api, "DEMO1", "QUOTE-AWARD", DAY, 20000)

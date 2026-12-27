@@ -1,6 +1,6 @@
 # BIAN 14.0 API sandbox
 
-The credit-card sandbox implements BIAN 14.0 semantic API shapes for 221
+The credit-card sandbox implements BIAN 14.0 semantic API shapes for 222
 operations. Coverage is published in the
 [operation catalog](../sandbox/bian/operations.csv). APP interface adapters
 map HTTP routes, JSON fields and business rejections to existing S++ scenarios.
@@ -23,9 +23,28 @@ contracts.
 The catalog lists 408 operations across 27 service domains. Local conformance
 replays synthetic requests against a fresh BIAN jar and validates each request
 and 2xx response using the upstream contracts. The integration run passed
-221 of 221 implemented operations. The proxy returns HTTP 501 for the 187
+222 of 222 implemented operations. The proxy returns HTTP 501 for the 186
 remaining catalog operations. See the [service-domain mapping](bian-mapping.md)
 for broader business coverage.
+
+## Autopay receipts
+
+`GET /PaymentOrderInitiation/{paymentorderinitiationid}/OrderInitiation/{orderinitiationid}/Retrieve`
+previews the latest statement by statement ID. For a local debit the preview gives the
+amount available for direct transfer and a blank `Spp.paymentId`. For external funding
+`Spp.paymentId` identifies the payment that `planAutopay` creates. For `Exchange`, use the card account as `paymentorderinitiationid` and the
+planned payment ID as `orderinitiationid`. The account must own the payment.
+
+```http
+PUT /PaymentOrderInitiation/AUTO-OUTCOME/OrderInitiation/AUTO-AUTO-OUTCOME-STMT/Exchange
+Content-Type: application/json
+
+{"PaymentOrderProcedureInstanceStatus":{"StatusReason":"CONFIRM"}}
+```
+
+The request accepts `CONFIRM`, `RETURN` or `RESTORE`. The response gives the payment ID in
+`PaymentOrderProcedureInstanceReference.IdentifierValue` and its resulting status in
+`PaymentOrderProcedureInstanceStatus.StatusReason`. See the [autopay rules](../spp/README.md#autopay-payments-and-receipts).
 
 ## Where the sandbox differs
 

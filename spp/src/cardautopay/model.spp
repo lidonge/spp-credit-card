@@ -1,12 +1,12 @@
 domain cardautopay;
 
-// Standing instruction to pay a card account from a current account (BIAN Payment Order
-// Initiation). The domain decides, it does not move money: planAutopay returns the amount
-// due on the last statement, the front end sends it to cardpayment.applyPayment, and
-// recordAutopayOutcome counts a failure (a returned payment) or clears the count.
+// A local debit account pays the card directly. External funding uses a payment order
+// and channel receipts sharing a paymentId with cardpayment.
 
 Enum AutopayMode { MINIMUM, STATEMENT, FIXED }
 Enum AutopayStatus { ACTIVE, SUSPENDED }
+Enum PaymentStatus { PLANNED, CONFIRMED, RETURNED, RESTORED }
+Enum ReceiptAction { CONFIRM, RETURN, RESTORE }
 
 Enum RejectionCode {
     ACCOUNT_REQUIRED,
@@ -15,6 +15,9 @@ Enum RejectionCode {
     AUTOPAY_EXISTS,
     AUTOPAY_NOT_ACTIVE,
     ALREADY_RUN_FOR_STATEMENT,
+    PAYMENT_ID_REQUIRED,
+    PAYMENT_ACCOUNT_MISMATCH,
+    PAYMENT_NOT_RETURNED,
     NOTHING_DUE,
     CANCEL_BEFORE_SETUP
 }
@@ -26,6 +29,18 @@ Reference BillingAccount from cardbilling.BillingAccount {
     int cycleNo;
 }
 
+Reference PaymentAccount from cardpayment.PaymentAccount {
+    business("Card account number") String accountId;
+    String statementId;
+    long paidOnStatement;
+}
+take BillingAccount as PaymentAccount { mapsame; }
+
+Role DebitAccount;
+Role CardStatement;
+take AutopayInstruction as DebitAccount { mapsame; }
+take PriorStatement as CardStatement { mapsame; }
+
 Entity AutopayInstruction {
     business("Card account number the instruction pays") String accountId;
     business("Current account the payment is drawn from") String fundingAccount;
@@ -33,8 +48,16 @@ Entity AutopayInstruction {
     business("Amount for the fixed mode, minor units") long fixedAmount;
     AutopayStatus status;
     Date setUpOn;
-    business("Statement the last run paid, so one statement is paid once") String lastRunStatement;
+    business("Statement of the latest planned payment") String lastRunStatement;
     business("Consecutive returned autopay payments; two suspend the instruction") int failures;
+}
+
+Entity AutopayPayment {
+    business("Identifier of the planned payment and its channel receipts") String paymentId;
+    String accountId;
+    String statementId;
+    long amount;
+    PaymentStatus status;
 }
 
 Contract AutopayChange {
@@ -42,13 +65,21 @@ Contract AutopayChange {
 }
 
 Contract AutopayRun {
+    business("The funding account belongs to this bank") boolean sameBank;
+    business("External payment identifier for posting and receipts, blank for a direct transfer") String paymentId;
     business("Amount to pay now, set by planAutopay") long amount;
     business("Statement the amount belongs to, set by planAutopay") String statementId;
 }
 
 Contract AutopayOutcome {
-    business("The autopay payment was received and not returned") boolean paid;
+    business("Identifier returned by planAutopay") String paymentId;
+    business("When action is omitted, true confirms and false returns the payment") boolean paid;
+    business("Channel action, including explicit restoration after a return") ReceiptAction action;
+    business("Whether this receipt changed the payment") boolean changed;
 }
+
+take AutopayRun as AutopayPayment { mapsame; }
+take AutopayOutcome as AutopayPayment { mapsame; }
 
 atomic check checkSetup(AutopayInstruction) {
     require(autopayInstruction.accountId != BLANK, RejectionCode.ACCOUNT_REQUIRED);
@@ -70,32 +101,86 @@ atomic check checkCancel(AutopayInstruction, AutopayChange) {
     require(autopayChange.effectiveOn >= autopayInstruction.setUpOn, RejectionCode.CANCEL_BEFORE_SETUP);
 }
 
-atomic check checkRunnable(AutopayInstruction, PriorStatement) {
+atomic check checkRunnable(AutopayInstruction, PriorStatement, CardStatement) {
     require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
-    require(autopayInstruction.lastRunStatement != priorStatement.statementId, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
+    require(autopayInstruction.lastRunStatement != priorStatement.statementId && cardStatement.directPaid == 0,
+        RejectionCode.ALREADY_RUN_FOR_STATEMENT);
 }
 
-atomic calculate planRun(AutopayInstruction, PriorStatement, AutopayRun) {
-    autopayRun.amount = priorStatement.minimumDue;
+atomic calculate planRun(AutopayInstruction, PriorStatement, PaymentAccount, DebitAccount, CardStatement, AutopayRun) {
+    long credited = paymentAccount && paymentAccount.statementId == priorStatement.statementId
+        ? paymentAccount.paidOnStatement : 0;
+    credited += cardStatement.directPaid;
+    autopayRun.sameBank = debitAccount ? true : false;
+    long balance = max(priorStatement.newBalance - credited, 0);
+    autopayRun.amount = max(priorStatement.minimumDue - credited, 0);
     if (autopayInstruction.mode == AutopayMode.STATEMENT) {
-        autopayRun.amount = priorStatement.newBalance;
+        autopayRun.amount = balance;
     }
     if (autopayInstruction.mode == AutopayMode.FIXED) {
-        autopayRun.amount = min(autopayInstruction.fixedAmount, priorStatement.newBalance);
+        autopayRun.amount = autopayRun.sameBank
+            ? max(min(autopayInstruction.fixedAmount, priorStatement.newBalance) - credited, 0)
+            : min(autopayInstruction.fixedAmount, balance);
     }
     autopayRun.statementId = priorStatement.statementId;
-    autopayInstruction.lastRunStatement = priorStatement.statementId;
+    if (autopayRun.sameBank) {
+        autopayRun.amount = min(autopayRun.amount, debitAccount.available);
+        autopayRun.paymentId = BLANK;
+    } else {
+        autopayRun.paymentId = "AUTO-" + priorStatement.statementId;
+    }
+}
+
+quantum update payDirectly(DebitAccount, CardStatement, AutopayRun) {
+    debitAccount.available -> cardStatement.directPaid : autopayRun.amount;
 }
 
 atomic check checkSomethingDue(AutopayRun) {
     require(autopayRun.amount > 0, RejectionCode.NOTHING_DUE);
 }
 
-atomic calculate countOutcome(AutopayInstruction, AutopayOutcome) {
-    autopayInstruction.failures = autopayOutcome.paid ? 0 : autopayInstruction.failures + 1;
-    if (autopayInstruction.failures >= MAX_FAILURES) {
-        autopayInstruction.status = AutopayStatus.SUSPENDED;
+atomic check checkUnplanned(AutopayPayment) {
+    require(!autopayPayment, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
+}
+
+atomic calculate openPayment(AutopayInstruction, AutopayRun, AutopayPayment) {
+    autopayPayment = autopayRun;
+    autopayPayment.accountId = autopayInstruction.accountId;
+    autopayPayment.status = PaymentStatus.PLANNED;
+    autopayInstruction.lastRunStatement = autopayRun.statementId;
+}
+
+atomic check checkReceiptId(AutopayOutcome) {
+    require(autopayOutcome.paymentId != BLANK, RejectionCode.PAYMENT_ID_REQUIRED);
+}
+
+atomic check checkReceipt(AutopayInstruction, AutopayPayment, AutopayOutcome) {
+    require(autopayPayment.accountId == autopayInstruction.accountId, RejectionCode.PAYMENT_ACCOUNT_MISMATCH);
+    require(autopayOutcome.action != ReceiptAction.RESTORE || autopayPayment.status == PaymentStatus.RETURNED
+        || autopayPayment.status == PaymentStatus.RESTORED, RejectionCode.PAYMENT_NOT_RETURNED);
+}
+
+atomic calculate recordReceipt(AutopayPayment, AutopayOutcome) {
+    ReceiptAction action = autopayOutcome.action;
+    if (action == null) {
+        action = autopayOutcome.paid ? ReceiptAction.CONFIRM : ReceiptAction.RETURN;
     }
+    PaymentStatus previous = autopayPayment.status;
+    if (action == ReceiptAction.CONFIRM && previous == PaymentStatus.PLANNED) {
+        autopayPayment.status = PaymentStatus.CONFIRMED;
+    }
+    if (action == ReceiptAction.RETURN && (previous == PaymentStatus.PLANNED || previous == PaymentStatus.CONFIRMED)) {
+        autopayPayment.status = PaymentStatus.RETURNED;
+    }
+    if (action == ReceiptAction.RESTORE && previous == PaymentStatus.RETURNED) {
+        autopayPayment.status = PaymentStatus.RESTORED;
+    }
+    autopayOutcome.changed = previous != autopayPayment.status;
+}
+
+atomic calculate countOutcome(AutopayInstruction, AutopayPayment) {
+    autopayInstruction.failures = autopayPayment.status == PaymentStatus.RETURNED ? autopayInstruction.failures + 1 : 0;
+    autopayInstruction.status = autopayInstruction.failures >= MAX_FAILURES ? AutopayStatus.SUSPENDED : AutopayStatus.ACTIVE;
 }
 
 Scenario setupAutopay(AutopayInstruction, AutopayChange) {
@@ -117,27 +202,59 @@ Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
     }
 }
 
-Scenario planAutopay(AutopayInstruction, BillingAccount, AutopayRun, PriorCycle, PriorStatement) {
+Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, AutopayRun, AutopayPayment, PriorCycle, PriorStatement,
+        DebitAccount, CardStatement) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
     identify(billingAccount);
     selectPriorCycle;
     readPriorStatement;
+    findCardStatement by priorStatement;
+    identify(cardStatement);
     checkRunnable;
+    findPaymentAccount by billingAccount;
+    findDebitAccount by autopayInstruction;
     planRun;
     checkSomethingDue;
-    transaction {
-        updateAutopayInstruction;
+    if (autopayRun.sameBank) {
+        transaction {
+            payDirectly bounds {
+                debitAccount.available: [0, null];
+                cardStatement.directPaid: [0, autopayRun.amount];
+            };
+        }
+    } else {
+        findAutopayPayment by autopayRun;
+        checkUnplanned;
+        openPayment;
+        transaction {
+            insertAutopayPayment;
+            updateAutopayInstruction;
+        }
     }
 }
 
-Scenario recordAutopayOutcome(AutopayInstruction, AutopayOutcome) {
+Scenario recordAutopayOutcome(AutopayInstruction, AutopayOutcome, AutopayPayment) {
+    checkReceiptId;
     findAutopayInstruction;
     identify(autopayInstruction);
-    countOutcome;
-    transaction {
-        updateAutopayInstruction;
+    findAutopayPayment by autopayOutcome;
+    identify(autopayPayment);
+    checkReceipt;
+    recordReceipt;
+    if (autopayOutcome.changed) {
+        if (autopayPayment.statementId == autopayInstruction.lastRunStatement) {
+            countOutcome;
+            transaction {
+                updateAutopayPayment;
+                updateAutopayInstruction;
+            }
+        } else {
+            transaction {
+                updateAutopayPayment;
+            }
+        }
     }
 }
 
