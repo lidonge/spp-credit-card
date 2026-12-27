@@ -7,6 +7,9 @@ fixture statement {
     fake cardpayment.findPaymentAccount returns {}
     fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; }
     given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 176500; minimumDue = 7000 };
+    request cardbilling.listStatements { statementAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.statementSummaries[0].statementId == "S1";
 }
 
 fixture minimumAutopay {
@@ -52,8 +55,12 @@ test "A fixed autopay needs a positive amount and a funding account" scenario se
 
 test "The minimum mode pays the minimum due and runs once per statement" scenario planAutopay {
     use minimumAutopay;
+    given DebitAccount "CHK-2" { fundingAccount = "CHK-2"; available = 100 };
     request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
+    expect reply.autopayRun.sameBank == false;
+    expect DebitAccount "CHK-2".available == 100;
+    expect Statement "S1".directPaid == 0;
     expect reply.autopayRun.amount == 7000;
     expect reply.autopayRun.statementId == "S1";
     expect reply.autopayRun.paymentId == "AUTO-S1";
@@ -284,4 +291,99 @@ test "A confirm replay cannot undo a return" scenario recordAutopayOutcome {
     expect accepted;
     expect AutopayPayment "AUTO-S1".status == RETURNED;
     expect AutopayInstruction "A1".failures == 1;
+}
+
+test "A local debit pays only the available amount in one transfer without a channel order" scenario planAutopay {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 3000 };
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.sameBank == true;
+    expect reply.autopayRun.paymentId == "";
+    expect reply.autopayRun.statementId == "S1";
+    expect reply.autopayRun.amount == 3000;
+    expect transfer DebitAccount "CHK-1".available -> Statement "S1".directPaid : 3000;
+    expect DebitAccount "CHK-1".available == 0;
+    expect Statement "S1".directPaid == 3000;
+    request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = true } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected ALREADY_RUN_FOR_STATEMENT;
+    expect Statement "S1".directPaid == 3000;
+}
+
+test "A local debit subtracts only payments on the current statement" scenario planAutopay {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 9000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 5000;
+    expect DebitAccount "CHK-1".available == 4000;
+    expect Statement "S1".directPaid == 5000;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 3000;
+    expect DebitAccount "CHK-1".available == 1000;
+    expect Statement "S2".directPaid == 3000;
+    expect Statement "S1".directPaid == 5000;
+}
+
+test "An empty local account leaves the statement eligible for a later run" scenario planAutopay {
+    use minimumAutopay;
+    request cardaccount.openDebitAccount { debitOpening = { fundingAccount = "CHK-1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected NOTHING_DUE;
+    expect DebitAccount "CHK-1".available == 0;
+    expect Statement "S1".directPaid == 0;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 8000 };
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect DebitAccount "CHK-1".available == 1000;
+    expect Statement "S1".directPaid == 7000;
+}
+
+test "An already covered local minimum leaves the debit balance intact" scenario planAutopay {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 8000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 7000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected NOTHING_DUE;
+    expect DebitAccount "CHK-1".available == 8000;
+    expect Statement "S1".directPaid == 0;
+}
+
+test "The local fixed target is reduced by the amount already paid" scenario planAutopay {
+    use statement;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 9000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = FIXED; fixedAmount = 6000 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 4000;
+    expect DebitAccount "CHK-1".available == 5000;
+    expect Statement "S1".directPaid == 4000;
+}
+
+test "A local statement payment uses the remaining balance when funds suffice" scenario planAutopay {
+    use statement;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 200000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = STATEMENT; fixedAmount = 0 };
+        autopayChange = { effectiveOn = "2026-12-01" }
+    }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 174500;
+    expect DebitAccount "CHK-1".available == 25500;
+    expect Statement "S1".directPaid == 174500;
 }

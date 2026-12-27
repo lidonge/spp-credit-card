@@ -1,8 +1,7 @@
 domain cardautopay;
 
-// Standing instruction to pay a card account from a current account (BIAN Payment Order
-// Initiation). The planned payment and the channel receipt share a paymentId with
-// cardpayment, which handles posting and reversal.
+// A local debit account pays the card directly. External funding uses a payment order
+// and channel receipts sharing a paymentId with cardpayment.
 
 Enum AutopayMode { MINIMUM, STATEMENT, FIXED }
 Enum AutopayStatus { ACTIVE, SUSPENDED }
@@ -37,6 +36,11 @@ Reference PaymentAccount from cardpayment.PaymentAccount {
 }
 take BillingAccount as PaymentAccount { mapsame; }
 
+Role DebitAccount;
+Role CardStatement;
+take AutopayInstruction as DebitAccount { mapsame; }
+take PriorStatement as CardStatement { mapsame; }
+
 Entity AutopayInstruction {
     business("Card account number the instruction pays") String accountId;
     business("Current account the payment is drawn from") String fundingAccount;
@@ -61,7 +65,8 @@ Contract AutopayChange {
 }
 
 Contract AutopayRun {
-    business("Payment identifier to use for posting and receipts") String paymentId;
+    business("The funding account belongs to this bank") boolean sameBank;
+    business("External payment identifier for posting and receipts, blank for a direct transfer") String paymentId;
     business("Amount to pay now, set by planAutopay") long amount;
     business("Statement the amount belongs to, set by planAutopay") String statementId;
 }
@@ -96,24 +101,38 @@ atomic check checkCancel(AutopayInstruction, AutopayChange) {
     require(autopayChange.effectiveOn >= autopayInstruction.setUpOn, RejectionCode.CANCEL_BEFORE_SETUP);
 }
 
-atomic check checkRunnable(AutopayInstruction, PriorStatement) {
+atomic check checkRunnable(AutopayInstruction, PriorStatement, CardStatement) {
     require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
-    require(autopayInstruction.lastRunStatement != priorStatement.statementId, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
+    require(autopayInstruction.lastRunStatement != priorStatement.statementId && cardStatement.directPaid == 0,
+        RejectionCode.ALREADY_RUN_FOR_STATEMENT);
 }
 
-atomic calculate planRun(AutopayInstruction, PriorStatement, PaymentAccount, AutopayRun) {
+atomic calculate planRun(AutopayInstruction, PriorStatement, PaymentAccount, DebitAccount, CardStatement, AutopayRun) {
     long credited = paymentAccount && paymentAccount.statementId == priorStatement.statementId
         ? paymentAccount.paidOnStatement : 0;
+    credited += cardStatement.directPaid;
+    autopayRun.sameBank = debitAccount ? true : false;
     long balance = max(priorStatement.newBalance - credited, 0);
     autopayRun.amount = max(priorStatement.minimumDue - credited, 0);
     if (autopayInstruction.mode == AutopayMode.STATEMENT) {
         autopayRun.amount = balance;
     }
     if (autopayInstruction.mode == AutopayMode.FIXED) {
-        autopayRun.amount = min(autopayInstruction.fixedAmount, balance);
+        autopayRun.amount = autopayRun.sameBank
+            ? max(min(autopayInstruction.fixedAmount, priorStatement.newBalance) - credited, 0)
+            : min(autopayInstruction.fixedAmount, balance);
     }
     autopayRun.statementId = priorStatement.statementId;
-    autopayRun.paymentId = "AUTO-" + priorStatement.statementId;
+    if (autopayRun.sameBank) {
+        autopayRun.amount = min(autopayRun.amount, debitAccount.available);
+        autopayRun.paymentId = BLANK;
+    } else {
+        autopayRun.paymentId = "AUTO-" + priorStatement.statementId;
+    }
+}
+
+quantum update payDirectly(DebitAccount, CardStatement, AutopayRun) {
+    debitAccount.available -> cardStatement.directPaid : autopayRun.amount;
 }
 
 atomic check checkSomethingDue(AutopayRun) {
@@ -183,23 +202,36 @@ Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
     }
 }
 
-Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, AutopayRun, AutopayPayment, PriorCycle, PriorStatement) {
+Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, AutopayRun, AutopayPayment, PriorCycle, PriorStatement,
+        DebitAccount, CardStatement) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
     identify(billingAccount);
     selectPriorCycle;
     readPriorStatement;
+    findCardStatement by priorStatement;
+    identify(cardStatement);
     checkRunnable;
     findPaymentAccount by billingAccount;
+    findDebitAccount by autopayInstruction;
     planRun;
     checkSomethingDue;
-    findAutopayPayment by autopayRun;
-    checkUnplanned;
-    openPayment;
-    transaction {
-        insertAutopayPayment;
-        updateAutopayInstruction;
+    if (autopayRun.sameBank) {
+        transaction {
+            payDirectly bounds {
+                debitAccount.available: [0, null];
+                cardStatement.directPaid: [0, autopayRun.amount];
+            };
+        }
+    } else {
+        findAutopayPayment by autopayRun;
+        checkUnplanned;
+        openPayment;
+        transaction {
+            insertAutopayPayment;
+            updateAutopayInstruction;
+        }
     }
 }
 

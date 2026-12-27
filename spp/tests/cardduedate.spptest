@@ -433,3 +433,19 @@ test "A closure beyond two weeks ends on the first receiving day" scenario close
     expect Statement "S-A1-2".dueOn == "2027-05-29";
     expect Statement "S-A1-2".timelyOn == "2027-06-15";
 }
+
+test "A direct debit and a manual payment together cover the minimum at the due date" scenario settleDueDate {
+    use dueBooks;
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 1000; paidAfterDue = 0 }
+    given BillingAccount "A1" { accountId = "A1"; regimeCode = "US-REGZ"; productCode = "PLAIN"; cycleNo = 3 };
+    given Statement "S1" { accountId = "A1"; statementId = "S1"; cycleNo = 2; dueOn = "2027-01-25";
+        minimumDue = 2500; newBalance = 20000; directPaid = 1500 };
+    request {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "PLAIN" };
+        regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" }; statement = { statementId = "S1" };
+        dueDateRun = { processedOn = "2027-01-25" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    expect FeeIncome "FEE".total == 0;
+}

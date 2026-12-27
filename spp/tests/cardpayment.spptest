@@ -467,3 +467,26 @@ test "A legacy statement uses its disclosed date to classify a late receipt" sce
     expect Payment "P1".creditedAfterDue == true;
     expect PaymentAccount "A1".paidAfterDue == 7000;
 }
+
+test "A posted manual payment reduces the subsequent local debit on the same statement" scenario applyPayment {
+    use statementOpen;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 6000 };
+    request {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 2000; receivedOn = "2026-12-05"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect PaymentAccount "A1".paidOnStatement == 2000;
+    request cardautopay.setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-1"; mode = MINIMUM; fixedAmount = 0 };
+        autopayChange = { effectiveOn = "2026-12-06" }
+    }
+    expect accepted;
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.amount == 5000;
+    expect transfer DebitAccount "CHK-1".available -> Statement "S1".directPaid : 5000;
+    expect DebitAccount "CHK-1".available == 1000;
+    expect Statement "S1".directPaid == 5000;
+    expect PaymentClearing "MAIN".position == 2000;
+}

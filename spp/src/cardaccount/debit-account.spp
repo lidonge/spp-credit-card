@@ -1,0 +1,32 @@
+domain cardaccount;
+
+// The bank's debit account is the source of both account membership and spendable funds.
+Entity DebitAccount {
+    business("Bank account number linked to the debit card") String fundingAccount;
+    business("Available funds in minor units") quantum long available;
+}
+
+Enum DebitAccountRejection { FUNDING_REQUIRED, DEBIT_ACCOUNT_EXISTS }
+
+Contract DebitOpening {
+    String fundingAccount;
+}
+take DebitOpening as DebitAccount { mapsame; }
+
+atomic check checkDebitOpening(DebitOpening, DebitAccount) {
+    require(debitOpening.fundingAccount != BLANK, DebitAccountRejection.FUNDING_REQUIRED);
+    require(!debitAccount, DebitAccountRejection.DEBIT_ACCOUNT_EXISTS);
+}
+
+atomic calculate prepareDebitAccount(DebitOpening, DebitAccount) {
+    debitAccount = debitOpening;
+}
+
+Scenario openDebitAccount(DebitOpening, DebitAccount) {
+    findDebitAccount by debitOpening;
+    checkDebitOpening;
+    prepareDebitAccount;
+    transaction {
+        insertDebitAccount;
+    }
+}

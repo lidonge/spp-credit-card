@@ -6,6 +6,9 @@ fixture statement {
     fake cardpayment.findPaymentAccount returns {}
     fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; }
     given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 176500; minimumDue = 7000 };
+    request cardbilling.listStatements { statementAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.statementSummaries[0].statementId == "S1";
 }
 
 fixture minimumAutopay {
@@ -24,6 +27,7 @@ test "The preview shows the order of the last statement and does not run it" sce
     expect reply.autopayRun.amount == 7000;
     expect reply.autopayRun.statementId == "S1";
     expect reply.autopayRun.paymentId == "AUTO-S1";
+    expect reply.autopayRun.sameBank == false;
     expect reply.autopayPreview.alreadyRun == false;
     // the preview changed nothing: the real run still goes ahead
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
@@ -33,6 +37,27 @@ test "The preview shows the order of the last statement and does not run it" sce
     expect accepted;
     expect reply.autopayPreview.alreadyRun == true;
     expect reply.autopayRun.amount == 7000;
+}
+
+test "The local preview uses the bound account without moving its funds" scenario previewAutopayRun {
+    use minimumAutopay;
+    given DebitAccount "CHK-1" { fundingAccount = "CHK-1"; available = 8000 };
+    fake cardpayment.findPaymentAccount returns { accountId = "A1"; statementId = "S1"; paidOnStatement = 2000 }
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayRun.sameBank == true;
+    expect reply.autopayRun.paymentId == "";
+    expect reply.autopayRun.amount == 5000;
+    expect reply.autopayPreview.alreadyRun == false;
+    expect DebitAccount "CHK-1".available == 8000;
+    expect Statement "S1".directPaid == 0;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request previewAutopayRun { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayPreview.alreadyRun == true;
+    expect reply.autopayRun.amount == 0;
+    expect DebitAccount "CHK-1".available == 3000;
 }
 
 test "The preview follows the mode of the instruction and a fixed amount stops at the statement balance" scenario previewAutopayRun {

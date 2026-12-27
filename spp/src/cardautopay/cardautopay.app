@@ -9,6 +9,16 @@ header responseContext {
     String status(Default = "OK");
 }
 
+play DebitAccount by cardaccount.DebitAccount {
+    fundingAccount = fundingAccount;
+    available = available;
+}
+
+play CardStatement by cardbilling.Statement {
+    statementId = statementId;
+    directPaid = directPaid;
+}
+
 tables entities {
     table AUTOPAY(AutopayInstruction) {
         primarykey(AutopayInstruction.accountId);

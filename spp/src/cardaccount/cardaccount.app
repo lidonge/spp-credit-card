@@ -15,6 +15,9 @@ play CardBalance by cardledger.CardBalance {
 }
 
 tables entities {
+    table DEBIT_ACCOUNT(DebitAccount) {
+        primarykey(DebitAccount.fundingAccount);
+    }
     table CREDIT_LIMIT_NOTICE(CreditLimitNotice) {
         primarykey(CreditLimitNotice.accountId, CreditLimitNotice.reductionOn);
     }

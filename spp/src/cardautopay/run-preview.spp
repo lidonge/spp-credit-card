@@ -2,8 +2,7 @@ domain cardautopay;
 
 Enum AutopayPreviewRejection { STATEMENT_NOT_LATEST }
 
-// The order an autopay would place for a statement, shown before or after it runs. The statement named by the caller
-// must be the last statement of the card account. alreadyRun tells whether a payment was planned.
+// Preview the last statement without placing an order or moving funds.
 Contract AutopayPreview {
     business("Statement the order belongs to, the last statement of the card account") String statementId;
     business("The instruction already ran for this statement, set by flagAlreadyRun") boolean alreadyRun;
@@ -13,11 +12,12 @@ atomic check checkPreviewStatement(PriorStatement, AutopayPreview) {
     require(priorStatement.statementId == autopayPreview.statementId, AutopayPreviewRejection.STATEMENT_NOT_LATEST);
 }
 
-atomic calculate flagAlreadyRun(AutopayInstruction, PriorStatement, AutopayPreview) {
-    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == priorStatement.statementId;
+atomic calculate flagAlreadyRun(AutopayInstruction, PriorStatement, CardStatement, AutopayPreview) {
+    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == priorStatement.statementId || cardStatement.directPaid > 0;
 }
 
-readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, PaymentAccount, AutopayPreview, AutopayRun, PriorCycle, PriorStatement) {
+readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, PaymentAccount, AutopayPreview, AutopayRun,
+        PriorCycle, PriorStatement, DebitAccount, CardStatement) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
@@ -25,7 +25,10 @@ readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, PaymentA
     selectPriorCycle;
     readPriorStatement;
     checkPreviewStatement;
+    findCardStatement by priorStatement;
+    identify(cardStatement);
     flagAlreadyRun;
     findPaymentAccount by billingAccount;
+    findDebitAccount by autopayInstruction;
     planRun;
 }
