@@ -17,10 +17,14 @@ call POST /cards/$PAN/activate '{"activation":{"activatedOn":"2026-12-02"}}'
 call POST /fee-charges "{\"billingAccount\":{\"accountId\":\"$A\"},\"billingTerms\":{\"productCode\":\"GOLD\"},\"regulatoryLimits\":{\"regimeCode\":\"US-REGZ\"},\"feeIncome\":{\"bookId\":\"FEE\"},\"feeRequest\":{\"feeType\":\"ANNUAL\",\"assessedOn\":\"2026-12-02\"}}"
 call POST /pending-authorizations/AU$A/authorize "{\"pendingAuthorization\":{\"accountId\":\"$A\",\"cardNumber\":\"$PAN\",\"merchantCategory\":\"5411\",\"amount\":40000,\"cash\":false,\"authorizedOn\":\"2026-12-03\"},\"card\":{\"cardNumber\":\"$PAN\"},\"cardAccount\":{\"accountId\":\"$A\"},\"cardBalance\":{\"accountId\":\"$A\"},\"cardLine\":{},\"overLimitConsent\":{\"accountId\":\"$A\"}}"
 case "$LAST" in *\"APPROVED\"*) ;; *) echo "authorisation not approved"; exit 1;; esac
+capture_days() {
+  for day in "$@"; do
+    call POST /billing-accounts/$A/capture-daily-balance "{\"cardBalance\":{\"accountId\":\"$A\"},\"dailyCapture\":{\"asOf\":\"$day\"},\"dayCapture\":{\"accountId\":\"$A\",\"captureId\":\"$A-$day\",\"asOf\":\"$day\"}}"
+  done
+}
+capture_days 2026-12-{01..03}
 call POST /card-transactions/post-transaction "{\"cardTransaction\":{\"txnId\":\"T$A\",\"accountId\":\"$A\",\"cardNumber\":\"$PAN\",\"typeCode\":\"01\",\"categoryCode\":\"5411\",\"amount\":40000,\"postedOn\":\"2026-12-04\",\"authId\":\"AU$A\"},\"card\":{\"cardNumber\":\"$PAN\"},\"cardAccount\":{\"accountId\":\"$A\"},\"cardBalance\":{\"accountId\":\"$A\"},\"cardLine\":{\"accountId\":\"$A\"},\"billingAccount\":{\"accountId\":\"$A\"},\"billingTerms\":{\"productCode\":\"GOLD\"},\"cardAgreement\":{\"accountId\":\"$A\"},\"pendingAuthorization\":{\"authId\":\"AU$A\"},\"networkSettlement\":{\"networkId\":\"NET1\"},\"feeIncome\":{\"bookId\":\"FEE\"}}"
-for day in 2026-12-05 2026-12-06 2026-12-07; do
-  call POST /billing-accounts/$A/capture-daily-balance "{\"cardBalance\":{\"accountId\":\"$A\"},\"dailyCapture\":{\"asOf\":\"$day\"},\"dayCapture\":{\"accountId\":\"$A\",\"captureId\":\"$A-$day\",\"asOf\":\"$day\"}}"
-done
+capture_days 2026-12-{04..31}
 call POST /billing-accounts/$A/close-cycle "{\"billingTerms\":{\"productCode\":\"GOLD\"},\"cardAgreement\":{\"accountId\":\"$A\"},\"cardBalance\":{\"accountId\":\"$A\"},\"cardLine\":{\"accountId\":\"$A\"},\"interestIncome\":{\"bookId\":\"INT\"},\"cycleClose\":{\"statementOn\":\"2026-12-31\",\"purchases\":40000,\"cashAdvances\":0,\"balanceTransfers\":0,\"paymentsAndCredits\":0,\"promotionalCharges\":0,\"newYear\":false},\"statement\":{\"accountId\":\"$A\",\"statementId\":\"S$A\"}}"
 call GET /cards/$PAN
 call POST /card-accounts/$A '{}'

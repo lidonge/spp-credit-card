@@ -58,7 +58,7 @@ tables entities {
     }
     table DAY_CAPTURE(DayCapture) {
         primarykey(DayCapture.captureId);
-        index byAccount(DayCapture.accountId);
+        unique index byAccountDay(DayCapture.accountId, DayCapture.asOf);
     }
     table STATEMENT(Statement) {
         primarykey(Statement.statementId);

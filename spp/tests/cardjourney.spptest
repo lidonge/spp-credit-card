@@ -96,6 +96,14 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect CardLine "A1".held == 40000;
     expect CardLine "A1".available == 430000;
 
+    // No purchases through the third. T1 posts on the fourth and T2 on the fifth.
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261201" }; dailyCapture = { asOf = "2026-12-01" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261202" }; dailyCapture = { asOf = "2026-12-02" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261203" }; dailyCapture = { asOf = "2026-12-03" } }
+    expect accepted;
+
     // ---- step 5: T1 settles the hold, T2 has no authorization ----
     request cardledger.postTransaction {
         cardTransaction = { txnId = "T1"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5411"; amount = 40000; postedOn = "2026-12-04"; authId = "AU1" };
@@ -104,6 +112,8 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     }
     expect accepted;
     expect CardLine "A1".held == 0;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261204" }; dailyCapture = { asOf = "2026-12-04" } }
+    expect accepted;
     request cardledger.postTransaction {
         cardTransaction = { txnId = "T2"; accountId = "A1"; cardNumber = "4111110000000013"; typeCode = "01"; categoryCode = "5732"; amount = 25000; postedOn = "2026-12-05" };
         card = { cardNumber = "4111110000000013" }; cardAccount = { accountId = "A1" };
@@ -116,15 +126,63 @@ test "Card lifecycle journey across the platform domains" scenario openIssuerPoo
     expect NetworkSettlement "NET1".position == -65000;
 
     // ---- step 6: the cycle closes into statement S1 ----
-    // three daily captures of the 65000 of purchases (grace period on, so no interest)
+    // 40000 for one day and 65000 for 27 days. Purchases have grace.
     request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261205" }; dailyCapture = { asOf = "2026-12-05" } }
     expect accepted;
     request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261206" }; dailyCapture = { asOf = "2026-12-06" } }
     expect accepted;
     request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261207" }; dailyCapture = { asOf = "2026-12-07" } }
     expect accepted;
-    expect BillingAccount "A1".days == 3;
-    expect BillingAccount "A1".sumCyclePurchase == 195000;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261208" }; dailyCapture = { asOf = "2026-12-08" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261209" }; dailyCapture = { asOf = "2026-12-09" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261210" }; dailyCapture = { asOf = "2026-12-10" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261211" }; dailyCapture = { asOf = "2026-12-11" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261212" }; dailyCapture = { asOf = "2026-12-12" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261213" }; dailyCapture = { asOf = "2026-12-13" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261214" }; dailyCapture = { asOf = "2026-12-14" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261215" }; dailyCapture = { asOf = "2026-12-15" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261216" }; dailyCapture = { asOf = "2026-12-16" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261217" }; dailyCapture = { asOf = "2026-12-17" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261218" }; dailyCapture = { asOf = "2026-12-18" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261219" }; dailyCapture = { asOf = "2026-12-19" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261220" }; dailyCapture = { asOf = "2026-12-20" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261221" }; dailyCapture = { asOf = "2026-12-21" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261222" }; dailyCapture = { asOf = "2026-12-22" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261223" }; dailyCapture = { asOf = "2026-12-23" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261224" }; dailyCapture = { asOf = "2026-12-24" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261225" }; dailyCapture = { asOf = "2026-12-25" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261226" }; dailyCapture = { asOf = "2026-12-26" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261227" }; dailyCapture = { asOf = "2026-12-27" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261228" }; dailyCapture = { asOf = "2026-12-28" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261229" }; dailyCapture = { asOf = "2026-12-29" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261230" }; dailyCapture = { asOf = "2026-12-30" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "A1-20261231" }; dailyCapture = { asOf = "2026-12-31" } }
+    expect accepted;
+    expect BillingAccount "A1".days == 31;
+    expect BillingAccount "A1".sumCyclePurchase == 1795000;
 
     request cardbilling.closeCycle {
         billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };

@@ -27,6 +27,15 @@ late: `dueOn`, or the next day the issuer receives payments when `dueOn` is a we
 `NonReceivingDay` (1026.10(d)); the statement still shows `dueOn`. `settleDueDate` runs from `timelyOn`. See D7 in
 [departures.md](departures.md).
 
+## Daily captures
+
+The first cycle starts on the opening date. Each later cycle starts the day after the last statement.
+Capture each calendar day in order through the closing date. A repeated identifier or account day
+returns `DAY_ALREADY_CAPTURED`. A gap returns `CAPTURE_DAY_MISSING`. Resume at the missing day
+with its end-of-day balances before advancing the batch. Capture reads live balances and cannot
+reconstruct a historical snapshot. A short cycle returns `CYCLE_NOT_ENDED`. A date before the
+cycle or a close that excludes an already captured day returns `CAPTURE_OUTSIDE_CYCLE`.
+
 ## Interest
 
 For each bucket, `interest = sum(daily balance) * APR bp / 3,650,000`, rounded

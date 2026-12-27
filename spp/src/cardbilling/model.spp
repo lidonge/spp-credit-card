@@ -17,6 +17,8 @@ Enum RejectionCode {
     FEE_NEGATIVE,
     CYCLE_NOT_ENDED,
     DAY_ALREADY_CAPTURED,
+    CAPTURE_DAY_MISSING,
+    CAPTURE_OUTSIDE_CYCLE,
     ACTIVITY_MISMATCH,
     STATEMENT_EXISTS,
     STATEMENT_MISMATCH,
@@ -504,8 +506,14 @@ atomic check checkAccountRegime(BillingAccount, RegulatoryLimits) {
     require(billingAccount.regimeCode == regulatoryLimits.regimeCode, RejectionCode.REGIME_MISMATCH);
 }
 
-atomic check checkDayNew(DayCapture) {
+// Capture reads live balances. Require the next calendar date in the series before adding it.
+atomic check checkDayNew(DayCapture, BillingAccount, DailyCapture) {
     require(!dayCapture, RejectionCode.DAY_ALREADY_CAPTURED);
+    Date first = billingAccount.lastStatementOn != null ? billingAccount.lastStatementOn + 1 day : billingAccount.openedOn;
+    require(first != null && dailyCapture.asOf != null && dailyCapture.asOf >= first, RejectionCode.CAPTURE_OUTSIDE_CYCLE);
+    Date nextDay = first + billingAccount.days days;
+    require(dailyCapture.asOf >= nextDay, RejectionCode.DAY_ALREADY_CAPTURED);
+    require(dailyCapture.asOf == nextDay, RejectionCode.CAPTURE_DAY_MISSING);
 }
 
 atomic calculate stampCapture(DayCapture, BillingAccount, DailyCapture) {
@@ -526,7 +534,11 @@ atomic calculate captureBalances(BillingAccount, CardBalance, DailyCapture) {
 }
 
 atomic check checkCycleEnded(BillingAccount, CycleClose) {
-    require(billingAccount.days > 0, RejectionCode.CYCLE_NOT_ENDED);
+    Date first = billingAccount.lastStatementOn != null ? billingAccount.lastStatementOn + 1 day : billingAccount.openedOn;
+    require(first != null && cycleClose.statementOn != null && billingAccount.days > 0, RejectionCode.CYCLE_NOT_ENDED);
+    Date nextDay = first + billingAccount.days days;
+    require(nextDay > cycleClose.statementOn, RejectionCode.CYCLE_NOT_ENDED);
+    require(nextDay == cycleClose.statementOn + 1 day, RejectionCode.CAPTURE_OUTSIDE_CYCLE);
 }
 
 atomic check checkStatementAbsent(Statement) {
