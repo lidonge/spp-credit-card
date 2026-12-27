@@ -53,6 +53,7 @@ tables entities {
         primarykey(CardTransaction.txnId);
         unique index byHold(CardTransaction.holdKey);
         index byAccount(CardTransaction.accountId);
+        index byAuthorization(CardTransaction.authId, CardTransaction.status);
     }
     table CARD_BALANCE(CardBalance) {
         primarykey(CardBalance.accountId);

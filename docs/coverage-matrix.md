@@ -72,7 +72,7 @@ and that no bounded position went negative.
 | DeviceCheck | Request manual review of a stored authorization's card status, expiry or account link, record the evidence reference and decision, and retrieve the review by its authorization and review identifiers | [BIAN 14.0 Card Authorization](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CardAuthorization.yaml) | built (`requestDeviceReview`, `recordDeviceReview`, `retrieveDeviceReview`). Review results are retained separately from the authorization decision. | P1 |
 | FraudCheck | Record and flag a suspected fraudulent authorization | CD COPAUS2C | built | P1 |
 | FraudCheck | Fraud scoring | external scoring engine | out (typed interface `cardadapters.scoreFraud`) | P5 |
-| Authorization | Hold expiry and release of unmatched holds | CD CBPAUP0C; SD (expiry days per MCC group) | built | P1 |
+| Authorization | Merchant cancellation or partial release before presentment, expiry of the remaining hold | CD CBPAUP0C; SD (expiry days per MCC group) | built | P1 |
 | Authorization | Pending-authorization inquiry (summary and detail) | CD COPAUS0C, COPAUS1C | built | P1 |
 | Authorization | Over-limit authorization only with evidenced cardholder opt-in. Revocation stops new over-limit holds. Existing holds remain valid for clearing | RZ §1026.56 | built | P3 |
 | StandIn | Stand-in limits when the issuer host is unavailable | SD | built (`cardstandin` purchase caps per transaction and per account/day, durable decisions by authorization identifier). External stand-in advice has a typed interface in `cardadapters`. | P5 |

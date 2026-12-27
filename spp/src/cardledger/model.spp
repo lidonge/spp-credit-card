@@ -1,10 +1,10 @@
 domain cardledger;
 
 Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
-Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
-Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY }
+Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED, CANCELLED }
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY, HOLD_RELEASE }
 Enum BalanceSegment { PURCHASE, CASH, BALANCE_TRANSFER, PROMOTIONAL }
-Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED }
+Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED, RELEASED }
 Enum VerificationOutcome { VERIFIED, MISSING_CARD, MISSING_ACCOUNT }
 
 // Origin of a posting the network has already cleared: the issuer owes
@@ -70,7 +70,7 @@ Role PendingAuthorization {
 }
 
 Entity CardTransaction {
-    business("A: plus the authorization for a live match or expiry, otherwise T: plus this transaction") String holdKey;
+    business("A: plus the amount still held and authorization for a claim, otherwise T: plus this transaction") String holdKey;
     business("Cash and foreign fees charged at posting, after the cap") long postingFee;
     business("Transaction identifier, 16 characters") String txnId;
     business("Account the transaction is posted to") String accountId;
@@ -361,7 +361,7 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
         cardTransaction.status = TxnStatus.REJECTED;
         postingPlan.matched = false;
     }
-    cardTransaction.holdKey = postingPlan.matched ? "A:" + cardTransaction.authId : "T:" + cardTransaction.txnId;
+    cardTransaction.holdKey = postingPlan.matched ? "A:" + pendingAuthorization.heldAmount + ":" + cardTransaction.authId : "T:" + cardTransaction.txnId;
 }
 
 // A balance transfer is funded by the balance-transfer payout, an operator entry by the manual-entry suspense; every

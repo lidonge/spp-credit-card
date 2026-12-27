@@ -8,31 +8,70 @@
       and deviceCheckId = #{deviceCheckSelection.deviceCheckId}
   </select>
 
+  <select id="openAmount" resultType="result">
+    select heldAmount - coalesce(released, 0) as "AMOUNT"
+    from PENDING_AUTHORIZATION a
+    left join (
+      select authId as claimedAuth,
+             sum(case when status = 'RELEASED' then amount else 0 end) as released,
+             max(case when status in ('EXPIRED', 'POSTED') then status end) as terminal
+      from CARD_TRANSACTION where holdKey like 'A:%'
+      group by authId
+    ) claims on claimedAuth = a.authId
+    where authId = #{pendingAuthorization.authId}
+  </select>
+
   <select id="disposition" resultType="result">
     select case when outcome = 'DECLINED' then 'DECLINED'
-                when status = 'EXPIRED' then 'EXPIRED'
-                when status = 'POSTED' then 'MATCHED'
+                when terminal = 'EXPIRED' then 'EXPIRED'
+                when terminal = 'POSTED' then 'MATCHED'
+                when released >= heldAmount then 'CANCELLED'
                 else 'OPEN' end as holdStatus
     from PENDING_AUTHORIZATION a
-    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    left join (
+      select authId as claimedAuth,
+             sum(case when status = 'RELEASED' then amount else 0 end) as released,
+             max(case when status in ('EXPIRED', 'POSTED') then status end) as terminal
+      from CARD_TRANSACTION where holdKey like 'A:%'
+      group by authId
+    ) claims on claimedAuth = a.authId
     where authId = #{pendingAuthorization.authId}
   </select>
 
   <select id="byAccount" resultType="result">
-    select a.*, case when outcome = 'DECLINED' then 'DECLINED'
-                when status = 'EXPIRED' then 'EXPIRED'
-                when status = 'POSTED' then 'MATCHED'
+    select a.authId, a.accountId, cardNumber, merchantId, merchantCategory, amount, cash,
+           authorizedOn, outcome, reason, responseCode, expiresOn, fraud, standIn,
+           case when terminal is null then heldAmount - coalesce(released, 0) else 0 end as "HELDAMOUNT",
+           case when outcome = 'DECLINED' then 'DECLINED'
+                when terminal = 'EXPIRED' then 'EXPIRED'
+                when terminal = 'POSTED' then 'MATCHED'
+                when released >= heldAmount then 'CANCELLED'
                 else 'OPEN' end as holdStatus
     from PENDING_AUTHORIZATION a
-    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    left join (
+      select authId as claimedAuth,
+             sum(case when status = 'RELEASED' then amount else 0 end) as released,
+             max(case when status in ('EXPIRED', 'POSTED') then status end) as terminal
+      from CARD_TRANSACTION where holdKey like 'A:%'
+      group by authId
+    ) claims on claimedAuth = a.authId
     where accountId = #{pendingAuthorization.accountId}
   </select>
 
   <select id="due" resultType="result">
-    select a.*, 'OPEN' as holdStatus
+    select a.authId, a.accountId, cardNumber, merchantId, merchantCategory, amount, cash,
+           authorizedOn, outcome, reason, responseCode, expiresOn, fraud, standIn,
+           case when terminal is null then heldAmount - coalesce(released, 0) else 0 end as "HELDAMOUNT", 'OPEN' as holdStatus
     from PENDING_AUTHORIZATION a
-    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
-    where expiresOn &lt;= #{expiryRun.today} and outcome = 'APPROVED' and holdKey is null
+    left join (
+      select authId as claimedAuth,
+             sum(case when status = 'RELEASED' then amount else 0 end) as released,
+             max(case when status in ('EXPIRED', 'POSTED') then status end) as terminal
+      from CARD_TRANSACTION where holdKey like 'A:%'
+      group by authId
+    ) claims on claimedAuth = a.authId
+    where expiresOn &lt;= #{expiryRun.today} and outcome = 'APPROVED'
+      and terminal is null and heldAmount > coalesce(released, 0)
     order by expiresOn, authId
   </select>
 </mapper>

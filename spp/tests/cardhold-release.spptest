@@ -1,0 +1,100 @@
+domain cardledger;
+application cardplatform;
+
+fixture merchantHold {
+    given CardAccount "A1" { accountId = "A1"; status = ACTIVE; creditLimit = 5000 };
+    given Card "4111110000000013" { cardNumber = "4111110000000013"; accountId = "A1"; status = ACTIVE; expiresOn = "2029-12-01" };
+    given CardBalance "A1" { accountId = "A1"; openedOn = "2026-12-01" };
+    given NetworkSettlement "NET1" { networkId = "NET1"; openedOn = "2026-12-01" };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given PendingAuthorization "AU1" { authId = "AU1"; accountId = "A1"; outcome = APPROVED; amount = 2500; heldAmount = 2500; authorizedOn = "2026-12-01"; expiresOn = "2026-12-08" };
+    given CardLine "A1" { accountId = "A1"; available = 2500; held = 2500 };
+}
+
+test "Merchant cancellation releases once and a later posting uses available credit" scenario postTransaction {
+    use merchantHold;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R1"; amount = 2500 }; expiryRun = { today = "2026-12-02" }
+    }
+    expect accepted;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".available == 5000;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R1"; amount = 2500 }; expiryRun = { today = "2026-12-02" }
+    }
+    expect rejected HOLD_NOT_OPEN;
+    request cardauth.viewAuthorization { pendingAuthorization = { authId = "AU1" } }
+    expect accepted;
+    expect reply.holdDisposition.holdStatus == CANCELLED;
+    request {
+        cardTransaction = { txnId = "T1"; accountId = "A1"; cardNumber = "4111110000000013"; amount = 2000; postedOn = "2026-12-03"; authId = "AU1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect reply.cardTransaction.fromHold == 0;
+    expect reply.cardTransaction.fromAvailable == 2000;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".available == 3000;
+    expect CardLine "A1".used == 2000;
+}
+
+fixture reducedHold {
+    use merchantHold;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R1"; amount = 500 }; expiryRun = { today = "2026-12-02" }
+    }
+    expect accepted;
+    expect CardLine "A1".held == 2000;
+    expect CardLine "A1".available == 3000;
+}
+
+test "A partial release leaves only the remainder for presentment" scenario postTransaction {
+    use reducedHold;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R1"; amount = 500 }; expiryRun = { today = "2026-12-02" }
+    }
+    expect rejected;
+    expect CardLine "A1".held == 2000;
+    request cardauth.listPendingAuthorizations { pendingAuthorization = { accountId = "A1" } }
+    expect accepted;
+    expect reply.pendingAuthorizations[0].heldAmount == 2000;
+    request {
+        cardTransaction = { txnId = "T1"; accountId = "A1"; cardNumber = "4111110000000013"; amount = 2000; postedOn = "2026-12-03"; authId = "AU1" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    expect reply.cardTransaction.fromHold == 2000;
+    expect reply.cardTransaction.releasedHold == 0;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".available == 3000;
+    expect CardLine "A1".used == 2000;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R2"; amount = 100 }; expiryRun = { today = "2026-12-04" }
+    }
+    expect rejected HOLD_NOT_OPEN;
+}
+
+test "Only the remaining hold can expire after partial releases" scenario postTransaction {
+    use reducedHold;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R2"; amount = 2001 }; expiryRun = { today = "2026-12-03" }
+    }
+    expect rejected RELEASE_EXCEEDS_HOLD;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "R2"; amount = 300 }; expiryRun = { today = "2026-12-03" }
+    }
+    expect accepted;
+    expect CardLine "A1".available == 3300;
+    request cardauth.listDueHolds { expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    expect reply.pendingAuthorizations.size == 1;
+    expect reply.pendingAuthorizations[0].heldAmount == 1700;
+    request cardauth.expireHold { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    expect CardTransaction "EXPIRY:AU1".amount == 1700;
+    expect CardLine "A1".held == 0;
+    expect CardLine "A1".available == 5000;
+    request cardauth.listDueHolds { expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    expect reply.pendingAuthorizations.size == 0;
+}

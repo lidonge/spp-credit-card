@@ -9,7 +9,7 @@ header responseContext {
     String status(Default = "OK");
 }
 
-bind journalExpiry to cardledger.insertCardTransaction;
+bind journalRelease to cardledger.insertCardTransaction;
 bind placeHold to cardaccount.placeHold;
 bind releaseHold to cardaccount.releaseHold;
 
@@ -36,6 +36,7 @@ tables entities {
 scope {
     local(in requestContext, out responseContext) {
         query deviceReview using mybatis "mappers/cardauth.xml#deviceReview" readDeviceReview;
+        query lineMove using mybatis "mappers/cardauth.xml#openAmount" readOpenAmount;
         query holdDisposition using mybatis "mappers/cardauth.xml#disposition" readDisposition;
         query pendingAuthorizations using mybatis "mappers/cardauth.xml#byAccount" findHoldsOfAccount;
         query pendingAuthorizations using mybatis "mappers/cardauth.xml#due" findDueHolds;

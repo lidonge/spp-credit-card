@@ -63,6 +63,7 @@ transfer between two domains is a local transfer.
 | cardauth | `requestDeviceReview`, `recordDeviceReview`, `retrieveDeviceReview` (Scenario) | Card Authorization / CR / Request, DeviceCheck / Update and Retrieve | [BIAN 14.0 Card Authorization](https://github.com/bian-official/public/blob/main/release14.0.0/semantic-apis/oas3%20/yamls/CardAuthorization.yaml) |
 | cardauth | `assessCredit` (calculate) | Card Authorization / CreditCheck / Evaluate | CD COPAUA0C |
 | cardauth | `flagFraud` (Scenario) | Card Authorization / FraudCheck / Update | CD COPAUS2C |
+| cardauth | `releaseAuthorization` (Scenario) | Card Authorization / Authorization / Control | Merchant cancellation or partial release before presentment |
 | cardauth | `expireHolds` (Scenario, batch) | Card Authorization / Authorization / Control | CD CBPAUP0C |
 | cardauth | `listPendingAuthorizations` (Scenario) | Card Authorization / Authorization / Retrieve | CD COPAUS0C, COPAUS1C |
 | cardledger | `postTransaction` (Scenario, including operator entry) | Card Transaction Tracking / CardTransactionEvent / Initiate | CD CBTRN02C, COTRN02C |

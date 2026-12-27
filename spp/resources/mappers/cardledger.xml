@@ -31,17 +31,24 @@
 
   <select id="transactions" resultType="result">
     select * from CARD_TRANSACTION
-    where accountId = #{cardTransaction.accountId} and (status is null or status &lt;&gt; 'EXPIRED')
+    where accountId = #{cardTransaction.accountId} and (status is null or status not in ('EXPIRED', 'RELEASED'))
   </select>
 
   <select id="postingHold" resultType="result">
-    select authId, accountId, heldAmount,
+    select authId, accountId, heldAmount - coalesce(released, 0) as "HELDAMOUNT",
            case when outcome = 'DECLINED' then 'DECLINED'
-                when status = 'EXPIRED' then 'EXPIRED'
-                when status = 'POSTED' then 'MATCHED'
+                when terminal = 'EXPIRED' then 'EXPIRED'
+                when terminal = 'POSTED' then 'MATCHED'
+                when released >= heldAmount then 'CANCELLED'
                 else 'OPEN' end as holdStatus
     from PENDING_AUTHORIZATION a
-    left join (select holdKey, status from CARD_TRANSACTION) matched on holdKey = concat('A:', authId)
+    left join (
+      select authId as claimedAuth,
+             sum(case when status = 'RELEASED' then amount else 0 end) as released,
+             max(case when status in ('EXPIRED', 'POSTED') then status end) as terminal
+      from CARD_TRANSACTION where holdKey like 'A:%'
+      group by authId
+    ) claims on claimedAuth = a.authId
     where authId = #{holdLookup.authId}
   </select>
 </mapper>

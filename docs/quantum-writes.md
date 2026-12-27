@@ -30,7 +30,8 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | changeCreditLimit | lowerToLimit / raiseToLimit | AccountChange | CardAccount | credit and cash limit are account master data; `lastLimitDecreaseOn` / `limitBeforeDecrease` feed the 1026.9(c)(2)(vi) notice rule and the reduction-only over-limit fee check |
 | changeAccountStatus | closeLine (close only) | AccountChange | CardAccount | status: authorization refuses frozen and closed accounts (departures D1) |
 | authorize | placeHold | PendingAuthorization | - | |
-| expireHold | releaseHold | CardTransaction (expiry) | - | same authorization key as a live posting |
+| expireHold | releaseHold | CardTransaction (expiry) | - | claims the remaining hold |
+| releaseAuthorization | releaseHold | CardTransaction (merchant release) | - | claims all or part of the remaining hold |
 | recoverStandInHold | placeHold | PendingAuthorization | - | |
 | waiveFee | refundFee | FeeWaiver | - | waiver leaves the opening allowance consumed |
 | closeCycle | postInterest, billBuckets | Statement | BillingAccount | cycle number, last close date and daily accumulator reset |
@@ -77,12 +78,19 @@ come from FeeCharge, whose next number is guarded by its primary key.
 
 ### Authorization holds (item 4)
 
-The authorization records the original decision. A matched posting or an expiry takes the same
-unique `A:` key for that authorization in CardTransaction. An unmatched, rejected or reversed
-posting uses its own `T:` transaction key. Reversal therefore frees the match for reuse. The
-`EXPIRY:` transaction namespace identifies releases, excluded from purchase browsing and totals.
-The authorization view, cash-limit check, posting lookup and due scan join the current journal
-entry. Fraud flagging is independent of the reservation.
+The authorization records the original decision. Before expiry a merchant can call
+`releaseAuthorization` with the original `pendingAuthorization.authId`, a unique
+`cardTransaction.txnId`, the amount to release in `cardTransaction.amount` and the business
+date in `expiryRun.today`. The amount must be positive and at most the remaining hold.
+A full release cancels the hold. A subsequent posting draws on available credit under
+the usual unmatched posting rules.
+
+The authorization list, cash-limit check, posting lookup and expiry scan deduct releases
+from the original reservation. Each release, matched posting or expiry claims the same
+unique `A:` key for the amount still held and the authorization. A partial release leaves
+a smaller amount for the next claim. An unmatched, rejected or reversed posting uses
+its own `T:` transaction key. Reversal therefore frees the match for reuse. Releases and
+expiries are excluded from purchase browsing and totals.
 
 ### Disputes and collections (item 5)
 

@@ -3,7 +3,7 @@ domain cardauth;
 Enum AccountStatus { PENDING, ACTIVE, FROZEN, CLOSED }
 Enum CardStatus { ISSUED, ACTIVE, BLOCKED, LOST, STOLEN, REPLACED }
 Enum AuthOutcome { APPROVED, DECLINED }
-Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED }
+Enum HoldStatus { OPEN, MATCHED, EXPIRED, DECLINED, CANCELLED }
 Enum FraudOutcome { REPORTED, REMOVED }
 
 const String APPROVED_RESPONSE_CODE = "00";
@@ -26,6 +26,11 @@ Enum RejectionCode {
     AUTHORIZATION_EXISTS,
     HOLD_NOT_OPEN,
     HOLD_NOT_DUE,
+    HOLD_ACCOUNT_MISMATCH,
+    RELEASE_ID_REQUIRED,
+    RELEASE_ALREADY_RECORDED,
+    RELEASE_DATE_INVALID,
+    RELEASE_EXCEEDS_HOLD,
     CONSENT_ACCOUNT_CLOSED,
     CONSENT_EVIDENCE_REQUIRED,
     CONSENT_CHANGE_OUT_OF_ORDER
@@ -48,9 +53,12 @@ Reference CardLine from cardaccount.CardLine {
 Role CardBalance;
 take CardAccount as CardBalance { mapsame; }
 
-Reference LineMove from cardaccount.LineMove {
+Contract LineMove { long amount; }
+Reference AccountMove from cardaccount.LineMove {
     long amount;
 }
+
+take LineMove as AccountMove { mapsame; }
 
 Reference Card from carddevice.Card {
     business("Card number") String cardNumber;
@@ -77,11 +85,11 @@ Entity PendingAuthorization {
     business("Authorization approved by the switch during host unavailability") boolean standIn;
 }
 
-// An expiry and a purchase claim the same unique authorization in the transaction journal.
-Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY }
-Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED }
+// A release, expiry or purchase claims the current open amount once in the transaction journal.
+Enum TxnKind { PURCHASE, MERCHANT_CREDIT, HOLD_EXPIRY, HOLD_RELEASE }
+Enum TxnStatus { POSTED, REVERSED, REJECTED, EXPIRED, RELEASED }
 Reference CardTransaction from cardledger.CardTransaction {
-    business("Transaction identifier of the expiry") String txnId;
+    business("Transaction identifier of the release or expiry") String txnId;
     business("Authorization released") String authId;
     business("Account released") String accountId;
     String holdKey;
@@ -90,7 +98,8 @@ Reference CardTransaction from cardledger.CardTransaction {
     Date postedOn;
     long amount;
 }
-atomic update journalExpiry(CardTransaction);
+atomic update journalRelease(CardTransaction);
+atomic query readOpenAmount(PendingAuthorization, LineMove);
 
 Role HoldDisposition { HoldStatus holdStatus; }
 Role HoldDetail short holdDetail, pendingAuthorizations;
@@ -232,22 +241,46 @@ atomic calculate decideAuthorization(PendingAuthorization, HoldPolicy, LineMove,
     }
 }
 
-atomic check checkHoldDue(PendingAuthorization, ExpiryRun, HoldDisposition) {
+atomic check checkHoldDue(PendingAuthorization, CardAccount, ExpiryRun, HoldDisposition) {
+    require(cardAccount.accountId == pendingAuthorization.accountId, RejectionCode.HOLD_ACCOUNT_MISMATCH);
     require(holdDisposition.holdStatus == HoldStatus.OPEN, RejectionCode.HOLD_NOT_OPEN);
     require(pendingAuthorization.expiresOn <= expiryRun.today, RejectionCode.HOLD_NOT_DUE);
 }
 
 atomic calculate prepareHoldExpiry(PendingAuthorization, LineMove, HoldDisposition, CardTransaction, ExpiryRun) {
-    lineMove.amount = pendingAuthorization.heldAmount;
     holdDisposition.holdStatus = HoldStatus.EXPIRED;
     cardTransaction.txnId = "EXPIRY:" + pendingAuthorization.authId;
     cardTransaction.authId = pendingAuthorization.authId;
-    cardTransaction.holdKey = "A:" + pendingAuthorization.authId;
+    cardTransaction.holdKey = "A:" + lineMove.amount + ":" + pendingAuthorization.authId;
     cardTransaction.accountId = pendingAuthorization.accountId;
     cardTransaction.kind = TxnKind.HOLD_EXPIRY;
     cardTransaction.status = TxnStatus.EXPIRED;
     cardTransaction.postedOn = expiryRun.today;
-    cardTransaction.amount = pendingAuthorization.heldAmount;
+    cardTransaction.amount = lineMove.amount;
+}
+
+atomic check checkRelease(PendingAuthorization, HoldDisposition, CardTransaction, ExpiryRun, LineMove) {
+    require(holdDisposition.holdStatus == HoldStatus.OPEN, RejectionCode.HOLD_NOT_OPEN);
+    require(cardTransaction.txnId != BLANK, RejectionCode.RELEASE_ID_REQUIRED);
+    require(!cardTransaction, RejectionCode.RELEASE_ALREADY_RECORDED);
+    require(expiryRun.today != null && expiryRun.today >= pendingAuthorization.authorizedOn
+        && expiryRun.today < pendingAuthorization.expiresOn, RejectionCode.RELEASE_DATE_INVALID);
+    require(cardTransaction.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+    require(cardTransaction.amount <= lineMove.amount, RejectionCode.RELEASE_EXCEEDS_HOLD);
+}
+
+atomic calculate prepareRelease(PendingAuthorization, HoldDisposition, CardLine, CardTransaction, ExpiryRun, LineMove) {
+    cardLine.accountId = pendingAuthorization.accountId;
+    cardTransaction.authId = pendingAuthorization.authId;
+    cardTransaction.holdKey = "A:" + lineMove.amount + ":" + pendingAuthorization.authId;
+    cardTransaction.accountId = pendingAuthorization.accountId;
+    cardTransaction.kind = TxnKind.HOLD_RELEASE;
+    cardTransaction.status = TxnStatus.RELEASED;
+    cardTransaction.postedOn = expiryRun.today;
+    if (cardTransaction.amount == lineMove.amount) {
+        holdDisposition.holdStatus = HoldStatus.CANCELLED;
+    }
+    lineMove.amount = cardTransaction.amount;
 }
 
 atomic calculate toggleFraud(PendingAuthorization, FraudResult) {
@@ -323,12 +356,30 @@ Scenario expireHold(PendingAuthorization, CardAccount, CardLine, LineMove, Expir
     linkLine;
     findCardLine;
     identify(cardAccount);
+    readOpenAmount;
     prepareHoldExpiry;
     transaction {
         releaseHold bounds {
             cardLine.held: [0, null];
         };
-        journalExpiry;
+        journalRelease;
+    }
+}
+
+// A merchant supplies the original authorization and a distinct transaction for each reduction.
+Scenario releaseAuthorization(PendingAuthorization, CardLine, LineMove, ExpiryRun, HoldDisposition, CardTransaction) {
+    findPendingAuthorization;
+    identify(pendingAuthorization);
+    readDisposition;
+    findCardTransaction;
+    readOpenAmount;
+    checkRelease;
+    prepareRelease;
+    findCardLine;
+    identify(cardLine);
+    transaction {
+        releaseHold bounds { cardLine.held: [0, null]; };
+        journalRelease;
     }
 }
 
