@@ -252,17 +252,11 @@ atomic check checkNotAwarded(RewardLot, RewardLot[]) {
 // Earn rule: the rule of the transaction's merchant category when there is one, else the
 // product default (category ALL), else nothing is earned.
 atomic calculate selectRate(RewardLot, RewardRule[], EarnRate) {
-    earnRate.multiplierPct = 0;
-    earnRate.specific = false;
-    for (RewardRule item : rewardRules) {
-        if (item.categoryCode == ALL_CATEGORIES && !earnRate.specific) {
-            earnRate.multiplierPct = item.multiplierPct;
-        }
-        if (item.categoryCode == rewardLot.categoryCode) {
-            earnRate.multiplierPct = item.multiplierPct;
-            earnRate.specific = true;
-        }
-    }
+    RewardRule exact = rewardRules[categoryCode == rewardLot.categoryCode].last;
+    RewardRule fallback = rewardRules[categoryCode == ALL_CATEGORIES].last;
+    earnRate.specific = exact != null;
+    earnRate.multiplierPct = exact != null ? exact.multiplierPct
+        : (fallback != null ? fallback.multiplierPct : 0);
 }
 
 atomic calculate planAward(RewardLot, RewardProgram, EarnRate, EarnEvent, PointsMove) {

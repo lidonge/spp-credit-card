@@ -155,13 +155,8 @@ atomic check checkAuthorizationAbsent(PendingAuthorization) {
 }
 
 atomic calculate resolveHoldPolicy(PendingAuthorization, HoldPolicy) {
-    holdPolicy.holdDays = 7;
-    if (pendingAuthorization.merchantCategory == "7011" || pendingAuthorization.merchantCategory == "7512"
-        || pendingAuthorization.merchantCategory == "4722") {
-        holdPolicy.holdDays = 30;
-    } else if (pendingAuthorization.merchantCategory == "5541" || pendingAuthorization.merchantCategory == "5542") {
-        holdPolicy.holdDays = 2;
-    }
+    holdPolicy.holdDays = pendingAuthorization.merchantCategory in {"7011", "7512", "4722"} ? 30
+        : pendingAuthorization.merchantCategory in {"5541", "5542"} ? 2 : 7;
 }
 
 atomic calculate assessDevice(PendingAuthorization, Card, CardAccount) {
