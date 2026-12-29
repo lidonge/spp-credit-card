@@ -110,4 +110,9 @@
     from STATEMENT
     where accountId = #{priorCycle.accountId} and cycleNo = #{priorCycle.cycleNo} - 1
   </select>
+  <select id="activePenalty" resultType="result">
+    select n.effectiveOn from DELINQUENCY_STATE d
+    join PENALTY_NOTICE n on n.accountId = d.accountId and n.noticeNo = d.penaltyNoticeNo
+    where d.accountId = #{billingAccount.accountId} and d.penaltyStatus = 'ACTIVE'
+  </select>
 </mapper>

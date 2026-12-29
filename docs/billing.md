@@ -145,3 +145,13 @@ A statement is unique by account and cycle. At cycle close the account advances 
 Payment allocation and autopay read the previous cycle's statement. The due run checks
 that the supplied statement belongs to the account and immediately precedes the open cycle.
 Tests check both the disclosed date and the last timely date, as well as early and on-time runs.
+
+### Changes within a cycle
+
+At daily capture, keep separate billed and open balances for the days when
+the penalty is active and its notice has taken effect (1026.9(g)(2)). Run
+ageing before capture on a change date. At close apply the bucket's grace
+rule to both bases. Sum the ordinary and penalty products before rounding
+once per bucket. The displayed APR is the higher rate used in that cycle
+and the ADB covers the entire cycle. Pre-existing aggregate-only cycles
+without daily rate evidence retain the former single-rate calculation.

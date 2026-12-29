@@ -68,6 +68,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query activePenalty using mybatis "mappers/cardbilling.xml#activePenalty" readActivePenalty;
         query priorStatement using mybatis "mappers/cardbilling.xml#prior" readPriorStatement;
         query postedDebits using mybatis "mappers/cardbilling.xml#cycleDebits" readCycleDebits;
         query feeSummary using mybatis "mappers/cardbilling.xml#fees" summarizeFees;

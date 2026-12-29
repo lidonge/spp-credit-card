@@ -201,6 +201,17 @@ Entity BillingAccount {
     long sumCycleTransfer;
     long sumBilledPromo;
     long sumCyclePromo;
+    // Daily bases while the penalty rate was in force, before the grace decision.
+    boolean ratesCaptured;
+    int penaltyDays;
+    long penaltyBilledPurchase;
+    long penaltyCyclePurchase;
+    long penaltyBilledCash;
+    long penaltyCycleCash;
+    long penaltyBilledTransfer;
+    long penaltyCycleTransfer;
+    long penaltyBilledPromo;
+    long penaltyCyclePromo;
     business("The last statement balance was paid in full by its due date, so purchases have a grace period") boolean graceRestored;
     business("Consecutive statements paid in full by their due date (a zero or credit balance counts), for the 1026.7(b)(12)(v)(B) exemption") int fullPaidCycles;
     business("Last statement assessed for grace and late fees") int settledCycle;
@@ -468,6 +479,16 @@ atomic calculate stampFeeIncome(FeeIncome, BookOpening) {
 
 atomic calculate resetCycleBalances(BillingAccount) {
     billingAccount.days = 0;
+    billingAccount.ratesCaptured = false;
+    billingAccount.penaltyDays = 0;
+    billingAccount.penaltyBilledPurchase = 0;
+    billingAccount.penaltyCyclePurchase = 0;
+    billingAccount.penaltyBilledCash = 0;
+    billingAccount.penaltyCycleCash = 0;
+    billingAccount.penaltyBilledTransfer = 0;
+    billingAccount.penaltyCycleTransfer = 0;
+    billingAccount.penaltyBilledPromo = 0;
+    billingAccount.penaltyCyclePromo = 0;
     billingAccount.sumBilledPurchase = 0;
     billingAccount.sumCyclePurchase = 0;
     billingAccount.sumBilledCash = 0;
@@ -524,6 +545,27 @@ atomic calculate stampCapture(DayCapture, BillingAccount, DailyCapture) {
     dayCapture.asOf = dailyCapture.asOf;
 }
 
+Role ActivePenalty {
+    Date effectiveOn;
+}
+atomic query readActivePenalty(BillingAccount, ActivePenalty);
+
+// Billing, Penalty APR. Retain the daily split even if the penalty ends before close.
+atomic calculate capturePenalty(BillingAccount, CardBalance, DailyCapture, ActivePenalty) {
+    billingAccount.ratesCaptured = true;
+    if (activePenalty && activePenalty.effectiveOn != null && dailyCapture.asOf >= activePenalty.effectiveOn) {
+        billingAccount.penaltyDays += 1;
+        billingAccount.penaltyBilledPurchase += cardBalance.billedPurchase;
+        billingAccount.penaltyCyclePurchase += cardBalance.cyclePurchase;
+        billingAccount.penaltyBilledCash += cardBalance.billedCash;
+        billingAccount.penaltyCycleCash += cardBalance.cycleCash;
+        billingAccount.penaltyBilledTransfer += cardBalance.billedTransfer;
+        billingAccount.penaltyCycleTransfer += cardBalance.cycleTransfer;
+        billingAccount.penaltyBilledPromo += cardBalance.billedPromo;
+        billingAccount.penaltyCyclePromo += cardBalance.cyclePromo;
+    }
+}
+
 atomic calculate captureBalances(BillingAccount, CardBalance, DailyCapture) {
     billingAccount.sumBilledPurchase = billingAccount.sumBilledPurchase + cardBalance.billedPurchase;
     billingAccount.sumCyclePurchase = billingAccount.sumCyclePurchase + cardBalance.cyclePurchase;
@@ -556,7 +598,9 @@ atomic check checkStatementAbsent(Statement) {
 // interest; a balance still on the last statement after a revolving cycle bears
 // trailing interest until it is paid.
 atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState, Statement, ChargeOffRecord, PriorStatement) {
-    statement.penaltyApplied = chargeOffRecord.chargedOffOn == null && delinquencyState && delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE && billingTerms.penaltyAprBp > 0;
+    boolean active = delinquencyState && delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE;
+    boolean hasPenalty = billingAccount.ratesCaptured ? billingAccount.penaltyDays > 0 : active;
+    statement.penaltyApplied = chargeOffRecord.chargedOffOn == null && hasPenalty && billingTerms.penaltyAprBp > 0;
     int floorBp = statement.penaltyApplied ? billingTerms.penaltyAprBp : 0;
     statement.aprPurchaseBp = max(billingTerms.purchaseAprBp, floorBp);
     statement.aprCashBp = max(billingTerms.cashAprBp, floorBp);
@@ -570,7 +614,10 @@ atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState,
     if (statement.graceApplied) {
         basePurchase = priorStatement.statementId != BLANK && !priorStatement.graceApplied ? billingAccount.sumBilledPurchase : 0;
     }
-    decimal(18,0,HALF_UP) chargePurchase = basePurchase * statement.aprPurchaseBp / DAILY_RATE_DIVISOR;
+    long penaltyPurchase = billingAccount.penaltyBilledPurchase + (statement.graceApplied ? 0 : billingAccount.penaltyCyclePurchase);
+    penaltyPurchase = billingAccount.ratesCaptured ? min(basePurchase, penaltyPurchase) : basePurchase;
+    decimal(18,0,HALF_UP) chargePurchase = ((basePurchase - penaltyPurchase) * billingTerms.purchaseAprBp
+        + penaltyPurchase * statement.aprPurchaseBp) / DAILY_RATE_DIVISOR;
     statement.interestPurchase = chargePurchase;
     decimal(18,0,HALF_UP) averagePurchase = billingAccount.days > 0 ? basePurchase / billingAccount.days : 0;
     statement.adbPurchase = averagePurchase;
@@ -578,7 +625,10 @@ atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState,
     if (statement.cashGraceApplied) {
         baseCash = priorStatement.statementId != BLANK && !priorStatement.cashGraceApplied ? billingAccount.sumBilledCash : 0;
     }
-    decimal(18,0,HALF_UP) chargeCash = baseCash * statement.aprCashBp / DAILY_RATE_DIVISOR;
+    long penaltyCash = billingAccount.penaltyBilledCash + (statement.cashGraceApplied ? 0 : billingAccount.penaltyCycleCash);
+    penaltyCash = billingAccount.ratesCaptured ? min(baseCash, penaltyCash) : baseCash;
+    decimal(18,0,HALF_UP) chargeCash = ((baseCash - penaltyCash) * billingTerms.cashAprBp
+        + penaltyCash * statement.aprCashBp) / DAILY_RATE_DIVISOR;
     statement.interestCash = chargeCash;
     decimal(18,0,HALF_UP) averageCash = billingAccount.days > 0 ? baseCash / billingAccount.days : 0;
     statement.adbCash = averageCash;
@@ -586,7 +636,10 @@ atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState,
     if (statement.transferGraceApplied) {
         baseTransfer = priorStatement.statementId != BLANK && !priorStatement.transferGraceApplied ? billingAccount.sumBilledTransfer : 0;
     }
-    decimal(18,0,HALF_UP) chargeTransfer = baseTransfer * statement.aprTransferBp / DAILY_RATE_DIVISOR;
+    long penaltyTransfer = billingAccount.penaltyBilledTransfer + (statement.transferGraceApplied ? 0 : billingAccount.penaltyCycleTransfer);
+    penaltyTransfer = billingAccount.ratesCaptured ? min(baseTransfer, penaltyTransfer) : baseTransfer;
+    decimal(18,0,HALF_UP) chargeTransfer = ((baseTransfer - penaltyTransfer) * billingTerms.transferAprBp
+        + penaltyTransfer * statement.aprTransferBp) / DAILY_RATE_DIVISOR;
     statement.interestTransfer = chargeTransfer;
     decimal(18,0,HALF_UP) averageTransfer = billingAccount.days > 0 ? baseTransfer / billingAccount.days : 0;
     statement.adbTransfer = averageTransfer;
@@ -594,7 +647,10 @@ atomic calculate computeInterest(BillingAccount, BillingTerms, DelinquencyState,
     if (statement.promoGraceApplied) {
         basePromo = priorStatement.statementId != BLANK && !priorStatement.promoGraceApplied ? billingAccount.sumBilledPromo : 0;
     }
-    decimal(18,0,HALF_UP) chargePromo = basePromo * statement.aprPromoBp / DAILY_RATE_DIVISOR;
+    long penaltyPromo = billingAccount.penaltyBilledPromo + (statement.promoGraceApplied ? 0 : billingAccount.penaltyCyclePromo);
+    penaltyPromo = billingAccount.ratesCaptured ? min(basePromo, penaltyPromo) : basePromo;
+    decimal(18,0,HALF_UP) chargePromo = ((basePromo - penaltyPromo) * billingTerms.promoAprBp
+        + penaltyPromo * statement.aprPromoBp) / DAILY_RATE_DIVISOR;
     statement.interestPromo = chargePromo;
     decimal(18,0,HALF_UP) averagePromo = billingAccount.days > 0 ? basePromo / billingAccount.days : 0;
     statement.adbPromo = averagePromo;
@@ -1057,12 +1113,14 @@ Scenario openBillingAccount(BillingAccount, BillingTerms, BookOpening, CardAgree
     }
 }
 
-Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCapture) {
+Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCapture, ActivePenalty) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;
     findDayCapture;
     checkDayNew;
+    readActivePenalty;
+    capturePenalty;
     captureBalances;
     stampCapture;
     transaction {
