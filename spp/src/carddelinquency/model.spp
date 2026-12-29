@@ -318,10 +318,7 @@ atomic check checkAgeingDate(DelinquencyState, AgeingRun) {
         RejectionCode.AGE_BEFORE_REAGE);
 }
 
-atomic calculate keyNotice(DelinquencyState, PenaltyNotice) {
-    penaltyNotice.accountId = delinquencyState.accountId;
-    penaltyNotice.noticeNo = delinquencyState.penaltyNoticeNo;
-}
+take DelinquencyState as PenaltyNotice { mapsame; long noticeNo = penaltyNoticeNo; }
 
 // A new account starts current with no history.
 atomic calculate initState(DelinquencyState) {
@@ -453,8 +450,7 @@ atomic calculate assessPenalty(DelinquencyState, BillingAccount, AgeingInput, Ag
 }
 
 atomic calculate prepareNotice(DelinquencyState, AgeingRun, PenaltyNotice) {
-    penaltyNotice.accountId = delinquencyState.accountId;
-    penaltyNotice.noticeNo = delinquencyState.penaltyNoticeNo;
+    penaltyNotice = delinquencyState;
     penaltyNotice.sentOn = ageingRun.asOf;
     penaltyNotice.effectiveOn = ageingRun.asOf + ageingRun.noticeDays days;
 }
@@ -577,8 +573,7 @@ Scenario ageAccount(DelinquencyState, BillingAccount, PaymentAccount, Statement[
     checkAgeable;
     checkAgeingDate;
     if (delinquencyState.penaltyNoticeNo > 0) {
-        keyNotice;
-        findPenaltyNotice;
+        findPenaltyNotice by delinquencyState;
     }
     keyAccounts;
     findBillingAccount;
