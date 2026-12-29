@@ -265,3 +265,69 @@ test "The local mandate cannot transfer to a different card account" scenario ag
     expect DebitAccount "CHK".available == 1000;
     expect Statement "OTHER".directPaid == 0;
 }
+
+test "The next statement reconciles a local payoff without a channel receipt" scenario ageAccount {
+    given BillingAccount "A1" { accountId = "A1"; regimeCode = "US-REGZ"; productCode = "GOLD"; cycleNo = 6; lastStatementOn = "2027-05-04"; days = 27; graceRestored = true };
+    given Statement "S5" { statementId = "S5"; accountId = "A1"; cycleNo = 5; dueOn = "2027-05-29"; timelyOn = "2027-06-01"; newBalance = 2500; minimumDue = 2500 };
+    given CardLine "A1" { accountId = "A1"; used = 2500; available = 7500 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 2500 };
+    given BillingTerms "GOLD" { productCode = "GOLD"; purchaseAprBp = 2000; graceDays = 25 };
+    given InterestIncome "INT" { bookId = "INT"; openedOn = "2026-12-01" };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given DebitAccount "CHK" { fundingAccount = "CHK"; available = 3000 };
+    request cardautopay.setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK"; mode = MINIMUM };
+        autopayChange = { effectiveOn = "2027-05-01" }
+    }
+    expect accepted;
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "END" }; dailyCapture = { asOf = "2027-06-01" }
+    }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        interestIncome = { bookId = "INT" }; statement = { statementId = "S6" };
+        cycleClose = { statementOn = "2027-06-01"; paymentsAndCredits = 2500 }
+    }
+    expect accepted;
+    expect Statement "S6".newBalance == 0;
+    expect Statement "S6".minimumDue == 0;
+}
+
+fixture paidLocally {
+    use localMinimum;
+    given DebitAccount "CHK" { fundingAccount = "CHK"; available = 3000 };
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect DebitAccount "CHK".available == 500;
+    expect Statement "S5".directPaid == 2500;
+}
+
+test "A local debit retires the receivable and releases used credit" scenario ageAccount {
+    use paidLocally;
+    expect CardBalance "A1".billedPurchase == 0;
+    expect CardLine "A1".used == 0;
+    expect CardLine "A1".available == 10000;
+    expect PaymentClearing "MAIN".position == 0;
+}
+
+test "A whole balance request cannot collect a local payoff again" scenario ageAccount {
+    use paidLocally;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-01" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == true;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AGAIN"; accountId = "A1"; receivedOn = "2027-06-01"; channel = "ACH" };
+        paymentRequest = { wholeBalance = true };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected NOTHING_TO_PAY;
+    expect CardBalance "A1".creditBalance == 0;
+    expect PaymentClearing "MAIN".position == 0;
+}
