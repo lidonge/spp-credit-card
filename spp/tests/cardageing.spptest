@@ -174,3 +174,94 @@ test "Partial local payment leaves only the shortfall overdue from the extended 
     expect reply.delinquencyState.dpd == 0;
     expect reply.ageingInput.lastDuePaidOnTime == false;
 }
+
+fixture externalCollection {
+    use payableStatement;
+    request cardautopay.setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "EXT"; mode = MINIMUM };
+        autopayChange = { effectiveOn = "2027-05-01" }
+    }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "MANUAL"; accountId = "A1"; amount = 500; receivedOn = "2027-05-27"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect reply.autopayRun.paymentId == "AUTO-S5";
+    expect reply.autopayRun.amount == 2000;
+}
+
+test "An external collection must match the net order and settle or reverse only once" scenario ageAccount {
+    use externalCollection;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S5"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-01"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected AUTOPAY_MISMATCH;
+    expect PaymentClearing "MAIN".position == 500;
+    expect CardBalance "A1".billedPurchase == 2000;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S5"; accountId = "A1"; amount = 2000; receivedOn = "2027-06-01"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardautopay.recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S5"; action = CONFIRM } }
+    expect accepted;
+    request cardautopay.recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S5"; action = CONFIRM } }
+    expect accepted;
+    expect reply.autopayOutcome.changed == false;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S5"; accountId = "A1"; amount = 2000; receivedOn = "2027-06-01"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected PAYMENT_EXISTS;
+    expect PaymentClearing "MAIN".position == 2500;
+    expect CardBalance "A1".billedPurchase == 0;
+    expect CardLine "A1".used == 0;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+    request cardpayment.reversePayment { payment = { paymentId = "AUTO-S5" }; returnRequest = { returnedOn = "2027-06-03" } }
+    expect accepted;
+    request cardpayment.reversePayment { payment = { paymentId = "AUTO-S5" }; returnRequest = { returnedOn = "2027-06-03" } }
+    expect rejected PAYMENT_ALREADY_RETURNED;
+    request cardautopay.recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S5"; action = RETURN } }
+    expect accepted;
+    request cardautopay.recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S5"; action = RETURN } }
+    expect accepted;
+    expect reply.autopayOutcome.changed == false;
+    expect AutopayInstruction "A1".failures == 1;
+    expect PaymentClearing "MAIN".position == 500;
+    expect CardBalance "A1".billedPurchase == 2000;
+    expect CardLine "A1".used == 2000;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-03" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 2000;
+    expect reply.delinquencyState.dpd == 2;
+}
+
+test "An order returned before posting cannot be collected by a late payment" scenario ageAccount {
+    use externalCollection;
+    request cardautopay.recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S5"; action = RETURN } }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S5"; accountId = "A1"; amount = 2000; receivedOn = "2027-06-02"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected AUTOPAY_MISMATCH;
+    expect PaymentClearing "MAIN".position == 500;
+    expect CardLine "A1".used == 2000;
+}
+
+test "The local mandate cannot transfer to a different card account" scenario ageAccount {
+    use localMinimum;
+    given BillingAccount "A2" { accountId = "A2"; cycleNo = 2 };
+    given Statement "OTHER" { statementId = "OTHER"; accountId = "A2"; cycleNo = 1; minimumDue = 900; newBalance = 900 };
+    given DebitAccount "CHK" { fundingAccount = "CHK"; available = 1000 };
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A2" } }
+    expect rejected PAYMENT_ACCOUNT_MISMATCH;
+    expect DebitAccount "CHK".available == 1000;
+    expect Statement "OTHER".directPaid == 0;
+}

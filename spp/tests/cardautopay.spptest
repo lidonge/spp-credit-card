@@ -387,3 +387,128 @@ test "A local statement payment uses the remaining balance when funds suffice" s
     expect DebitAccount "CHK-1".available == 25500;
     expect Statement "S1".directPaid == 174500;
 }
+
+test "A late restoration is retrievable by account and order even after cancellation" scenario recordAutopayOutcome {
+    use secondPlan;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = RESTORE } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 1;
+    request cancelAutopay { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2027-02-15" } }
+    expect accepted;
+    request viewAutopayPayment { paymentSelection = { accountId = "A1"; paymentId = "AUTO-S1" } }
+    expect accepted;
+    expect reply.autopayPayment.statementId == "S1";
+    expect reply.autopayPayment.amount == 7000;
+    expect reply.autopayPayment.status == RESTORED;
+    request viewAutopayPayment { paymentSelection = { accountId = "A1"; paymentId = "AUTO-S2" } }
+    expect accepted;
+    expect reply.autopayPayment.status == PLANNED;
+    expect reply.autopayPayment.amount == 3000;
+    request viewAutopayPayment { paymentSelection = { accountId = "A2"; paymentId = "AUTO-S1" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+    request viewAutopayPayment { paymentSelection = { accountId = "A1"; paymentId = "ABSENT" } }
+    expect rejected PARTICIPANT_NOT_IDENTIFIED;
+}
+
+test "Replacing external funding with a local mandate cannot collect a planned statement twice" scenario planAutopay {
+    use minimumAutopay;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request cancelAutopay { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2026-12-02" } }
+    expect accepted;
+    given DebitAccount "CHK-2" { fundingAccount = "CHK-2"; available = 9000 };
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK-2"; mode = MINIMUM };
+        autopayChange = { effectiveOn = "2026-12-03" }
+    }
+    expect accepted;
+    request previewAutopayRun { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayPreview = { statementId = "S1" } }
+    expect accepted;
+    expect reply.autopayPreview.alreadyRun == true;
+    request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected ALREADY_RUN_FOR_STATEMENT;
+    expect Statement "S1".directPaid == 0;
+    expect DebitAccount "CHK-2".available == 9000;
+}
+
+test "A provisional confirmation followed by a second distinct return still suspends collection" scenario recordAutopayOutcome {
+    use secondPlan;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = CONFIRM } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 0;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RETURN } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 2;
+    expect AutopayInstruction "A1".status == SUSPENDED;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RETURN } }
+    expect accepted;
+    expect reply.autopayOutcome.changed == false;
+    expect AutopayInstruction "A1".failures == 2;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RESTORE } }
+    expect accepted;
+    expect AutopayInstruction "A1".status == ACTIVE;
+}
+
+test "Two cleared debits returned in successive cycles suspend the mandate without moving funds on restoration" scenario recordAutopayOutcome {
+    given BillingAccount "A1" { accountId = "A1"; productCode = "GOLD"; regimeCode = "US"; cycleNo = 2; lastStatementOn = "2027-01-31" };
+    given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 1; newBalance = 2000; minimumDue = 2000; dueOn = "2027-02-25" };
+    given BillingTerms "GOLD" { productCode = "GOLD"; minPaymentFloor = 2000; graceDays = 25 };
+    given InterestIncome "INT" { bookId = "INT"; openedOn = "2027-01-01" };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 2000 };
+    given CardLine "A1" { accountId = "A1"; used = 2000; available = 8000 };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; openedOn = "2027-01-01" };
+    request setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "EXT"; mode = MINIMUM };
+        autopayChange = { effectiveOn = "2027-01-01" }
+    }
+    expect accepted;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S1"; accountId = "A1"; amount = 2000; receivedOn = "2027-02-01"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect PaymentClearing "MAIN".position == 2000;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = CONFIRM } }
+    expect accepted;
+    request cardpayment.reversePayment { payment = { paymentId = "AUTO-S1" }; returnRequest = { returnedOn = "2027-02-01" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; action = RETURN } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 1;
+    expect PaymentClearing "MAIN".position == 0;
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D1" }; dailyCapture = { asOf = "2027-02-01" }
+    }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }; interestIncome = { bookId = "INT" };
+        statement = { statementId = "S2" }; cycleClose = { statementOn = "2027-02-01" }
+    }
+    expect accepted;
+    expect Statement "S2".minimumDue == 2000;
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = CONFIRM } }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S2"; accountId = "A1"; amount = 2000; receivedOn = "2027-02-02"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect CardBalance "A1".billedPurchase == 0;
+    request cardpayment.reversePayment { payment = { paymentId = "AUTO-S2" }; returnRequest = { returnedOn = "2027-02-03" } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RETURN } }
+    expect accepted;
+    expect AutopayInstruction "A1".status == SUSPENDED;
+    expect AutopayInstruction "A1".failures == 2;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = RESTORE } }
+    expect accepted;
+    expect AutopayInstruction "A1".status == ACTIVE;
+    expect PaymentClearing "MAIN".position == 0;
+    expect CardLine "A1".used == 2000;
+    expect CardBalance "A1".billedPurchase == 2000;
+}
