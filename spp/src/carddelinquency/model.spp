@@ -378,10 +378,7 @@ atomic calculate deriveAgeing(DelinquencyState, Statement[], Payment[], AgeingRu
 // withdrawn when the account is brought current before the effective date (issuer policy; the rule does not require it).
 // Each statement counts once for the cure rule, tracked by its cycle number.
 atomic calculate assessStage(DelinquencyState, AgeingInput, AgeingPolicy, AgeingRun) {
-    long chargeOffDays = 180;
-    if (ageingPolicy.chargeOffDays > 0) {
-        chargeOffDays = ageingPolicy.chargeOffDays;
-    }
+    long chargeOffDays = ageingPolicy.chargeOffDays > 0 ? ageingPolicy.chargeOffDays : 180;
     long dpd = 0;
     // After re-aging, the front end selects the oldest unpaid minimum with a due date after the cutoff.
     if (ageingInput.hasDue && ageingInput.overdueMinimum > 0 && ageingInput.oldestUnpaidDueOn < ageingRun.asOf
@@ -389,34 +386,19 @@ atomic calculate assessStage(DelinquencyState, AgeingInput, AgeingPolicy, Ageing
         dpd = (ageingRun.asOf - ageingInput.oldestUnpaidDueOn) / 1 day;
     }
     delinquencyState.dpd = dpd;
-    if (dpd == 0) {
-        delinquencyState.bucket = AgeBucket.CURRENT;
-        ageingRun.newStage = DelinquencyStage.CURRENT;
-    } else if (dpd < 30) {
-        delinquencyState.bucket = AgeBucket.DPD_1_29;
-        ageingRun.newStage = DelinquencyStage.EARLY;
-    } else if (dpd < 60) {
-        delinquencyState.bucket = AgeBucket.DPD_30_59;
-        ageingRun.newStage = DelinquencyStage.COLLECTIONS;
-    } else if (dpd < 90) {
-        delinquencyState.bucket = AgeBucket.DPD_60_89;
-        ageingRun.newStage = DelinquencyStage.COLLECTIONS;
-    } else if (dpd < 120) {
-        delinquencyState.bucket = AgeBucket.DPD_90_119;
-        ageingRun.newStage = DelinquencyStage.LATE_COLLECTIONS;
-    } else if (dpd < 150) {
-        delinquencyState.bucket = AgeBucket.DPD_120_149;
-        ageingRun.newStage = DelinquencyStage.LATE_COLLECTIONS;
-    } else if (dpd < 180) {
-        delinquencyState.bucket = AgeBucket.DPD_150_179;
-        ageingRun.newStage = DelinquencyStage.LATE_COLLECTIONS;
-    } else {
-        delinquencyState.bucket = AgeBucket.DPD_180_PLUS;
-        ageingRun.newStage = DelinquencyStage.LATE_COLLECTIONS;
-    }
-    if (dpd >= chargeOffDays) {
-        ageingRun.newStage = DelinquencyStage.CHARGE_OFF_ELIGIBLE;
-    }
+    delinquencyState.bucket = dpd == 0 ? AgeBucket.CURRENT
+        : dpd < 30 ? AgeBucket.DPD_1_29
+        : dpd < 60 ? AgeBucket.DPD_30_59
+        : dpd < 90 ? AgeBucket.DPD_60_89
+        : dpd < 120 ? AgeBucket.DPD_90_119
+        : dpd < 150 ? AgeBucket.DPD_120_149
+        : dpd < 180 ? AgeBucket.DPD_150_179
+        : AgeBucket.DPD_180_PLUS;
+    ageingRun.newStage = dpd >= chargeOffDays ? DelinquencyStage.CHARGE_OFF_ELIGIBLE
+        : dpd == 0 ? DelinquencyStage.CURRENT
+        : dpd < 30 ? DelinquencyStage.EARLY
+        : dpd < 90 ? DelinquencyStage.COLLECTIONS
+        : DelinquencyStage.LATE_COLLECTIONS;
     ageingRun.previousStage = delinquencyState.stage;
     ageingRun.stageChanged = ageingRun.newStage != delinquencyState.stage;
     if (ageingRun.stageChanged) {
@@ -426,18 +408,9 @@ atomic calculate assessStage(DelinquencyState, AgeingInput, AgeingPolicy, Ageing
 }
 
 atomic calculate assessPenalty(DelinquencyState, BillingAccount, AgeingInput, AgeingPolicy, AgeingRun, PenaltyNotice) {
-    long penaltyDays = 60;
-    long cureCount = 6;
-    ageingRun.noticeDays = 45;
-    if (ageingPolicy.penaltyDays > 0) {
-        penaltyDays = ageingPolicy.penaltyDays;
-    }
-    if (ageingPolicy.noticeDays > 0) {
-        ageingRun.noticeDays = ageingPolicy.noticeDays;
-    }
-    if (ageingPolicy.cureCount > 0) {
-        cureCount = ageingPolicy.cureCount;
-    }
+    long penaltyDays = ageingPolicy.penaltyDays > 0 ? ageingPolicy.penaltyDays : 60;
+    long cureCount = ageingPolicy.cureCount > 0 ? ageingPolicy.cureCount : 6;
+    ageingRun.noticeDays = ageingPolicy.noticeDays > 0 ? ageingPolicy.noticeDays : 45;
     ageingRun.noticeSent = false;
     ageingRun.penaltyActivated = false;
     ageingRun.penaltyCured = false;
