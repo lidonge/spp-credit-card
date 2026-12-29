@@ -10,6 +10,7 @@ Enum ReceiptAction { CONFIRM, RETURN, RESTORE }
 
 Enum RejectionCode {
     ACCOUNT_REQUIRED,
+    INVALID_DEBIT_DATE,
     FUNDING_REQUIRED,
     FIXED_AMOUNT_NOT_POSITIVE,
     AUTOPAY_EXISTS,
@@ -67,6 +68,9 @@ Contract AutopayChange {
 }
 
 Contract AutopayRun {
+    business("Execution day for a debit against a dated statement") Date debitedOn;
+    long timelyAmount;
+    long lateAmount;
     long releaseAmount;
     business("The funding account belongs to this bank") boolean sameBank;
     business("External payment identifier for posting and receipts, blank for a direct transfer") String paymentId;
@@ -111,14 +115,15 @@ atomic check checkMandateAccount(AutopayInstruction, BillingAccount) {
 
 atomic check checkRunnable(AutopayInstruction, PriorStatement, CardStatement) {
     require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
-    require(autopayInstruction.lastRunStatement != priorStatement.statementId && cardStatement.directPaid == 0,
+    require(autopayInstruction.lastRunStatement != priorStatement.statementId && cardStatement.directPaid == 0
+        && cardStatement.lateDirectPaid == 0,
         RejectionCode.ALREADY_RUN_FOR_STATEMENT);
 }
 
 atomic calculate planRun(AutopayInstruction, PriorStatement, PaymentAccount, DebitAccount, CardStatement, AutopayRun) {
     long credited = paymentAccount && paymentAccount.statementId == priorStatement.statementId
         ? paymentAccount.paidOnStatement : 0;
-    credited += cardStatement.directPaid;
+    credited += cardStatement.directPaid + cardStatement.lateDirectPaid;
     autopayRun.sameBank = debitAccount ? true : false;
     long balance = max(priorStatement.newBalance - credited, 0);
     autopayRun.amount = max(priorStatement.minimumDue - credited, 0);
@@ -224,10 +229,19 @@ take BillingAccount as BillingTerms { mapsame; }
 
 atomic calculate allocateBuckets(Payment);
 
+atomic check checkDebitDate(AutopayInstruction, PriorStatement, AutopayRun) {
+    require(priorStatement.timelyOn == null || autopayRun.debitedOn != null, RejectionCode.INVALID_DEBIT_DATE);
+    require(autopayRun.debitedOn == null || autopayInstruction.setUpOn == null
+        || autopayRun.debitedOn >= autopayInstruction.setUpOn, RejectionCode.INVALID_DEBIT_DATE);
+}
+
 // Use the same allocation as a channel receipt, without creating an external order.
 atomic calculate planDirectAllocation(AutopayRun, Payment, PriorStatement, PaymentAccount, CardBalance, BillingTerms) {
     long credited = paymentAccount && paymentAccount.statementId == priorStatement.statementId
         ? paymentAccount.paidOnStatement : 0;
+    autopayRun.lateAmount = priorStatement.timelyOn != null && autopayRun.debitedOn > priorStatement.timelyOn
+        ? autopayRun.amount : 0;
+    autopayRun.timelyAmount = autopayRun.amount - autopayRun.lateAmount;
     payment.amount = autopayRun.amount;
     payment.minimumApplied = min(payment.amount, max(priorStatement.minimumDue - credited, 0));
     payment = cardBalance;
@@ -239,7 +253,8 @@ atomic calculate planLineRelease(AutopayRun, Payment) {
 }
 
 quantum update payDirectly(DebitAccount, CardStatement, AutopayRun, CardBalance, CardLine, Payment) {
-    debitAccount.available -> cardStatement.directPaid : autopayRun.amount;
+    debitAccount.available -> cardStatement.directPaid : autopayRun.timelyAmount;
+    debitAccount.available -> cardStatement.lateDirectPaid : autopayRun.lateAmount;
     cardBalance.fees -> cardStatement.directClearing : payment.toFees;
     cardBalance.interest -> cardStatement.directClearing : payment.toInterest;
     cardBalance.billedPurchase -> cardStatement.directClearing : payment.toBilledPurchase;
@@ -351,6 +366,7 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
     finishRun;
     checkSomethingDue;
     if (autopayRun.sameBank) {
+        checkDebitDate;
         findCardBalance by billingAccount;
         identify(cardBalance);
         findCardLine by billingAccount;
@@ -380,7 +396,7 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
                 cardBalance.creditBalance: [null, 0];
                 cardLine.used: [0, null];
                 debitAccount.available: [0, null];
-                cardStatement.directPaid: [0, autopayRun.amount];
+                cardStatement.directClearing: [0, autopayRun.amount];
             };
         }
     } else {

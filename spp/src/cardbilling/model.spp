@@ -249,7 +249,8 @@ Entity DayCapture {
 Entity Statement {
     business("Statement identifier, assigned by the caller") String statementId;
     business("Card account number") String accountId;
-    business("Funds paid directly into this card account for this statement") quantum long directPaid;
+    business("Timely local receipts for this statement") quantum long directPaid;
+    business("Local receipts after the last timely date") quantum long lateDirectPaid;
     business("Local clearing counterpart for retired card receivables") quantum long directClearing;
     int cycleNo;
     business("Statement closing date, Reg Z 1026.7(b)(10)") Date statementOn;

@@ -63,7 +63,7 @@ so a late update on an older order cannot rewrite that decision.
 
 There is no historical balance reconstruction after the live books advance.
 Channel-specific holiday calendars and transitional due-date changes need product
-terms. A local direct transfer currently has no independent receipt timestamp.
+terms. Local transfers use the execution date supplied by the bank.
 A new collection after a reversed external payment needs its own mandate and
 identifier policy. These cases are outside the existing orders.
 

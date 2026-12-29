@@ -140,8 +140,8 @@ then rejects `NOTHING_DUE` and leaves the statement eligible for a later run.
 The account's `available` position holds the funds supplied by the bank. The minimum,
 statement balance or fixed target (capped at the statement balance) is reduced by
 `PaymentAccount.paidOnStatement` for this statement. The smaller of this remainder
-and the available funds moves once from `DebitAccount.available` to the card account's
-`Statement.directPaid`. A minimum of 7000 with 2000 already credited and 3000 available
+and the available funds moves once from `DebitAccount.available` to the statement.
+A minimum of 7000 with 2000 already credited and 3000 available
 transfers 3000. The statement records the transfer for the due date and prevents a
 second run. In the same operation the allocated balances move to the statement’s local
 clearing position and used credit returns to the line. See [repayment controls](../docs/repayment-controls.md).

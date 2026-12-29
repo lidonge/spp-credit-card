@@ -15,6 +15,7 @@ play PriorStatement by cardbilling.Statement {
     dueOn = dueOn;
     timelyOn = timelyOn;
     directPaid = directPaid;
+    lateDirectPaid = lateDirectPaid;
 }
 
 play CardBalance by cardledger.CardBalance {

@@ -20,6 +20,7 @@ play Statement by cardbilling.Statement {
     timelyOn = timelyOn;
     minimumDue = minimumDue;
     directPaid = directPaid;
+    lateDirectPaid = lateDirectPaid;
 }
 
 play CardBalance by cardledger.CardBalance {

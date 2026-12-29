@@ -10,7 +10,7 @@
 ## Same-bank settlement
 
 [Autopay payments and receipts](../spp/README.md#autopay-payments-and-receipts)
-fixes the funding leg and the one-run bound on Statement.directPaid.
+fixes the funding leg and the one-run bound on the statement’s local clearing position.
 [Payment allocation](../spp/README.md) and [billing postings](billing.md#postings)
 supply the receivable and line legs. The existing mixed-payment example in
 cardpayment.spptest requires external clearing to contain only the channel
@@ -53,3 +53,13 @@ Use the open cycle start plus its captured day count for the first available
 posting date. Reject stale debit dates before consuming a transaction ID,
 including matched and forced debit presentments. The caller can resubmit
 with the correct open posting date.
+
+## Time of receipt
+
+Like the channel receipt date in [billing minimum payment](billing.md#minimum-payment),
+the bank must supply the local execution date in `autopayRun.debitedOn` when
+the statement has a cutoff. It cannot precede mandate setup. On or before the
+last timely date the funds go to `directPaid`, afterwards to `lateDirectPaid`.
+Both reduce the debt and remaining minimum. Only the first restores grace,
+avoids a late fee or counts toward timely cure. Both use the same bounded
+clearing position so a second run cannot switch dates to debit twice.

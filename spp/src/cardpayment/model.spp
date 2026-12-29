@@ -328,7 +328,8 @@ atomic calculate allocatePayment(Payment, PaymentAccount, BillingTerms, CardBala
         paymentAccount.paidOnStatement = 0;
         paymentAccount.paidAfterDue = 0;
     }
-    long minPart = min(payment.amount, max(priorStatement.minimumDue - priorStatement.directPaid - paymentAccount.paidOnStatement, 0));
+    long minPart = min(payment.amount, max(priorStatement.minimumDue - priorStatement.directPaid - priorStatement.lateDirectPaid
+        - paymentAccount.paidOnStatement, 0));
     paymentAccount.paidOnStatement = paymentAccount.paidOnStatement + payment.amount;
     if (payment.creditedAfterDue) {
         paymentAccount.paidAfterDue = paymentAccount.paidAfterDue + payment.amount;

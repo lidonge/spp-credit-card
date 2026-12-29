@@ -40,6 +40,7 @@ play DebitAccount by cardaccount.DebitAccount {
 play CardStatement by cardbilling.Statement {
     statementId = statementId;
     directPaid = directPaid;
+    lateDirectPaid = lateDirectPaid;
     directClearing = directClearing;
 }
 

@@ -124,7 +124,7 @@ test "A timely manual receipt plus a local debit meets the same minimum for bill
         paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
     }
     expect accepted;
-    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-01" } }
     expect accepted;
     expect Statement "S5".directPaid == 2000;
     request cardbilling.settleDueDate {
@@ -153,7 +153,7 @@ test "A timely manual receipt plus a local debit meets the same minimum for bill
 test "Partial local payment leaves only the shortfall overdue from the extended date" scenario ageAccount {
     use localMinimum;
     given DebitAccount "CHK" { fundingAccount = "CHK"; available = 2000 };
-    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-01" } }
     expect accepted;
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-11" } }
     expect accepted;
@@ -280,7 +280,7 @@ test "The next statement reconciles a local payoff without a channel receipt" sc
         autopayChange = { effectiveOn = "2027-05-01" }
     }
     expect accepted;
-    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-01" } }
     expect accepted;
     request cardbilling.captureDailyBalance {
         billingAccount = { accountId = "A1" }; dayCapture = { captureId = "END" }; dailyCapture = { asOf = "2027-06-01" }
@@ -299,7 +299,7 @@ test "The next statement reconciles a local payoff without a channel receipt" sc
 fixture paidLocally {
     use localMinimum;
     given DebitAccount "CHK" { fundingAccount = "CHK"; available = 3000 };
-    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-01" } }
     expect accepted;
     expect DebitAccount "CHK".available == 500;
     expect Statement "S5".directPaid == 2500;
@@ -382,7 +382,7 @@ test "The receipt after a local minimum goes first to higher rate cash" scenario
     given CardLine "A1" { accountId = "A1"; used = 10000 };
     given CardBalance "A1" { accountId = "A1"; billedPurchase = 5000; billedCash = 5000 };
     given DebitAccount "CHK" { fundingAccount = "CHK"; available = 3000 };
-    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-01" } }
     expect accepted;
     expect Statement "S5".directPaid == 2500;
     request cardpayment.applyPayment {
@@ -556,7 +556,7 @@ test "A mandate set up after the cutoff can cure arrears but cannot restore grac
         autopayChange = { effectiveOn = "2027-06-02" }
     }
     expect accepted;
-    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-02" } }
     expect accepted;
     request cardbilling.settleDueDate {
         billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
@@ -570,4 +570,23 @@ test "A mandate set up after the cutoff can cure arrears but cannot restore grac
     expect accepted;
     expect reply.ageingInput.overdueMinimum == 0;
     expect reply.ageingInput.lastDuePaidOnTime == false;
+}
+
+test "Local execution on a dated statement requires its actual debit day" scenario ageAccount {
+    use localMinimum;
+    given DebitAccount "CHK" { fundingAccount = "CHK"; available = 3000 };
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect rejected INVALID_DEBIT_DATE;
+    expect DebitAccount "CHK".available == 3000;
+    request cardautopay.planAutopay {
+        autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" };
+        autopayRun = { debitedOn = "2027-06-02" }
+    }
+    expect accepted;
+    expect Statement "S5".lateDirectPaid == 2500;
+    expect CardLine "A1".used == 0;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.ageingInput.lastDuePaidOnTime == false;
+    expect reply.ageingInput.overdueMinimum == 0;
 }
