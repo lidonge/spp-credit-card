@@ -47,8 +47,10 @@ Allocation: the minimum still due (`Statement.minimumDue` in cardbilling less th
 counted toward that statement) is applied lowest APR first; the rest highest APR first. Fees and
 interest bear the purchase APR, so there are three segments (purchases with fees and interest,
 cash, transfers); ties go in that order; inside a segment fees, interest, billed, then open cycle.
-`PaymentAccount.paidOnStatement` (tagged with the statement id) is what cardbilling reads at the
-due date for "paid in full" (grace) and "minimum met" (late fee).
+`PaymentAccount.paidOnStatement` tracks the channel amount allocated to its
+named statement. Billing reads surviving receipts for earlier statements.
+See [overlapping payment windows](../docs/billing.md#overlapping-payment-windows)
+for minimum priority and the treatment of the carried balance.
 
 Open: crediting on the day of receipt and the 5 p.m. cut-off (1026.10); the deferred-interest
 exception of 1026.53(b).
@@ -93,7 +95,8 @@ The ageing facts (`AgeingInput`: `hasDue`, `oldestUnpaidDueOn`, `overdueMinimum`
 derived inside `ageAccount`, `planDelinquencyContact` and `recordDelinquencyContact` by `deriveAgeing`; the request carries
 only the run day (`AgeingRun.asOf`). The statement query reads the account's closed cycles and their
 direct credits through the billing role. `cardpayment.paymentsOf` supplies receipts that have not been returned.
-The statement's `directPaid` plus the sum of its receipts' `minimumApplied` must reach `minimumDue`.
+Ageing adds direct debits and surviving channel shares for each statement.
+The amount allocated to the earlier statement reduces the newer share.
 Ageing starts after the last timely day, with the disclosed due date as the fallback on older statements.
 A later satisfied minimum also settles earlier arrears. Re-ageing excludes statements already due at that point.
 For penalty cure, count the direct credit and only receipts with `creditedAfterDue = false`.
@@ -140,7 +143,9 @@ then rejects `NOTHING_DUE` and leaves the statement eligible for a later run.
 The account's `available` position holds the funds supplied by the bank. The minimum,
 statement balance or fixed target (capped at the statement balance) is reduced by
 `PaymentAccount.paidOnStatement` for this statement. The smaller of this remainder
-and the available funds moves once from `DebitAccount.available` to the statement.
+and the available funds moves once from `DebitAccount.available`. In an overlap,
+the debit first covers the unpaid earlier minimum, then credits the selected
+statement. The target still comes from the selected statement.
 A minimum of 7000 with 2000 already credited and 3000 available
 transfers 3000. The statement records the transfer for the due date and prevents a
 second run. In the same operation the allocated balances move to the statement’s local

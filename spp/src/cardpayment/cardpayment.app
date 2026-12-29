@@ -9,6 +9,16 @@ header responseContext {
     String status(Default = "OK");
 }
 
+play EarlierStatement by cardbilling.Statement {
+    statementId = statementId;
+    cycleNo = cycleNo;
+    dueOn = dueOn;
+    timelyOn = timelyOn;
+    minimumDue = minimumDue;
+    directPaid = directPaid;
+    lateDirectPaid = lateDirectPaid;
+}
+
 play PriorStatement by cardbilling.Statement {
     statementId = statementId;
     minimumDue = minimumDue;
@@ -61,6 +71,7 @@ tables entities {
 scope {
     local(in requestContext, out responseContext) {
         query externalOrder using mybatis "mappers/cardautopay.xml#externalOrder" readExternalOrder;
+        query earlierStatement using mybatis "mappers/cardbilling.xml#earlierStatement" readEarlierStatement;
         query priorStatement using mybatis "mappers/cardbilling.xml#paymentStatement" readPriorStatement;
         repository payments where (accountId == replayBalance.accountId and returned == replayBalance.returned
             and receiptSequence > replayBalance.paymentWatermark) using records findReplayPayments;

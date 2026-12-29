@@ -47,6 +47,8 @@ Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
     business("Product code") String productCode;
     int cycleNo;
+    Date lastStatementOn;
+    int settledCycle;
 }
 
 Reference CardAgreement from cardproduct.CardAgreement {
@@ -112,6 +114,8 @@ Entity Payment {
     Date receivedOn;
     Date creditedOn;
     String statementId;
+    String earlierStatementId;
+    long earlierAmount;
     boolean creditedAfterDue;
     long receiptSequence;
     int cycleNo;
@@ -315,6 +319,30 @@ atomic check checkSomethingOwed(Payment) {
     require(payment.amount > 0, RejectionCode.NOTHING_TO_PAY);
 }
 
+// Statement continuity: only the unpaid minimum gets priority in the overlap.
+// The receipt keeps its posting cycle, amount and newer statement key.
+atomic calculate allocateEarlier(BillingAccount, PaymentAccount, EarlierStatement, Payment[], Payment) {
+    payment.earlierStatementId = BLANK;
+    payment.earlierAmount = 0;
+    if (earlierStatement.cycleNo > billingAccount.settledCycle) {
+        Date cutoff = earlierStatement.timelyOn != null ? earlierStatement.timelyOn : earlierStatement.dueOn;
+        if (cutoff != null && billingAccount.lastStatementOn != null && cutoff >= billingAccount.lastStatementOn
+            && payment.creditedOn != null && payment.creditedOn <= cutoff) {
+            String key = earlierStatement.statementId;
+            long paid = payments[statementId == key].amount.sum - payments[statementId == key].earlierAmount.sum
+                + payments[earlierStatementId == key].earlierAmount.sum;
+            if (paymentAccount.statementId == key) {
+                paid = paymentAccount.paidOnStatement;
+            }
+            long unpaid = earlierStatement.minimumDue - earlierStatement.directPaid - earlierStatement.lateDirectPaid - paid;
+            payment.earlierAmount = min(payment.amount, max(unpaid, 0));
+            if (payment.earlierAmount > 0) {
+                payment.earlierStatementId = key;
+            }
+        }
+    }
+}
+
 // Payment allocation (12 CFR 1026.53(a)). The part of the payment that covers the
 // minimum still due may be applied in any order; this platform applies it lowest
 // APR first. The rest goes to the highest APR first. Fees and interest bear the
@@ -328,11 +356,13 @@ atomic calculate allocatePayment(Payment, PaymentAccount, BillingTerms, CardBala
         paymentAccount.paidOnStatement = 0;
         paymentAccount.paidAfterDue = 0;
     }
-    payment.minimumApplied = min(payment.amount, max(priorStatement.minimumDue - priorStatement.directPaid - priorStatement.lateDirectPaid
-        - paymentAccount.paidOnStatement, 0));
-    paymentAccount.paidOnStatement += payment.amount;
+    long current = payment.amount - payment.earlierAmount;
+    long unpaid = priorStatement.minimumDue - priorStatement.directPaid - priorStatement.lateDirectPaid
+        - paymentAccount.paidOnStatement;
+    payment.minimumApplied = payment.earlierAmount + min(current, max(unpaid, 0));
+    paymentAccount.paidOnStatement += current;
     if (payment.creditedAfterDue) {
-        paymentAccount.paidAfterDue += payment.amount;
+        paymentAccount.paidAfterDue += current;
     }
     paymentAccount.receiptSequence += 1;
     payment.receiptSequence = paymentAccount.receiptSequence;
@@ -464,9 +494,9 @@ atomic calculate applyReturn(Payment, PaymentAccount, ReturnRequest, ReturnOutco
     returnOutcome.minimumDueBeforeReturn = priorStatement.minimumDue;
     if (paymentAccount.statementId == priorStatement.statementId
         && (payment.receiptSequence == 0 || payment.statementId == paymentAccount.statementId)) {
-        paymentAccount.paidOnStatement = max(paymentAccount.paidOnStatement - payment.amount, 0);
+        paymentAccount.paidOnStatement = max(paymentAccount.paidOnStatement - (payment.amount - payment.earlierAmount), 0);
         if (payment.creditedAfterDue) {
-            paymentAccount.paidAfterDue = max(paymentAccount.paidAfterDue - payment.amount, 0);
+            paymentAccount.paidAfterDue = max(paymentAccount.paidAfterDue - (payment.amount - payment.earlierAmount), 0);
         }
     }
 }
@@ -591,8 +621,8 @@ Scenario openPaymentAccount(PaymentAccount, Opening) {
     }
 }
 
-Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove, PriorCycle, PriorStatement, ExternalOrder) {
-    findPayment;
+Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove, PriorCycle, PriorStatement, ExternalOrder, EarlierStatement, Payment[]) {
+    findPayment(payment);
     checkPaymentAbsent;
     findPaymentClearing;
     identify(paymentClearing);
@@ -623,10 +653,15 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
     }
     checkReceipt;
     creditReceipt;
+    readEarlierStatement;
+    if (earlierStatement) {
+        paymentsOf;
+    }
+    allocateEarlier;
     allocatePayment;
     planPaymentReceipt;
     transaction {
-        insertPayment;
+        insertPayment(payment);
         updatePaymentAccount;
         receivePayment bounds {
             cardBalance.fees: [0, null];
@@ -709,6 +744,9 @@ take BillingAccount as PriorCycle { mapsame; }
 atomic calculate selectPriorCycle(BillingAccount, PriorCycle) {
     priorCycle = billingAccount;
 }
+
+Role EarlierStatement;
+atomic query readEarlierStatement(PriorCycle, EarlierStatement);
 
 Role PriorStatement;
 

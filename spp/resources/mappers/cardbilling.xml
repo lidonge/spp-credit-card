@@ -99,6 +99,11 @@
   </select>
 
   <!-- Load the played statement including its local receipt positions. -->
+  <select id="earlierStatement" resultType="result">
+    select * from STATEMENT
+    where accountId = #{priorCycle.accountId} and cycleNo = #{priorCycle.cycleNo} - 2
+  </select>
+
   <select id="paymentStatement" resultType="result">
     select * from STATEMENT
     where accountId = #{priorCycle.accountId} and cycleNo = #{priorCycle.cycleNo} - 1

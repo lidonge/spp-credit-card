@@ -29,6 +29,8 @@ Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
     String productCode;
     int cycleNo;
+    Date lastStatementOn;
+    int settledCycle;
 }
 
 Reference PaymentAccount from cardpayment.PaymentAccount {
@@ -108,7 +110,7 @@ atomic check checkCancel(AutopayInstruction, AutopayChange) {
     require(autopayChange.effectiveOn >= autopayInstruction.setUpOn, RejectionCode.CANCEL_BEFORE_SETUP);
 }
 
-// Autopay payments and receipts (spp/README). The mandate pays only its own statement.
+// Autopay payments and receipts (spp/README). The mandate sets the target for the latest statement.
 atomic check checkMandateAccount(AutopayInstruction, BillingAccount) {
     require(autopayInstruction.accountId == billingAccount.accountId, RejectionCode.PAYMENT_ACCOUNT_MISMATCH);
 }
@@ -116,7 +118,7 @@ atomic check checkMandateAccount(AutopayInstruction, BillingAccount) {
 atomic check checkRunnable(AutopayInstruction, PriorStatement, CardStatement) {
     require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
     require(autopayInstruction.lastRunStatement != priorStatement.statementId && cardStatement.directPaid == 0
-        && cardStatement.lateDirectPaid == 0,
+        && cardStatement.lateDirectPaid == 0 && cardStatement.directClearing == 0,
         RejectionCode.ALREADY_RUN_FOR_STATEMENT);
 }
 
@@ -166,6 +168,8 @@ Reference Payment from cardpayment.Payment {
     Date receivedOn;
     Date creditedOn;
     String statementId;
+    String earlierStatementId;
+    long earlierAmount;
     boolean creditedAfterDue;
     long receiptSequence;
     int cycleNo;
@@ -224,6 +228,20 @@ take BillingAccount as CardBalance { mapsame; }
 take BillingAccount as CardLine { mapsame; }
 take BillingAccount as BillingTerms { mapsame; }
 
+Role EarlierStatement;
+Reference DueWindow from cardpayment.EarlierStatement {
+    String statementId;
+    int cycleNo;
+    Date timelyOn;
+    Date dueOn;
+    long minimumDue;
+    long directPaid;
+    long lateDirectPaid;
+}
+take EarlierStatement as DueWindow { mapsame; }
+atomic query readEarlierStatement(PriorCycle, EarlierStatement);
+atomic query paymentsOf(PaymentAccount, Payment[]);
+atomic calculate allocateEarlier(BillingAccount, PaymentAccount, EarlierStatement, Payment[], Payment);
 atomic calculate allocateBuckets(Payment);
 
 atomic check checkDebitDate(AutopayInstruction, PriorStatement, AutopayRun) {
@@ -232,15 +250,20 @@ atomic check checkDebitDate(AutopayInstruction, PriorStatement, AutopayRun) {
         || autopayRun.debitedOn >= autopayInstruction.setUpOn, RejectionCode.INVALID_DEBIT_DATE);
 }
 
+atomic calculate prepareDebit(AutopayRun, Payment) {
+    payment.amount = autopayRun.amount;
+    payment.creditedOn = autopayRun.debitedOn;
+}
+
 // Use the same allocation as a channel receipt, without creating an external order.
 atomic calculate planDirectAllocation(AutopayRun, Payment, PriorStatement, PaymentAccount, CardBalance, BillingTerms) {
     long credited = paymentAccount && paymentAccount.statementId == priorStatement.statementId
         ? paymentAccount.paidOnStatement : 0;
+    long current = payment.amount - payment.earlierAmount;
     autopayRun.lateAmount = priorStatement.timelyOn != null && autopayRun.debitedOn > priorStatement.timelyOn
-        ? autopayRun.amount : 0;
-    autopayRun.timelyAmount = autopayRun.amount - autopayRun.lateAmount;
-    payment.amount = autopayRun.amount;
-    payment.minimumApplied = min(payment.amount, max(priorStatement.minimumDue - credited, 0));
+        ? current : 0;
+    autopayRun.timelyAmount = current - autopayRun.lateAmount;
+    payment.minimumApplied = payment.earlierAmount + min(current, max(priorStatement.minimumDue - credited, 0));
     payment = cardBalance;
     payment = billingTerms;
 }
@@ -249,7 +272,10 @@ atomic calculate planLineRelease(AutopayRun, Payment) {
     autopayRun.releaseAmount = autopayRun.amount - payment.toCredit;
 }
 
-quantum update payDirectly(DebitAccount, CardStatement, AutopayRun, CardBalance, CardLine, Payment) {
+quantum update payDirectly(DebitAccount, CardStatement, EarlierStatement, AutopayRun, CardBalance, CardLine, Payment) {
+    if (payment.earlierAmount > 0) {
+        debitAccount.available -> earlierStatement.directPaid : payment.earlierAmount;
+    }
     debitAccount.available -> cardStatement.directPaid : autopayRun.timelyAmount;
     debitAccount.available -> cardStatement.lateDirectPaid : autopayRun.lateAmount;
     cardBalance.fees -> cardStatement.directClearing : payment.toFees;
@@ -344,7 +370,7 @@ Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
 }
 
 Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, AutopayRun, AutopayPayment, PriorCycle, PriorStatement,
-        DebitAccount, CardStatement, CardBalance, CardLine, CardAgreement, BillingTerms, Payment, PreviousReturn) {
+        DebitAccount, CardStatement, CardBalance, CardLine, CardAgreement, BillingTerms, Payment, PreviousReturn, EarlierStatement, Payment[]) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
@@ -375,6 +401,12 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
             findBillingTerms by billingAccount;
         }
         identify(billingTerms);
+        prepareDebit;
+        readEarlierStatement;
+        if (earlierStatement) {
+            paymentsOf;
+        }
+        allocateEarlier;
         planDirectAllocation;
         allocateBuckets;
         planLineRelease;

@@ -9,6 +9,8 @@ header responseContext {
     String status(Default = "OK");
 }
 
+bind paymentsOf to cardpayment.paymentsOf;
+
 play CardBalance by cardledger.CardBalance {
     accountId = accountId;
     cyclePurchase = cyclePurchase;

@@ -9,6 +9,8 @@ header responseContext {
     String status(Default = "OK");
 }
 
+bind allocateEarlier to cardpayment.allocateEarlier;
+bind paymentsOf to cardpayment.paymentsOf;
 bind allocateBuckets to cardpayment.allocateBuckets;
 
 play CardBalance by cardledger.CardBalance {
@@ -37,6 +39,16 @@ play DebitAccount by cardaccount.DebitAccount {
     available = available;
 }
 
+play EarlierStatement by cardbilling.Statement {
+    statementId = statementId;
+    cycleNo = cycleNo;
+    dueOn = dueOn;
+    timelyOn = timelyOn;
+    minimumDue = minimumDue;
+    directPaid = directPaid;
+    lateDirectPaid = lateDirectPaid;
+}
+
 play CardStatement by cardbilling.Statement {
     statementId = statementId;
     directPaid = directPaid;
@@ -56,6 +68,7 @@ tables entities {
 scope {
     local(in requestContext, out responseContext) {
         query previousReturn using mybatis "mappers/cardautopay.xml#previousReturn" readPreviousReturn;
+        query earlierStatement using mybatis "mappers/cardbilling.xml#earlierStatement" readEarlierStatement;
         query priorStatement using mybatis "mappers/cardbilling.xml#prior" readPriorStatement;
         query autopayPayment using mybatis "mappers/cardautopay.xml#payment" readAutopayPayment;
         query autopayInstruction using mybatis "mappers/cardautopay.xml#arrangement" readAutopayArrangement;

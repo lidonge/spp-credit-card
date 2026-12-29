@@ -14,7 +14,7 @@ atomic check checkPreviewStatement(PriorStatement, AutopayPreview) {
 
 atomic calculate flagAlreadyRun(AutopayInstruction, PriorStatement, CardStatement, AutopayPreview, AutopayPayment) {
     autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == priorStatement.statementId
-        || cardStatement.directPaid > 0 || cardStatement.lateDirectPaid > 0 || autopayPayment;
+        || cardStatement.directPaid > 0 || cardStatement.lateDirectPaid > 0 || cardStatement.directClearing > 0 || autopayPayment;
 }
 
 readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, PaymentAccount, AutopayPreview, AutopayRun,

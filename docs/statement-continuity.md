@@ -32,7 +32,7 @@ A rejected close leaves the captures, balances and statement ID available for re
 ## Timely payment and collections
 
 [Billing minimum payment](billing.md#minimum-payment) adds the statement's direct
-payment to receipts for that statement. Apply the same rule to the last timely
+payment to the channel shares credited to that statement. For an [overlapping window](billing.md#overlapping-payment-windows), apply only the earlier minimum first. Apply the same rule to the last timely
 minimum, outstanding amount, days past due and contact milestones. Use the stored
 dates per [D7](departures.md), including legacy fallback. The common calendar
 for all channels is issuer policy. [12 CFR 1026.10(d)](https://www.law.cornell.edu/cfr/text/12/1026.10)

@@ -131,6 +131,8 @@ Reference Payment from cardpayment.Payment {
     Date receivedOn;
     Date creditedOn;
     String statementId;
+    String earlierStatementId;
+    long earlierAmount;
     boolean creditedAfterDue;
     long receiptSequence;
     int cycleNo;

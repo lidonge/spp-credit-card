@@ -106,10 +106,15 @@ number comes from RecoveryEntry.
 
 The previous statement is unique by account and cycle. Closing reads its grace flags, balance
 and year-to-date interest. Payment and autopay use that same statement for the minimum, balance
-and last timely date. A local autopay credits the card's statement in one transfer. The
-debit balance has a zero floor and the statement credit has the planned amount as a ceiling.
+and last timely date. A local autopay debits the funding account in one quantum update. The
+debit balance has a zero floor and the local clearing position has the planned amount as a ceiling.
 A second transfer planned against the same opening balance would exceed that ceiling.
-A due run checks ownership and cycle against the supplied statement.
+An overlapping window splits the debit's destination between the two statements.
+The newer statement's clearing leg still covers the full amount. A channel payment
+stores both allocations in a single journal entry and the account tally tracks the
+newer share. A return removes that share and excludes the returned journal entry
+from the older statement's receipts.
+A due run checks ownership and cycle, including the following close for an overlapping window.
 Ordinary GL entries have a null original event. A reversal names its original in GlJournal
 under a unique index, so both the duplicate check and the audit trail use the posting itself.
 
@@ -173,11 +178,11 @@ not set yet because of gap G4.
 | cardsecured.assessOverdraftInterest | 4 | 4 | 0 |
 | cardbilling.closeCycle | 9 | 13 | 3 |
 | cardbilling.assessFee | 11 | 12 | 6 |
-| cardbilling.settleDueDate | 10 | 11 | 4 |
+| cardbilling.settleDueDate | 10 | 13 | 4 |
 | cardbilling.waiveFee | 5 | 6 | 0 |
 | cardgl.bookCardEvent | 5 | 5 | 1 |
 | cardgl.reverseCardEvent | 6 | 5 | 0 |
-| cardpayment.applyPayment | 9 | 11 | 3 |
+| cardpayment.applyPayment | 9 | 13 | 3 |
 | cardpayment.reversePayment | 7 | 8 | 0 |
 | cardpayment.refundCreditBalance | 3 | 3 | 0 |
 | cardclearing.settleWithNetwork | 4 | 4 | 1 |
@@ -196,7 +201,7 @@ not set yet because of gap G4.
 | carddispute.resolveIssuerClaim | 4 | 5 | 0 |
 | carddispute.closeNetworkCase | 6 | 7 | 0 |
 | cardbilling.openBillingAccount | 0 | 5 | 4 |
-| cardautopay.planAutopay | - | 7 | 0 |
+| cardautopay.planAutopay | - | 9 | 0 |
 | **Total** | 240 | 267 | 62 |
 
 | Entity or query | Cacheable | Scenarios |
@@ -276,6 +281,9 @@ not set yet because of gap G4.
 | readPostingHold | no (current journal query) | 3 — ingestPresentment, postTransaction, reverseTransaction |
 | readCycleDebits | no (current posted debits by account and cycle) | 1 — closeCycle |
 | readExternalOrder | no (current order and receipt status) | 1 — applyPayment |
+| readEarlierStatement | no (overlapping minimum) | 2 — applyPayment, planAutopay |
+| statementsOf | no (adjacent close dates) | 1 — settleDueDate |
+| paymentsOf | no (surviving receipts) | 3 — applyPayment, planAutopay, settleDueDate |
 | readPriorStatement | no (current statement) | 4 — applyPayment, closeCycle, planAutopay, reversePayment |
 | summarizeFees | no (current journal query) | 4 — assessFee, closeCycle, settleDueDate, waiveFee |
 | summarizeRecoveries | no (current journal query) | 1 — recoverAfterChargeOff |

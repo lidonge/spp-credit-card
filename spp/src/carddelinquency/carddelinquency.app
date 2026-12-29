@@ -19,6 +19,8 @@ play Statement by cardbilling.Statement {
     dueOn = dueOn;
     timelyOn = timelyOn;
     minimumDue = minimumDue;
+    newBalance = newBalance;
+    directClearing = directClearing;
     directPaid = directPaid;
     lateDirectPaid = lateDirectPaid;
 }

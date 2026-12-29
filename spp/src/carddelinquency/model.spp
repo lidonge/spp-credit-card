@@ -105,6 +105,8 @@ Reference Payment from cardpayment.Payment {
     Date receivedOn;
     boolean returned;
     business("Statement the payment counts toward") String statementId;
+    String earlierStatementId;
+    long earlierAmount;
     business("Part of the amount counted as the minimum payment") long minimumApplied;
     boolean creditedAfterDue;
 }
@@ -348,11 +350,18 @@ atomic calculate deriveAgeing(DelinquencyState, Statement[], Payment[], AgeingRu
         Date timely = s.timelyOn != null ? s.timelyOn : s.dueOn;
         if (timely < ageingRun.asOf) {
             ageingInput.hasDue = true;
+            long carry = payments[statementId == s.statementId && creditedAfterDue == false].earlierAmount.sum
+                + max(s.directClearing - s.directPaid - s.lateDirectPaid, 0);
+            long timelyPaid = s.directPaid + payments[statementId == s.statementId && creditedAfterDue == false].amount.sum
+                - payments[statementId == s.statementId && creditedAfterDue == false].earlierAmount.sum
+                + payments[earlierStatementId == s.statementId].earlierAmount.sum;
+            long paid = timelyPaid + s.lateDirectPaid + payments[statementId == s.statementId && creditedAfterDue == true].amount.sum
+                - payments[statementId == s.statementId && creditedAfterDue == true].earlierAmount.sum;
             if (s.cycleNo > ageingInput.lastDueCycle) {
                 ageingInput.lastDueCycle = s.cycleNo;
-                ageingInput.lastDuePaidOnTime = s.directPaid + payments[statementId == s.statementId && creditedAfterDue == false].amount.sum >= s.minimumDue;
+                ageingInput.lastDuePaidOnTime = timelyPaid >= s.minimumDue || (carry > 0 && timelyPaid + carry >= s.newBalance);
             }
-            if (s.directPaid + s.lateDirectPaid + payments[statementId == s.statementId].amount.sum >= s.minimumDue && s.cycleNo > cured) {
+            if ((paid >= s.minimumDue || (carry > 0 && paid + carry >= s.newBalance)) && s.cycleNo > cured) {
                 cured = s.cycleNo;
             }
         }
@@ -362,7 +371,9 @@ atomic calculate deriveAgeing(DelinquencyState, Statement[], Payment[], AgeingRu
         if (timely < ageingRun.asOf && s.cycleNo > cured && (delinquencyState.reageCount == 0 || timely > delinquencyState.reagedOn)
             && (ageingInput.overdueMinimum == 0 || timely < ageingInput.oldestUnpaidDueOn)) {
             ageingInput.oldestUnpaidDueOn = timely;
-            ageingInput.overdueMinimum = s.minimumDue - s.directPaid - s.lateDirectPaid - payments[statementId == s.statementId].amount.sum;
+            ageingInput.overdueMinimum = s.minimumDue - s.directPaid - s.lateDirectPaid
+                - payments[statementId == s.statementId].amount.sum + payments[statementId == s.statementId].earlierAmount.sum
+                - payments[earlierStatementId == s.statementId].earlierAmount.sum;
         }
     }
 }

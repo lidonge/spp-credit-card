@@ -115,11 +115,33 @@ One formula, in `computeMinimumPayment`, configured per product in `BillingTerms
 `pct * whole new balance`; then at least `minPaymentFloor`, at most the new balance, never
 below 0. cardpayment reads `Statement.minimumDue` for the preceding cycle.
 
-`settleDueDate` adds the statement's direct debit payments (`Statement.directPaid`) to the
-timely payments in `cardpayment.PaymentAccount` for the same statement. Paid >=
-statement balance restores grace, paid < minimum makes the late fee due. (Before the
-integration this was derived from the remaining billed buckets, which missed payments
-allocated to open-cycle buckets.)
+`settleDueDate` adds timely direct debits to the channel credits allocated to
+the statement. The due run uses the statement's own last timely day. A receipt
+after that day can cure arrears without changing the timely result.
+
+### Overlapping payment windows
+
+If the earlier statement's last timely day reaches the next close, the earlier
+minimum takes priority through that day. The receipt first fills the remaining
+minimum after prior channel payments and direct debits. The rest goes to the
+newer statement. A payment credited after the earlier cutoff goes to the newer
+statement. Each statement uses its own cutoff for grace and the late fee.
+
+The payment keeps its full amount, posting cycle and newer statement ID.
+`earlierStatementId` and `earlierAmount` identify the earlier share. An ordinary
+payment has a zero earlier share. The newer statement's payment tally receives
+only the remainder. A return reverses the original amount once and removes
+both shares. A local debit divides the funding transfer between the two
+statements in the same operation that clears the card balance.
+
+A statement includes unpaid debt carried forward. An earlier share paid after
+the new close reduces that carry before the new statement's grace test. It
+cannot meet the new minimum a second time. For example, an old balance of
+6000 with a minimum of 2000 and a new balance of 9000 with a minimum of 3000
+need a payment of 5000 to meet both minimums. A payment of 9000 clears the
+account. The old statement received 2000, so it breaks the full-payment streak.
+The newer statement received the remaining 7000 and starts a new streak of one.
+The next close reports 9000 in payments and credits.
 
 ## Postings
 
@@ -142,9 +164,11 @@ months. The day counts come from `AgeingPolicy`. An account of another regime ne
 ## Statement lookup
 
 A statement is unique by account and cycle. At cycle close the account advances one cycle.
-Payment allocation and autopay read the previous cycle's statement. The due run checks
-that the supplied statement belongs to the account and immediately precedes the open cycle.
-Tests check both the disclosed date and the last timely date, as well as early and on-time runs.
+Payment allocation and autopay start with the previous cycle's statement.
+The due run checks ownership and accepts an older statement if the following
+close fell within its timely window. Resolve an overlapping pair in cycle
+order. Each decision updates the account's grace flag and full-payment count
+once. Tests cover the disclosed date, the last timely date and duplicate runs.
 
 ### Changes within a cycle
 

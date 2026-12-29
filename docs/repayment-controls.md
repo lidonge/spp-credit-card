@@ -28,7 +28,9 @@ once in payments and credits under [statement reconciliation](statement-continui
 ## Receipt evidence
 
 [Timely payment and collections](statement-continuity.md#timely-payment-and-collections)
-uses the amount of each surviving receipt for that statement. The historical
+uses each surviving receipt's allocated share. In an overlap, use the
+[earlier minimum first](billing.md#overlapping-payment-windows) for both
+channel payments and local debits. The historical
 minimum portion determines bucket allocation at receipt. A later return can
 remove the payment that had filled the minimum. Count only timely amounts for
 cure and all surviving amounts for current arrears.
