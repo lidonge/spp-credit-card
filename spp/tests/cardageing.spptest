@@ -547,3 +547,27 @@ test "A returned order remains enforceable after mandate cancellation" scenario 
     expect rejected AUTOPAY_MISMATCH;
     expect PaymentClearing "MAIN".position == 500;
 }
+
+test "A mandate set up after the cutoff can cure arrears but cannot restore grace" scenario ageAccount {
+    use payableStatement;
+    given DebitAccount "CHK" { fundingAccount = "CHK"; available = 3000 };
+    request cardautopay.setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK"; mode = MINIMUM };
+        autopayChange = { effectiveOn = "2027-06-02" }
+    }
+    expect accepted;
+    request cardautopay.planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-02" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == false;
+    expect CardBalance "A1".fees == 2500;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 0;
+    expect reply.ageingInput.lastDuePaidOnTime == false;
+}
