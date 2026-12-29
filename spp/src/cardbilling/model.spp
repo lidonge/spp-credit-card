@@ -854,45 +854,21 @@ atomic check checkFeeAllowed(BillingAccount, FeeRequest, OverLimitConsent, FeeSu
 
 atomic calculate computePenaltyFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest, FeeSummary) {
     feeRequest.firstYear = false;
-    feeRequest.repeatViolation = false;
-    long last = feeSummary.lastLateCycle;
-    if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
-        last = feeSummary.lastReturnedCycle;
+    boolean returned = feeRequest.feeType == FeeType.RETURNED_PAYMENT;
+    boolean over = feeRequest.feeType == FeeType.OVER_LIMIT;
+    long last = over ? feeSummary.lastOverLimitCycle
+        : (returned ? feeSummary.lastReturnedCycle : feeSummary.lastLateCycle);
+    feeRequest.repeatViolation = last > 0 && billingAccount.cycleNo - last <= 6;
+    long cap = feeRequest.repeatViolation ? regulatoryLimits.repeatFeeCap : regulatoryLimits.firstFeeCap;
+    long amount = feeRequest.repeatViolation ? billingTerms.lateFeeRepeat : billingTerms.lateFeeFirst;
+    if (returned) {
+        amount = feeRequest.repeatViolation ? billingTerms.returnedFeeRepeat : billingTerms.returnedFeeFirst;
     }
-    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
-        last = feeSummary.lastOverLimitCycle;
-    }
-    if (last > 0 && billingAccount.cycleNo - last <= 6) {
-        feeRequest.repeatViolation = true;
-    }
-    long amount = billingTerms.lateFeeFirst;
-    long cap = regulatoryLimits.firstFeeCap;
-    if (feeRequest.repeatViolation) {
-        amount = billingTerms.lateFeeRepeat;
-        cap = regulatoryLimits.repeatFeeCap;
-    }
-    if (feeRequest.feeType == FeeType.RETURNED_PAYMENT) {
-        amount = billingTerms.returnedFeeFirst;
-        if (feeRequest.repeatViolation) {
-            amount = billingTerms.returnedFeeRepeat;
-        }
-    }
-    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
+    if (over) {
         amount = billingTerms.overLimitFee;
     }
-    if (amount > cap) {
-        amount = cap;
-    }
-    if (feeRequest.feeType == FeeType.OVER_LIMIT) {
-        if (amount > feeRequest.overLimitAmount) {
-            amount = feeRequest.overLimitAmount;
-        }
-    } else {
-        if (amount > feeRequest.minimumDue) {
-            amount = feeRequest.minimumDue;
-        }
-    }
-    feeRequest.feeAmount = amount;
+    long eventCap = over ? feeRequest.overLimitAmount : feeRequest.minimumDue;
+    feeRequest.feeAmount = min(min(amount, cap), eventCap);
 }
 
 // A capped fee needs both dates: without them the first year cannot be told, so the fee is rejected instead of charged
