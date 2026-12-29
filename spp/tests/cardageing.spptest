@@ -447,3 +447,88 @@ test "A paid statement counts only once toward the warning exemption" scenario a
     expect rejected;
     expect BillingAccount "A1".fullPaidCycles == 1;
 }
+
+test "Only balances from the penalty effective date earn the increased rate" scenario ageAccount {
+    given BillingAccount "A1" { accountId = "A1"; cycleNo = 6; lastStatementOn = "2027-08-31"; productCode = "GOLD"; regimeCode = "US-REGZ"; graceRestored = false };
+    given Statement "S5" { statementId = "S5"; accountId = "A1"; cycleNo = 5; newBalance = 365000; minimumDue = 2500; dueOn = "2027-09-25" };
+    given CardLine "A1" { accountId = "A1"; used = 365000; available = 100000 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 365000 };
+    given BillingTerms "GOLD" { productCode = "GOLD"; purchaseAprBp = 1800; penaltyAprBp = 2900; graceDays = 25 };
+    given InterestIncome "INT" { bookId = "INT"; openedOn = "2026-12-01" };
+    given Statement "S4" { statementId = "S4"; accountId = "A1"; cycleNo = 4; minimumDue = 2500; dueOn = "2027-06-01" };
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-08-01" } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D1" }; dailyCapture = { asOf = "2027-09-01" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D2" }; dailyCapture = { asOf = "2027-09-02" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D3" }; dailyCapture = { asOf = "2027-09-03" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D4" }; dailyCapture = { asOf = "2027-09-04" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D5" }; dailyCapture = { asOf = "2027-09-05" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D6" }; dailyCapture = { asOf = "2027-09-06" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D7" }; dailyCapture = { asOf = "2027-09-07" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D8" }; dailyCapture = { asOf = "2027-09-08" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D9" }; dailyCapture = { asOf = "2027-09-09" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D10" }; dailyCapture = { asOf = "2027-09-10" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D11" }; dailyCapture = { asOf = "2027-09-11" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D12" }; dailyCapture = { asOf = "2027-09-12" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D13" }; dailyCapture = { asOf = "2027-09-13" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D14" }; dailyCapture = { asOf = "2027-09-14" } }
+    expect accepted;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-09-15" } }
+    expect accepted;
+    expect reply.delinquencyState.penaltyStatus == ACTIVE;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D15" }; dailyCapture = { asOf = "2027-09-15" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D16" }; dailyCapture = { asOf = "2027-09-16" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D17" }; dailyCapture = { asOf = "2027-09-17" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D18" }; dailyCapture = { asOf = "2027-09-18" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D19" }; dailyCapture = { asOf = "2027-09-19" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D20" }; dailyCapture = { asOf = "2027-09-20" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D21" }; dailyCapture = { asOf = "2027-09-21" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D22" }; dailyCapture = { asOf = "2027-09-22" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D23" }; dailyCapture = { asOf = "2027-09-23" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D24" }; dailyCapture = { asOf = "2027-09-24" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D25" }; dailyCapture = { asOf = "2027-09-25" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D26" }; dailyCapture = { asOf = "2027-09-26" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D27" }; dailyCapture = { asOf = "2027-09-27" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D28" }; dailyCapture = { asOf = "2027-09-28" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D29" }; dailyCapture = { asOf = "2027-09-29" } }
+    expect accepted;
+    request cardbilling.captureDailyBalance { billingAccount = { accountId = "A1" }; dayCapture = { captureId = "D30" }; dailyCapture = { asOf = "2027-09-30" } }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        interestIncome = { bookId = "INT" }; statement = { statementId = "S6" };
+        cycleClose = { statementOn = "2027-09-30" }
+    }
+    expect accepted;
+    expect Statement "S6".adbPurchase == 365000;
+    expect Statement "S6".interestPurchase == 7160;
+    expect Statement "S6".newBalance == 372160;
+}
