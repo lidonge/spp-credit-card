@@ -184,12 +184,10 @@ atomic check checkConsentInstruction(CardAccount, OverLimitConsent, ConsentInstr
     }
 }
 
+take ConsentInstruction as OverLimitConsent { mapsame; }
 atomic calculate recordConsent(CardAccount, OverLimitConsent, ConsentInstruction) {
     overLimitConsent.accountId = cardAccount.accountId;
-    overLimitConsent.optedIn = consentInstruction.optedIn;
-    overLimitConsent.recordedOn = consentInstruction.recordedOn;
-    overLimitConsent.disclosureDeliveredOn = consentInstruction.disclosureDeliveredOn;
-    overLimitConsent.confirmationDeliveredOn = consentInstruction.confirmationDeliveredOn;
+    overLimitConsent = consentInstruction;
 }
 
 // The cash sub-limit is cumulative: unpaid cash advances (open and billed cash buckets) plus the open cash holds plus
@@ -290,11 +288,10 @@ Scenario setOverLimitConsent(CardAccount, OverLimitConsent, ConsentInstruction) 
     identify(cardAccount);
     findOverLimitConsent by cardAccount;
     checkConsentInstruction;
+    recordConsent;
     if (overLimitConsent) {
-        recordConsent;
         transaction { updateOverLimitConsent; }
     } else {
-        recordConsent;
         transaction { insertOverLimitConsent; }
     }
 }
