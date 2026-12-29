@@ -93,7 +93,7 @@
   </select>
 
   <select id="ageingStatements" resultType="result">
-    select statementId, cycleNo, coalesce(timelyOn, dueOn) as "DUEON", minimumDue
+    select *
     from STATEMENT
     where accountId = #{delinquencyState.accountId}
   </select>

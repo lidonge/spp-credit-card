@@ -12,6 +12,16 @@ header responseContext {
 
 bind paymentsOf to cardpayment.paymentsOf;
 
+play Statement by cardbilling.Statement {
+    statementId = statementId;
+    accountId = accountId;
+    cycleNo = cycleNo;
+    dueOn = dueOn;
+    timelyOn = timelyOn;
+    minimumDue = minimumDue;
+    directPaid = directPaid;
+}
+
 play CardBalance by cardledger.CardBalance {
     accountId = accountId;
     cyclePurchase = cyclePurchase;

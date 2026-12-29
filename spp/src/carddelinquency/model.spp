@@ -59,7 +59,7 @@ Enum RejectionCode {
 }
 
 // Ageing facts of the account as of the run day, derived from the statements of cardbilling and the payments of
-// cardpayment (queries statementsOf and paidPerStatement) by deriveAgeing; the request carries none of them. hasDue is false when no
+// cardpayment (queries statementsOf and paymentsOf) by deriveAgeing; the request carries none of them. hasDue is false when no
 // statement has reached its due date. oldestUnpaidDueOn and overdueMinimum describe the oldest statement whose minimum
 // payment is not yet satisfied (still owed on it, zero when none). lastDueCycle is the number of the latest statement
 // whose due date has passed; lastDuePaidOnTime says that its minimum was received on or before that due date.
@@ -86,12 +86,8 @@ take DelinquencyState as CardAccount { mapsame; }
 take DelinquencyState as BillingAccount { mapsame; }
 take DelinquencyState as PaymentAccount { mapsame; }
 
-Role Statement {
-    business("Statement identifier") String statementId;
-    int cycleNo;
-    business("Last timely day for ageing, falling back to the disclosed date on older statements") Date dueOn;
-    long minimumDue;
-}
+// The billing statement owns the direct payment position. Read it with the statement key.
+Role Statement;
 
 atomic query statementsOf(DelinquencyState, Statement[]);
 atomic query paymentsOf(PaymentAccount, Payment[]);
@@ -347,25 +343,29 @@ atomic calculate keyAccounts(DelinquencyState, BillingAccount, PaymentAccount) {
     paymentAccount = delinquencyState;
 }
 
+// Billing minimum payment and departures D7. A direct debit counts once alongside
+// non-returned receipts. A late receipt cures arrears without earning an on-time minimum.
 atomic calculate deriveAgeing(DelinquencyState, Statement[], Payment[], AgeingRun, AgeingInput) {
     long cured = 0;
     for (Statement s : statements) {
-        if (s.dueOn < ageingRun.asOf) {
+        Date timely = s.timelyOn != null ? s.timelyOn : s.dueOn;
+        if (timely < ageingRun.asOf) {
             ageingInput.hasDue = true;
             if (s.cycleNo > ageingInput.lastDueCycle) {
                 ageingInput.lastDueCycle = s.cycleNo;
-                ageingInput.lastDuePaidOnTime = payments[statementId == s.statementId && creditedAfterDue == false].minimumApplied.sum >= s.minimumDue;
+                ageingInput.lastDuePaidOnTime = s.directPaid + payments[statementId == s.statementId && creditedAfterDue == false].minimumApplied.sum >= s.minimumDue;
             }
-            if (payments[statementId == s.statementId].minimumApplied.sum >= s.minimumDue && s.cycleNo > cured) {
+            if (s.directPaid + payments[statementId == s.statementId].minimumApplied.sum >= s.minimumDue && s.cycleNo > cured) {
                 cured = s.cycleNo;
             }
         }
     }
     for (Statement s : statements) {
-        if (s.dueOn < ageingRun.asOf && s.cycleNo > cured && (delinquencyState.reageCount == 0 || s.dueOn > delinquencyState.reagedOn)
-            && (ageingInput.overdueMinimum == 0 || s.dueOn < ageingInput.oldestUnpaidDueOn)) {
-            ageingInput.oldestUnpaidDueOn = s.dueOn;
-            ageingInput.overdueMinimum = s.minimumDue - payments[statementId == s.statementId].minimumApplied.sum;
+        Date timely = s.timelyOn != null ? s.timelyOn : s.dueOn;
+        if (timely < ageingRun.asOf && s.cycleNo > cured && (delinquencyState.reageCount == 0 || timely > delinquencyState.reagedOn)
+            && (ageingInput.overdueMinimum == 0 || timely < ageingInput.oldestUnpaidDueOn)) {
+            ageingInput.oldestUnpaidDueOn = timely;
+            ageingInput.overdueMinimum = s.minimumDue - s.directPaid - payments[statementId == s.statementId].minimumApplied.sum;
         }
     }
 }
