@@ -213,11 +213,7 @@ atomic calculate planDeadlines(DisputeCase) {
     disputeCase.acknowledgeBy = disputeCase.noticeReceivedOn + 30 days;
     Date byCycles = disputeCase.nextStatementOn + 2 months;
     Date byDays = disputeCase.noticeReceivedOn + 90 days;
-    if (byCycles < byDays) {
-        disputeCase.resolveBy = byCycles;
-    } else {
-        disputeCase.resolveBy = byDays;
-    }
+    disputeCase.resolveBy = byCycles < byDays ? byCycles : byDays;
 }
 
 // 1026.12(b): liability for unauthorized use is at most 50.00 (the cap in LiabilityTerms overrides it for issuers that

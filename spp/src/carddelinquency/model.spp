@@ -417,11 +417,7 @@ atomic calculate assessPenalty(DelinquencyState, BillingAccount, AgeingInput, Ag
         if (ageingInput.hasDue && ageingInput.lastDueCycle > delinquencyState.lastCountedCycle) {
             delinquencyState.lastCountedCycle = ageingInput.lastDueCycle;
             if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {
-                if (ageingInput.lastDuePaidOnTime) {
-                    delinquencyState.onTimeCount += 1;
-                } else {
-                    delinquencyState.onTimeCount = 0;
-                }
+                delinquencyState.onTimeCount = ageingInput.lastDuePaidOnTime ? delinquencyState.onTimeCount + 1 : 0;
             }
         }
         if (delinquencyState.penaltyStatus == PenaltyStatus.ACTIVE) {

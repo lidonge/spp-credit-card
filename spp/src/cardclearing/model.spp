@@ -175,13 +175,9 @@ atomic check checkSettlementAbsent(SettlementRecord) {
 // Paying the network settles what the issuer owes (amount at most minus the network position);
 // receiving settles what the network owes the issuer (position above zero).
 atomic check checkSettlementDue(SettlementRecord, NetworkSettlement) {
-    if (settlementRecord.direction == SettlementDirection.PAY_NETWORK) {
-        require(networkSettlement.position < 0, RejectionCode.NOTHING_DUE);
-        require(settlementRecord.amount <= 0 - networkSettlement.position, RejectionCode.AMOUNT_ABOVE_DUE);
-    } else {
-        require(networkSettlement.position > 0, RejectionCode.NOTHING_DUE);
-        require(settlementRecord.amount <= networkSettlement.position, RejectionCode.AMOUNT_ABOVE_DUE);
-    }
+    boolean pay = settlementRecord.direction == SettlementDirection.PAY_NETWORK;
+    require(pay ? networkSettlement.position < 0 : networkSettlement.position > 0, RejectionCode.NOTHING_DUE);
+    require(settlementRecord.amount <= networkSettlement.position.abs, RejectionCode.AMOUNT_ABOVE_DUE);
 }
 
 atomic calculate prepareSettlement(SettlementRecord, SettlementMove) {
