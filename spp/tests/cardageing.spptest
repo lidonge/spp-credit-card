@@ -907,7 +907,7 @@ test "A debit in the overlap covers the old minimum before the new one" scenario
 
 test "A prior receipt reduces the old minimum before the split" scenario ageAccount {
     use overlappingStatements;
-    given Payment "BEFORE" { paymentId = "BEFORE"; accountId = "A1"; statementId = "S5"; cycleNo = 6; amount = 1500; creditedOn = "2027-06-02" };
+    given Payment "BEFORE" { paymentId = "BEFORE"; accountId = "A1"; statementId = "S5"; cycleNo = 6; amount = 1500; creditedOn = "2027-06-02"; returned = false; creditedAfterDue = false; earlierAmount = 0 };
     request cardpayment.applyPayment {
         payment = { paymentId = "NEXT"; accountId = "A1"; amount = 3500; receivedOn = "2027-06-15"; channel = "ACH" };
         paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
