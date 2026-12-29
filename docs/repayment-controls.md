@@ -24,3 +24,11 @@ priority. Bound the buckets and used line against overdraft. The debit, internal
 clearing and credit release share one quantum update. No channel order, ordinary
 write or synthetic payment is needed. The next close includes the local payment
 once in payments and credits under [statement reconciliation](statement-continuity.md).
+
+## Receipt evidence
+
+[Timely payment and collections](statement-continuity.md#timely-payment-and-collections)
+uses the amount of each surviving receipt for that statement. The historical
+minimum portion determines bucket allocation at receipt. A later return can
+remove the payment that had filled the minimum. Count only timely amounts for
+cure and all surviving amounts for current arrears.

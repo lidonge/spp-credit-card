@@ -65,7 +65,7 @@ test "Current and charged-off accounts have no delinquency contact" scenario pla
     expect reply.contactRun.due == false;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S1B" { accountId = "A2"; statementId = "S1B"; cycleNo = 1; dueOn = "2027-01-01"; minimumDue = 400 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S1B"; minimumApplied = 400; creditedAfterDue = true }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S1B"; amount = 400; minimumApplied = 400; creditedAfterDue = true }] }
     request {
         delinquencyState = { accountId = "A2" }; ageingRun = { asOf = "2027-05-01" }
     }

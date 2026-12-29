@@ -46,7 +46,7 @@ test "Paying on the due date is not late, the next day is one day past due" scen
 test "A satisfied minimum is not past due even when the old due date has passed" scenario ageAccount {
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S5" { accountId = "A1"; statementId = "S5"; cycleNo = 5; dueOn = "2026-11-25"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P5"; statementId = "S5"; minimumApplied = 2500; creditedAfterDue = true }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P5"; statementId = "S5"; amount = 2500; minimumApplied = 2500; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.dpd == 0;
@@ -97,7 +97,7 @@ test "Stage changes are counted as the account ages and cures" scenario ageAccou
     expect reply.stageEvent.toStage == COLLECTIONS;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S6" { accountId = "A1"; statementId = "S6"; cycleNo = 6; dueOn = "2026-12-25"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-26" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.stage == CURRENT;
@@ -222,7 +222,7 @@ test "A notice is withdrawn when the account is brought current before it takes 
     expect reply.delinquencyState.penaltyStatus == NOTICE_SENT;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S6" { accountId = "A1"; statementId = "S6"; cycleNo = 6; dueOn = "2027-01-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = true }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; amount = 2500; minimumApplied = 2500; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-01-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NONE;
@@ -243,38 +243,38 @@ test "The penalty APR ends after six consecutive on-time minimum payments" scena
     // Paid up; statements 6 to 10 are paid on time (5 payments), the 11th makes six.
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S6" { accountId = "A1"; statementId = "S6"; cycleNo = 6; dueOn = "2027-02-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 1;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S7" { accountId = "A1"; statementId = "S7"; cycleNo = 7; dueOn = "2027-03-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 2;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S8" { accountId = "A1"; statementId = "S8"; cycleNo = 8; dueOn = "2027-04-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 3;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S9" { accountId = "A1"; statementId = "S9"; cycleNo = 9; dueOn = "2027-05-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P9"; statementId = "S9"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P9"; statementId = "S9"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 4;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S10" { accountId = "A1"; statementId = "S10"; cycleNo = 10; dueOn = "2027-06-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P10"; statementId = "S10"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P10"; statementId = "S10"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 5;
     expect reply.delinquencyState.penaltyStatus == ACTIVE;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S11" { accountId = "A1"; statementId = "S11"; cycleNo = 11; dueOn = "2027-07-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NONE;
@@ -294,23 +294,23 @@ test "A late payment restarts the on-time count and the same statement is never 
     expect reply.delinquencyState.penaltyStatus == ACTIVE;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S6" { accountId = "A1"; statementId = "S6"; cycleNo = 6; dueOn = "2027-02-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S7" { accountId = "A1"; statementId = "S7"; cycleNo = 7; dueOn = "2027-03-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 2;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 2;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S8" { accountId = "A1"; statementId = "S8"; cycleNo = 8; dueOn = "2027-04-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; minimumApplied = 2500; creditedAfterDue = true }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; amount = 2500; minimumApplied = 2500; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.onTimeCount == 0;
@@ -329,38 +329,38 @@ test "A second spell of 61 days past due after a cure sends a new notice" scenar
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S6" { accountId = "A1"; statementId = "S6"; cycleNo = 6; dueOn = "2027-02-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P6"; statementId = "S6"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-02-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S7" { accountId = "A1"; statementId = "S7"; cycleNo = 7; dueOn = "2027-03-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P7"; statementId = "S7"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-03-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S8" { accountId = "A1"; statementId = "S8"; cycleNo = 8; dueOn = "2027-04-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P8"; statementId = "S8"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-04-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S9" { accountId = "A1"; statementId = "S9"; cycleNo = 9; dueOn = "2027-05-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P9"; statementId = "S9"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P9"; statementId = "S9"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-05-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S10" { accountId = "A1"; statementId = "S10"; cycleNo = 10; dueOn = "2027-06-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P10"; statementId = "S10"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P10"; statementId = "S10"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S11" { accountId = "A1"; statementId = "S11"; cycleNo = 11; dueOn = "2027-07-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-07-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NONE;
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S12" { accountId = "A1"; statementId = "S12"; cycleNo = 12; dueOn = "2027-07-10"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-09-09" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     // 2027-07-10 to 2027-09-09 = 61 days.
     expect accepted;
@@ -619,7 +619,7 @@ test "A met minimum on a later statement settles the arrears before it" scenario
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S2" { accountId = "A1"; statementId = "S2"; cycleNo = 2; dueOn = "2026-11-25"; minimumDue = 3000 };
     given Statement "S1" { accountId = "A1"; statementId = "S1"; cycleNo = 1; dueOn = "2026-10-25"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S2"; minimumApplied = 3000; creditedAfterDue = true }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P1"; statementId = "S2"; amount = 3000; minimumApplied = 3000; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.dpd == 0;
@@ -630,16 +630,16 @@ test "A part payment leaves the minimum overdue from its due date" scenario ageA
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S1" { accountId = "A1"; statementId = "S1"; cycleNo = 1; dueOn = "2026-11-25"; minimumDue = 2500 };
     fake cardpayment.paymentsOf returns { payments = [
-        { paymentId = "P1"; statementId = "S1"; minimumApplied = 1000; creditedAfterDue = false },
-        { paymentId = "P2"; statementId = "S1"; minimumApplied = 1000; creditedAfterDue = true }] }
+        { paymentId = "P1"; statementId = "S1"; amount = 1000; minimumApplied = 1000; creditedAfterDue = false },
+        { paymentId = "P2"; statementId = "S1"; amount = 1000; minimumApplied = 1000; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.dpd == 15;
     expect reply.delinquencyState.stage == EARLY;
     // the same payments in full settle it
     fake cardpayment.paymentsOf returns { payments = [
-        { paymentId = "P1"; statementId = "S1"; minimumApplied = 1500; creditedAfterDue = false },
-        { paymentId = "P2"; statementId = "S1"; minimumApplied = 1000; creditedAfterDue = true }] }
+        { paymentId = "P1"; statementId = "S1"; amount = 1500; minimumApplied = 1500; creditedAfterDue = false },
+        { paymentId = "P2"; statementId = "S1"; amount = 1000; minimumApplied = 1000; creditedAfterDue = true }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2026-12-11" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.dpd == 0;
@@ -715,7 +715,7 @@ test "Curing the penalty APR clears the review date" scenario ageAccount {
     given DelinquencyState "A1" { accountId = "A1"; stage = CURRENT; penaltyStatus = ACTIVE; penaltyNoticeNo = 1; onTimeCount = 5; lastCountedCycle = 10; nextReviewOn = "2027-07-25" };
     fake cardbilling.findBillingAccount returns { accountId = "A1"; regimeCode = "US-REGZ" }
     given Statement "S11" { accountId = "A1"; statementId = "S11"; cycleNo = 11; dueOn = "2027-06-09"; minimumDue = 2500 };
-    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; minimumApplied = 2500; creditedAfterDue = false }] }
+    fake cardpayment.paymentsOf returns { payments = [{ paymentId = "P11"; statementId = "S11"; amount = 2500; minimumApplied = 2500; creditedAfterDue = false }] }
     request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-10" }; ageingPolicy = { penaltyDays = 0; noticeDays = 0; cureCount = 0; chargeOffDays = 0 } }
     expect accepted;
     expect reply.delinquencyState.penaltyStatus == NONE;
