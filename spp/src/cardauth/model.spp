@@ -206,11 +206,7 @@ atomic calculate assessCredit(PendingAuthorization, CardAccount, CardLine, OverL
             pendingAuthorization.reason = DeclineReason.INSUFFICIENT_FUNDS;
         } else if (pendingAuthorization.cash) {
             long cashUsed = cardBalance.cycleCash + cardBalance.billedCash;
-            for (HoldDetail other : pendingAuthorizations) {
-                if (other.cash && other.holdStatus == HoldStatus.OPEN) {
-                    cashUsed += other.heldAmount;
-                }
-            }
+            cashUsed += pendingAuthorizations[cash == true && holdStatus == HoldStatus.OPEN].heldAmount.sum;
             if (cashUsed + pendingAuthorization.amount > cardAccount.cashLimit) {
                 pendingAuthorization.reason = DeclineReason.CASH_LIMIT_EXCEEDED;
             }
@@ -282,11 +278,7 @@ atomic calculate prepareRelease(PendingAuthorization, HoldDisposition, CardLine,
 
 atomic calculate toggleFraud(PendingAuthorization, FraudResult) {
     pendingAuthorization.fraud = !pendingAuthorization.fraud;
-    if (pendingAuthorization.fraud) {
-        fraudResult.outcome = FraudOutcome.REPORTED;
-    } else {
-        fraudResult.outcome = FraudOutcome.REMOVED;
-    }
+    fraudResult.outcome = pendingAuthorization.fraud ? FraudOutcome.REPORTED : FraudOutcome.REMOVED;
 }
 
 atomic query findHoldsOfAccount(PendingAuthorization, HoldDetail[]);

@@ -82,13 +82,8 @@ atomic check checkAnswerable(AuthenticationChallenge, ChallengeAttempt) {
 atomic calculate applyAttempt(ChallengeAttempt, ChallengeProgress) {
     challengeProgress.attempts += 1;
     challengeProgress.lastAttemptOn = challengeAttempt.attemptedOn;
-    if (challengeAttempt.evidenceMatched) {
-        challengeProgress.status = ChallengeStatus.PASSED;
-    } else if (challengeProgress.attempts >= challengeProgress.maxAttempts) {
-        challengeProgress.status = ChallengeStatus.LOCKED;
-    } else {
-        challengeProgress.status = ChallengeStatus.OPEN;
-    }
+    challengeProgress.status = challengeAttempt.evidenceMatched ? ChallengeStatus.PASSED
+        : challengeProgress.attempts >= challengeProgress.maxAttempts ? ChallengeStatus.LOCKED : ChallengeStatus.OPEN;
 }
 
 Scenario issueAuthenticationChallenge(ChallengeOrder, PartyReference, PartyRestriction, AuthenticationChallenge) {

@@ -155,13 +155,9 @@ atomic calculate prepareOpening(CardAccount, CardLine, LineMove, OpeningDisclosu
 }
 
 atomic calculate planLimitChange(CardAccount, LimitChange) {
-    limitChange.raise = 0;
-    limitChange.lower = 0;
-    if (limitChange.newCreditLimit > cardAccount.creditLimit) {
-        limitChange.raise = limitChange.newCreditLimit - cardAccount.creditLimit;
-    } else {
-        limitChange.lower = cardAccount.creditLimit - limitChange.newCreditLimit;
-    }
+    boolean increase = limitChange.newCreditLimit > cardAccount.creditLimit;
+    limitChange.raise = increase ? limitChange.newCreditLimit - cardAccount.creditLimit : 0;
+    limitChange.lower = increase ? 0 : cardAccount.creditLimit - limitChange.newCreditLimit;
 }
 
 atomic check checkLimitChange(CardAccount, LimitChange) {
@@ -206,14 +202,10 @@ atomic calculate applyLimitChange(CardAccount, LimitChange, AccountChange) {
 }
 
 atomic check checkStatusChange(CardAccount, CardLine, StatusChange) {
-    boolean allowed = false;
-    if (cardAccount.status == AccountStatus.PENDING) {
-        allowed = statusChange.target == AccountStatus.ACTIVE || statusChange.target == AccountStatus.CLOSED;
-    } else if (cardAccount.status == AccountStatus.ACTIVE) {
-        allowed = statusChange.target == AccountStatus.FROZEN || statusChange.target == AccountStatus.CLOSED;
-    } else if (cardAccount.status == AccountStatus.FROZEN) {
-        allowed = statusChange.target == AccountStatus.ACTIVE || statusChange.target == AccountStatus.CLOSED;
-    }
+    boolean allowed = (cardAccount.status in {AccountStatus.PENDING, AccountStatus.FROZEN}
+            && statusChange.target in {AccountStatus.ACTIVE, AccountStatus.CLOSED})
+        || (cardAccount.status == AccountStatus.ACTIVE
+            && statusChange.target in {AccountStatus.FROZEN, AccountStatus.CLOSED});
     require(allowed, RejectionCode.STATUS_CHANGE_NOT_ALLOWED);
     if (statusChange.target == AccountStatus.CLOSED) {
         require(cardLine.held == 0 && cardLine.used == 0, RejectionCode.BALANCE_OUTSTANDING);
