@@ -465,3 +465,35 @@ test "A posting beyond the last captured day must wait for the next daily captur
     expect Statement "S1".interestCash == 8;
     expect Statement "S1".newBalance == 8008;
 }
+
+test "A captured day cannot accept a new cash debit" scenario postTransaction {
+    use fundedAccount;
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "DAY1" }; dailyCapture = { asOf = "2026-11-01" }
+    }
+    expect accepted;
+    request {
+        cardTransaction = { txnId = "STALE"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 8000; postedOn = "2026-11-01" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect rejected;
+    expect CardBalance "A1".cycleCash == 0;
+    expect CardLine "A1".available == 50000;
+    request {
+        cardTransaction = { txnId = "STALE"; accountId = "A1"; cardNumber = "CARD"; segment = CASH; amount = 8000; postedOn = "2026-11-02" };
+        networkSettlement = { networkId = "NET1" }
+    }
+    expect accepted;
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "NEXT" }; dailyCapture = { asOf = "2026-11-02" }
+    }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        interestIncome = { bookId = "INT" }; statement = { statementId = "CURRENT" };
+        cycleClose = { statementOn = "2026-11-02"; cashAdvances = 8000 }
+    }
+    expect accepted;
+    expect Statement "CURRENT".interestCash == 8;
+    expect Statement "CURRENT".newBalance == 8008;
+}
