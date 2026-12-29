@@ -41,9 +41,8 @@ take ReturnReport as CardDelivery { mapsame; }
 
 atomic check checkTrackingUpdate(TrackingUpdate) {
     require(!trackingUpdate.carrierRef.isBlank, DeliveryRejection.CARRIER_REQUIRED);
-    require(trackingUpdate.deliveryStatus == DeliveryStatus.DISPATCHED
-        || trackingUpdate.deliveryStatus == DeliveryStatus.IN_TRANSIT
-        || trackingUpdate.deliveryStatus == DeliveryStatus.DELIVERED, DeliveryRejection.DELIVERY_STATUS_INVALID);
+    require(trackingUpdate.deliveryStatus in {DeliveryStatus.DISPATCHED, DeliveryStatus.IN_TRANSIT, DeliveryStatus.DELIVERED},
+        DeliveryRejection.DELIVERY_STATUS_INVALID);
     require(trackingUpdate.updatedOn != null, DeliveryRejection.UPDATE_DATE_REQUIRED);
 }
 
@@ -63,8 +62,7 @@ atomic calculate startTracking(CardDelivery, TrackingUpdate) {
 
 // Tracking only moves forward: dispatched, in transit, delivered.
 atomic check checkTrackingProgress(CardDelivery, TrackingUpdate) {
-    require(cardDelivery.deliveryStatus == DeliveryStatus.DISPATCHED
-        || cardDelivery.deliveryStatus == DeliveryStatus.IN_TRANSIT, DeliveryRejection.DELIVERY_CLOSED);
+    require(cardDelivery.deliveryStatus in {DeliveryStatus.DISPATCHED, DeliveryStatus.IN_TRANSIT}, DeliveryRejection.DELIVERY_CLOSED);
     require((cardDelivery.deliveryStatus == DeliveryStatus.DISPATCHED
             && trackingUpdate.deliveryStatus != DeliveryStatus.DISPATCHED)
         || trackingUpdate.deliveryStatus == DeliveryStatus.DELIVERED, DeliveryRejection.DELIVERY_NOT_FORWARD);
@@ -80,8 +78,7 @@ atomic calculate advanceTracking(CardDelivery, TrackingUpdate) {
 // A returned card is held back from activation until the issuer reissues it.
 atomic check checkReturnable(Card, CardDelivery, ReturnReport) {
     require(card.status == CardStatus.ISSUED, DeliveryRejection.CARD_NOT_AWAITING_DELIVERY);
-    require(cardDelivery.deliveryStatus == DeliveryStatus.DISPATCHED
-        || cardDelivery.deliveryStatus == DeliveryStatus.IN_TRANSIT, DeliveryRejection.NOT_IN_TRANSIT);
+    require(cardDelivery.deliveryStatus in {DeliveryStatus.DISPATCHED, DeliveryStatus.IN_TRANSIT}, DeliveryRejection.NOT_IN_TRANSIT);
     require(returnReport.returnedOn != null && returnReport.returnedOn >= cardDelivery.updatedOn,
         DeliveryRejection.UPDATE_BEFORE_LAST_EVENT);
 }

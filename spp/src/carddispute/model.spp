@@ -330,11 +330,8 @@ atomic calculate applyResolution(DisputeCase, DisputeState, DisputeOutcome, Reso
     disputeOutcome.forfeited = resolution.forfeitedPrincipal + resolution.forfeitedCharge;
     if (resolution.upheld == 0) {
         disputeState.status = DisputeStatus.WON;
-    } else if (resolution.creditedAmount == 0) {
-        disputeState.status = DisputeStatus.LOST;
-        disputeOutcome.repayBy = resolution.resolvedOn + 10 days;
     } else {
-        disputeState.status = DisputeStatus.PARTIALLY_WON;
+        disputeState.status = resolution.creditedAmount == 0 ? DisputeStatus.LOST : DisputeStatus.PARTIALLY_WON;
         disputeOutcome.repayBy = resolution.resolvedOn + 10 days;
     }
 }
@@ -839,11 +836,8 @@ atomic calculate planPreArbitrationAnswer(NetworkCase, NetworkDisputeTerms, PreA
     preArbitrationResponse.respondedOn = preArbitrationAnswer.respondedOn;
     preArbitrationResponse.late = preArbitrationAnswer.respondedOn > preArbitration.responseBy;
     preArbitrationResponse.arbitrationFileBy = preArbitrationAnswer.respondedOn + networkDisputeTerms.arbitrationFilingDays days;
-    if (preArbitrationAnswer.merchantAccepts || preArbitrationResponse.late) {
-        networkCase.stage = NetworkStage.PRE_ARBITRATION_CONCEDED;
-    } else {
-        networkCase.stage = NetworkStage.PRE_ARBITRATION_DECLINED;
-    }
+    networkCase.stage = preArbitrationAnswer.merchantAccepts || preArbitrationResponse.late
+        ? NetworkStage.PRE_ARBITRATION_CONCEDED : NetworkStage.PRE_ARBITRATION_DECLINED;
 }
 
 atomic check checkArbitration(NetworkCase, PreArbitrationResponse, ArbitrationNotice) {

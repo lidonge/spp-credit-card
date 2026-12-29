@@ -73,11 +73,8 @@ atomic check checkDecidable(CardAccessApplication, CardAccessDecisionOrder) {
 
 atomic calculate applyDecision(CardAccessDecisionOrder, ApplicationOutcome) {
     applicationOutcome.decidedOn = cardAccessDecisionOrder.decidedOn;
-    if (cardAccessDecisionOrder.decision == ApplicationDecision.APPROVE) {
-        applicationOutcome.status = ApplicationStatus.APPROVED;
-    } else {
-        applicationOutcome.status = ApplicationStatus.DECLINED;
-    }
+    applicationOutcome.status = cardAccessDecisionOrder.decision == ApplicationDecision.APPROVE
+        ? ApplicationStatus.APPROVED : ApplicationStatus.DECLINED;
 }
 
 atomic calculate prepareApprovedGrant(CardAccessApplication, CardAccessDecisionOrder, CardAccessGrant) {

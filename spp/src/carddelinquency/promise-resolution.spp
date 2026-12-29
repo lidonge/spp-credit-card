@@ -90,11 +90,8 @@ atomic check requirePromiseUnsettled(PromiseResult) {
 atomic calculate preparePromiseResult(PaymentPromise, Payment, PromiseSettlement, PromiseResult) {
     promiseResult = promiseSettlement;
     promiseResult.paymentId = payment.paymentId;
-    if (payment.amount >= paymentPromise.amount && payment.receivedOn <= paymentPromise.dueOn) {
-        promiseResult.outcome = PromiseOutcome.KEPT;
-    } else {
-        promiseResult.outcome = PromiseOutcome.BROKEN;
-    }
+    promiseResult.outcome = payment.amount >= paymentPromise.amount && payment.receivedOn <= paymentPromise.dueOn
+        ? PromiseOutcome.KEPT : PromiseOutcome.BROKEN;
 }
 
 atomic check checkResolution(DelinquencyState, ResolutionRecord) {
