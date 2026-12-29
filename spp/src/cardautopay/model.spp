@@ -262,13 +262,18 @@ atomic check checkUnplanned(AutopayPayment) {
     require(!autopayPayment, RejectionCode.ALREADY_RUN_FOR_STATEMENT);
 }
 
-atomic calculate openPayment(AutopayInstruction, AutopayRun, AutopayPayment) {
+Role PreviousReturn {
+    String paymentId;
+}
+atomic query readPreviousReturn(AutopayInstruction, PreviousReturn);
+
+atomic calculate openPayment(AutopayInstruction, AutopayRun, AutopayPayment, PreviousReturn) {
     autopayPayment = autopayRun;
     autopayPayment.accountId = autopayInstruction.accountId;
     autopayPayment.status = PaymentStatus.PLANNED;
     // Receipt policy (spp/README). Remember the preceding return before a provisional
     // confirmation clears the live streak. Later receipts on older orders stay local.
-    autopayPayment.precedingReturnId = autopayInstruction.failures > 0 ? "AUTO-" + autopayInstruction.lastRunStatement : BLANK;
+    autopayPayment.precedingReturnId = previousReturn && previousReturn.paymentId != BLANK ? previousReturn.paymentId : BLANK;
     autopayInstruction.lastRunStatement = autopayRun.statementId;
 }
 
@@ -302,7 +307,7 @@ atomic calculate recordReceipt(AutopayPayment, AutopayOutcome) {
 
 atomic calculate countOutcome(AutopayInstruction, AutopayPayment) {
     // Two distinct returned orders suspend the instruction, including a returned confirmation.
-    int priorFailures = autopayPayment.precedingReturnId != BLANK ? 1 : autopayInstruction.failures;
+    int priorFailures = autopayPayment.precedingReturnId != BLANK ? 1 : 0;
     autopayInstruction.failures = autopayPayment.status == PaymentStatus.RETURNED ? priorFailures + 1 : 0;
     autopayInstruction.status = autopayInstruction.failures >= MAX_FAILURES ? AutopayStatus.SUSPENDED : AutopayStatus.ACTIVE;
 }
@@ -327,7 +332,7 @@ Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
 }
 
 Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, AutopayRun, AutopayPayment, PriorCycle, PriorStatement,
-        DebitAccount, CardStatement, CardBalance, CardLine, CardAgreement, BillingTerms, Payment) {
+        DebitAccount, CardStatement, CardBalance, CardLine, CardAgreement, BillingTerms, Payment, PreviousReturn) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
@@ -379,6 +384,7 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
             };
         }
     } else {
+        readPreviousReturn;
         openPayment;
         transaction {
             insertAutopayPayment;

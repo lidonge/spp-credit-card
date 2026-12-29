@@ -15,4 +15,9 @@
     select paymentId, accountId, statementId, amount, status
     from AUTOPAY_PAYMENT where paymentId = #{payment.paymentId}
   </select>
+  <select id="previousReturn" resultType="result">
+    select paymentId from AUTOPAY_PAYMENT
+    where accountId = #{autopayInstruction.accountId}
+      and statementId = #{autopayInstruction.lastRunStatement} and status = 'RETURNED'
+  </select>
 </mapper>
