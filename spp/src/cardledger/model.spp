@@ -440,11 +440,9 @@ atomic calculate planReversal(CardTransaction, BillingAccount, PostingPlan, Repl
 // Any intervening credit that consumed principal becomes a credit balance when
 // its principal is reversed. Translate the final replay delta into adjustments
 // alongside the exact posting reversal.
+take CardTransaction as TransactionReversal { mapsame; }
 atomic calculate journalReversal(CardTransaction, TransactionReversal) {
-    transactionReversal.txnId = cardTransaction.txnId;
-    transactionReversal.accountId = cardTransaction.accountId;
-    transactionReversal.amount = cardTransaction.amount;
-    transactionReversal.segment = cardTransaction.segment;
+    transactionReversal = cardTransaction;
 }
 
 atomic calculate finishReversal(CardTransaction, CardBalance, PostingPlan, ReplayBalance) {
@@ -759,8 +757,7 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     if (!postingPlan.funded) {
         findNetworkClearing by networkSettlement;
         checkStandalonePosting;
-    }
-    if (postingPlan.funded) {
+    } else {
         findPostingFunding;
         identify(postingFunding);
     }
@@ -771,8 +768,6 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
         if (paymentAccount) {
             touchAllocationOrder;
         }
-    }
-    if (cardTransaction.status == TxnStatus.POSTED) {
         if (fxQuote.transactionCurrency != BLANK || fxQuote.billingCurrency != BLANK
                 || fxQuote.sourceAmount != 0 || fxQuote.minorRatePpm != 0) {
             checkFxQuote;
@@ -906,8 +901,7 @@ Scenario reverseTransaction(CardTransaction, CardAccount, CardLine, CardBalance,
     if (!postingPlan.funded) {
         findNetworkClearing by networkSettlement;
         checkStandalonePosting;
-    }
-    if (postingPlan.funded) {
+    } else {
         findPostingFunding;
         identify(postingFunding);
     }

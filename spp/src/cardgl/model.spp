@@ -209,11 +209,9 @@ atomic check checkRule(PostingRule, RuleChange) {
 }
 
 // The change is applied after the read: a read replaces the request's own values.
+take RuleChange as PostingRule { mapsame; }
 atomic calculate applyRuleChange(PostingRule, RuleChange) {
-    postingRule.debitCode = ruleChange.debitCode;
-    postingRule.creditCode = ruleChange.creditCode;
-    postingRule.description = ruleChange.description;
-    postingRule.maintainedBy = ruleChange.maintainedBy;
+    postingRule = ruleChange;
 }
 
 atomic check checkEventId(GlJournal) {
