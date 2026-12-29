@@ -4,6 +4,7 @@ Enum RejectionCode {
     INVALID_FX_QUOTE,
     BILLING_AMOUNT_OUT_OF_RANGE,
     ACCOUNT_ID_REQUIRED,
+    OPENING_DATE_REQUIRED,
     ACCOUNT_EXISTS,
     PRODUCT_REQUIRED,
     PRODUCT_MISMATCH,
@@ -360,7 +361,8 @@ Contract CycleBuckets {
     long promo;
 }
 
-atomic check checkOpeningInput(BillingAccount) {
+atomic check checkOpeningInput(BillingAccount, BookOpening) {
+    require(bookOpening.openedOn != null, RejectionCode.OPENING_DATE_REQUIRED);
     require(billingAccount.accountId != BLANK, RejectionCode.ACCOUNT_ID_REQUIRED);
     require(billingAccount.productCode != BLANK, RejectionCode.PRODUCT_REQUIRED);
     require(billingAccount.regimeCode != BLANK, RejectionCode.REGIME_REQUIRED);
