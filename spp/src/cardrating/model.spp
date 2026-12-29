@@ -43,13 +43,9 @@ atomic check requireNewCreditRating(CustomerCreditRating) {
 
 atomic calculate prepareCreditRating(CreditRatingInput, CustomerCreditRating) {
     customerCreditRating = creditRatingInput;
-    if (customerCreditRating.daysPastDue == 0) {
-        customerCreditRating.band = CreditBand.CURRENT;
-    } else if (customerCreditRating.daysPastDue >= customerCreditRating.delinquentAtDays) {
-        customerCreditRating.band = CreditBand.DELINQUENT;
-    } else {
-        customerCreditRating.band = CreditBand.WATCH;
-    }
+    customerCreditRating.band = customerCreditRating.daysPastDue == 0 ? CreditBand.CURRENT
+        : customerCreditRating.daysPastDue >= customerCreditRating.delinquentAtDays
+            ? CreditBand.DELINQUENT : CreditBand.WATCH;
 }
 
 Scenario assessCustomerCredit(CreditRatingInput, PartyReference, CustomerCreditRating) {
