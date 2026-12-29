@@ -472,11 +472,8 @@ atomic calculate stampLimits(RegulatoryLimits, BookOpening) {
     regulatoryLimits.effectiveFrom = bookOpening.openedOn;
 }
 
-atomic calculate stampInterestIncome(InterestIncome, BookOpening) {
+atomic calculate stampIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
     interestIncome.openedOn = bookOpening.openedOn;
-}
-
-atomic calculate stampFeeIncome(FeeIncome, BookOpening) {
     feeIncome.openedOn = bookOpening.openedOn;
 }
 
@@ -543,7 +540,16 @@ atomic check checkDayNew(DayCapture, BillingAccount, DailyCapture) {
     require(dailyCapture.asOf == nextDay, RejectionCode.CAPTURE_DAY_MISSING);
 }
 
-atomic calculate stampCapture(DayCapture, BillingAccount, DailyCapture) {
+atomic calculate captureBalances(BillingAccount, CardBalance, DailyCapture, DayCapture) {
+    billingAccount.sumBilledPurchase += cardBalance.billedPurchase;
+    billingAccount.sumCyclePurchase += cardBalance.cyclePurchase;
+    billingAccount.sumBilledCash += cardBalance.billedCash;
+    billingAccount.sumCycleCash += cardBalance.cycleCash;
+    billingAccount.sumBilledTransfer += cardBalance.billedTransfer;
+    billingAccount.sumCycleTransfer += cardBalance.cycleTransfer;
+    billingAccount.sumBilledPromo += cardBalance.billedPromo;
+    billingAccount.sumCyclePromo += cardBalance.cyclePromo;
+    billingAccount.days += 1;
     dayCapture.accountId = billingAccount.accountId;
     dayCapture.asOf = dailyCapture.asOf;
 }
@@ -567,18 +573,6 @@ atomic calculate capturePenalty(BillingAccount, CardBalance, DailyCapture, Activ
         billingAccount.penaltyBilledPromo += cardBalance.billedPromo;
         billingAccount.penaltyCyclePromo += cardBalance.cyclePromo;
     }
-}
-
-atomic calculate captureBalances(BillingAccount, CardBalance, DailyCapture) {
-    billingAccount.sumBilledPurchase = billingAccount.sumBilledPurchase + cardBalance.billedPurchase;
-    billingAccount.sumCyclePurchase = billingAccount.sumCyclePurchase + cardBalance.cyclePurchase;
-    billingAccount.sumBilledCash = billingAccount.sumBilledCash + cardBalance.billedCash;
-    billingAccount.sumCycleCash = billingAccount.sumCycleCash + cardBalance.cycleCash;
-    billingAccount.sumBilledTransfer = billingAccount.sumBilledTransfer + cardBalance.billedTransfer;
-    billingAccount.sumCycleTransfer = billingAccount.sumCycleTransfer + cardBalance.cycleTransfer;
-    billingAccount.sumBilledPromo = billingAccount.sumBilledPromo + cardBalance.billedPromo;
-    billingAccount.sumCyclePromo = billingAccount.sumCyclePromo + cardBalance.cyclePromo;
-    billingAccount.days += 1;
 }
 
 atomic check checkCycleEnded(BillingAccount, CycleClose) {
@@ -675,12 +669,9 @@ atomic calculate computeMinimumPayment(CardBalance, BillingTerms, Statement, Min
         + cardBalance.cyclePromo + cardBalance.billedPromo;
     long charges = cardBalance.interest + cardBalance.fees + statement.interestTotal;
     minimumPayment.newBalance = principal + charges + cardBalance.creditBalance;
-    decimal(18,0,HALF_UP) wanted;
-    if (billingTerms.minPaymentPlusCharges) {
-        wanted = principal * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR + charges;
-    } else {
-        wanted = minimumPayment.newBalance * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR;
-    }
+    decimal(18,0,HALF_UP) wanted = billingTerms.minPaymentPlusCharges
+        ? principal * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR + charges
+        : minimumPayment.newBalance * billingTerms.minPaymentPctBp / BASIS_POINT_DIVISOR;
     minimumPayment.minimumDue = max(min(max(wanted, billingTerms.minPaymentFloor), minimumPayment.newBalance), 0);
 }
 
@@ -866,12 +857,9 @@ atomic check checkFirstYearDates(BillingAccount, FeeRequest) {
 
 // The first year after account opening: from the opening date up to, not including, its first anniversary.
 atomic calculate markFirstYear(BillingAccount, FeeRequest) {
-    feeRequest.firstYear = false;
-    if (billingAccount.openedOn != null && feeRequest.assessedOn != null) {
-        if (feeRequest.assessedOn >= billingAccount.openedOn && feeRequest.assessedOn < billingAccount.openedOn + 1 year) {
-            feeRequest.firstYear = true;
-        }
-    }
+    feeRequest.firstYear = billingAccount.openedOn != null && feeRequest.assessedOn != null
+        && feeRequest.assessedOn >= billingAccount.openedOn
+        && feeRequest.assessedOn < billingAccount.openedOn + 1 year;
 }
 
 // Fees from the product terms. The annual fee and the balance transfer fee are fees the consumer must pay as a
@@ -1034,8 +1022,7 @@ Scenario configureBillingTerms(BillingTerms, RegulatoryLimits, BookOpening) {
 }
 
 Scenario openIncomeBooks(InterestIncome, FeeIncome, BookOpening) {
-    stampInterestIncome;
-    stampFeeIncome;
+    stampIncomeBooks;
     transaction {
         insertInterestIncome;
         insertFeeIncome;
@@ -1072,7 +1059,6 @@ Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCaptu
     readActivePenalty;
     capturePenalty;
     captureBalances;
-    stampCapture;
     transaction {
         insertDayCapture;
         updateBillingAccount;
