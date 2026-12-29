@@ -28,7 +28,7 @@ Enum RejectReason {
 
 Enum RejectionCode {
     TXN_ID_REQUIRED,
-    POSTING_DAY_CAPTURED,
+    POSTING_DAY_CLOSED,
     AMOUNT_NOT_POSITIVE,
     TRANSACTION_EXISTS,
     TRANSACTION_NOT_POSTED,
@@ -293,9 +293,9 @@ atomic check checkPostingInput(CardTransaction) {
 // Billing daily captures are final. Validate before consuming the transaction ID.
 atomic check checkPostingWindow(CardTransaction, BillingAccount) {
     Date first = billingAccount.lastStatementOn != null ? billingAccount.lastStatementOn + 1 day : billingAccount.openedOn;
-    if (first != null && cardTransaction.postedOn >= first) {
+    if (first != null) {
         Date nextDay = first + billingAccount.days days;
-        require(cardTransaction.postedOn >= nextDay, RejectionCode.POSTING_DAY_CAPTURED);
+        require(cardTransaction.postedOn >= nextDay, RejectionCode.POSTING_DAY_CLOSED);
     }
 }
 
@@ -766,9 +766,6 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
         findPostingFunding;
         identify(postingFunding);
     }
-    if (billingAccount) {
-        checkPostingWindow;
-    }
     planPosting;
     stampPosting;
     prepareFeeInput;
@@ -813,6 +810,9 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
                 findFeeBook by feeIncome;
                 checkPostingFeeBook;
             }
+        }
+        if (billingAccount) {
+            checkPostingWindow;
         }
     }
     transaction {

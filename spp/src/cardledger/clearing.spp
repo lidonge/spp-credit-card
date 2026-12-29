@@ -275,9 +275,6 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                 recordCreditSurplus;
             }
         } else {
-            if (billingAccount) {
-                checkPostingWindow;
-            }
             planPosting;
             checkClearingPosting;
             stampPosting;
@@ -323,6 +320,9 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                 findFeeBook by feeIncome;
                 checkPostingFeeBook;
             }
+        }
+        if (billingAccount) {
+            checkPostingWindow;
         }
     }
     transaction {
