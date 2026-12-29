@@ -1397,3 +1397,18 @@ test "A fully captured cycle cannot close on an earlier date" scenario closeCycl
     expect rejected CAPTURE_OUTSIDE_CYCLE;
     expect BillingAccount "A1".cycleNo == 1;
 }
+
+test "An opening date is required before the first cycle can start" scenario openBillingAccount {
+    use books;
+    request {
+        billingAccount = { regimeCode = "US"; accountId = "A1"; productCode = "GOLD" };
+        billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected;
+    request {
+        billingAccount = { regimeCode = "US"; accountId = "A1"; productCode = "GOLD" };
+        billingTerms = { productCode = "GOLD" }; bookOpening = { openedOn = "2026-12-01" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".openedOn == "2026-12-01";
+}
