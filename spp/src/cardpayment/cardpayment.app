@@ -51,6 +51,7 @@ tables entities {
 
 scope {
     local(in requestContext, out responseContext) {
+        query externalOrder using mybatis "mappers/cardautopay.xml#externalOrder" readExternalOrder;
         query priorStatement using mybatis "mappers/cardbilling.xml#prior" readPriorStatement;
         repository payments where (accountId == replayBalance.accountId and returned == replayBalance.returned
             and receiptSequence > replayBalance.paymentWatermark) using records findReplayPayments;

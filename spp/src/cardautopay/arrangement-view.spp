@@ -10,3 +10,17 @@ readonly Scenario viewAutopayArrangement(AutopaySelection, AutopayInstruction) {
     readAutopayArrangement;
     identify(autopayInstruction);
 }
+
+// BIAN Payment Order Initiation, RetrieveConfirmation. The account and payment ID
+// identify the order independently of the current standing instruction.
+Contract PaymentSelection {
+    String accountId;
+    String paymentId;
+}
+
+atomic query readAutopayPayment(PaymentSelection, AutopayPayment);
+
+readonly Scenario viewAutopayPayment(PaymentSelection, AutopayPayment) {
+    readAutopayPayment;
+    identify(autopayPayment);
+}

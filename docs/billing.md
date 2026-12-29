@@ -16,7 +16,7 @@ Act, both public domain; no other source.
 | `captureDailyBalance` | Daily batch: adds the end-of-day bucket balances into the cycle sums; one insert-only `DayCapture` per account and day makes it idempotent | 1026.7(b)(5) |
 | `closeCycle` | Interest per bucket, bucket roll, statement, minimum payment, next cycle | 1026.7(b), 1026.54 |
 | `settleDueDate` | At the due date: statement paid in full (grace restored for the next cycle), minimum met or late fee | 1026.5(b)(2)(ii), 1026.52(b) |
-| `configureNonReceivingDay` | Adds a day the issuer does not receive payments (holiday, closure) to a regime's calendar; with the weekend term it moves the last timely day of a due date, see [D6](departures.md) | 1026.10(d) |
+| `configureNonReceivingDay` | Adds a day the issuer does not receive payments (holiday, closure) to a regime's calendar; with the weekend term it moves the last timely day of a due date, see [D7](departures.md) | 1026.10(d) |
 | `assessFee` | Returned-payment and over-limit fees | 1026.52(b), 1026.56 |
 
 ## Due date
@@ -53,9 +53,9 @@ compounded (they are not in the interest-bearing buckets).
 * A positive total below `minInterest` is raised to it; the difference is shown
   as `interestTopUp`.
 
-`graceRestored` is set by `settleDueDate`: owed = billed buckets + interest +
-fees, less fees charged since the statement; paid in full when owed is 0. A new
-account starts with grace.
+`settleDueDate` restores grace when timely receipts and the statement's direct
+credit cover the full statement balance. A new account starts with grace. See
+[Minimum payment](#minimum-payment).
 
 ## Statement facts (`Statement`, data, no layout)
 
@@ -67,7 +67,11 @@ year to date (restart when the feed says the statement opens a new calendar year
 Activity totals (purchases, cash, transfers, payments) come from the caller, who
 reads them from the ledger and the payment allocation; `closeCycle` rejects a close
 where `previous + charges + fees + interest - payments` differs from the balances
-(`ACTIVITY_MISMATCH`). The statement includes postings through its balance snapshot.
+(`ACTIVITY_MISMATCH`). It also checks each gross debit segment against posted
+transactions for this account and cycle, even when principal is fully repaid.
+A debit outside the capture window returns `ACTIVITY_OUTSIDE_CYCLE`.
+See [statement reconciliation](statement-continuity.md#before-statement-close).
+The statement includes postings through its balance snapshot.
 Postings after that snapshot remain in the open-cycle buckets for the next statement.
 Minimum payment warning (1026.7(b)(12)): `closeCycle` stores on the statement the Appendix M1 style figures (months and total cost
 with minimum payments only, the 36-month payment, its total cost and the savings), or a never-pays-off flag when the minimum does not

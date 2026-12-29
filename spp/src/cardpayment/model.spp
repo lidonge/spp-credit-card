@@ -19,6 +19,7 @@ Enum RejectionCode {
     ACCOUNT_REQUIRED,
     AMOUNT_NOT_POSITIVE,
     PAYMENT_EXISTS,
+    AUTOPAY_MISMATCH,
     PAYMENT_ALREADY_RETURNED,
     ACCOUNT_EXISTS,
     CLEARING_EXISTS,
@@ -220,6 +221,27 @@ Contract RefundRequest {
 
 Contract RefundPlan {
     long refund;
+}
+
+// Autopay payments and receipts (spp/README) and the card journey. Check the
+// payment ID against its order before allocating any external collection.
+Enum OrderStatus { PLANNED, CONFIRMED, RETURNED, RESTORED }
+
+Role ExternalOrder {
+    String paymentId;
+    String accountId;
+    String statementId;
+    long amount;
+    OrderStatus status;
+}
+
+atomic query readExternalOrder(Payment, ExternalOrder);
+
+atomic check checkExternalOrder(Payment, ExternalOrder, PriorStatement) {
+    require(externalOrder && externalOrder.accountId == payment.accountId
+        && externalOrder.statementId == priorStatement.statementId && externalOrder.amount == payment.amount
+        && (externalOrder.status == OrderStatus.PLANNED || externalOrder.status == OrderStatus.CONFIRMED),
+        RejectionCode.AUTOPAY_MISMATCH);
 }
 
 atomic check checkPaymentInput(Payment) {
@@ -570,7 +592,7 @@ Scenario openPaymentAccount(PaymentAccount, Opening) {
     }
 }
 
-Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove, PriorCycle, PriorStatement) {
+Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, CardBalance, CardLine, BillingAccount, BillingTerms, CardAgreement, PaymentMove, PriorCycle, PriorStatement, ExternalOrder) {
     findPayment;
     checkPaymentAbsent;
     findPaymentClearing;
@@ -596,6 +618,10 @@ Scenario applyPayment(Payment, PaymentRequest, PaymentClearing, PaymentAccount, 
         checkSomethingOwed;
     }
     checkPaymentInput;
+    if (payment.channel == "AUTOPAY" || (payment.paymentId.length >= 5 && payment.paymentId<:5> == "AUTO-")) {
+        readExternalOrder;
+        checkExternalOrder;
+    }
     checkReceipt;
     creditReceipt;
     allocatePayment;

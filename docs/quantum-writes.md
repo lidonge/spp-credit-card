@@ -171,13 +171,13 @@ not set yet because of gap G4.
 | carddelinquency.chargeOff | 7 | 7 | 1 |
 | carddelinquency.recoverAfterChargeOff | 3 | 4 | 0 |
 | cardsecured.assessOverdraftInterest | 4 | 4 | 0 |
-| cardbilling.closeCycle | 9 | 12 | 3 |
+| cardbilling.closeCycle | 9 | 13 | 3 |
 | cardbilling.assessFee | 11 | 12 | 6 |
 | cardbilling.settleDueDate | 10 | 11 | 4 |
 | cardbilling.waiveFee | 5 | 6 | 0 |
 | cardgl.bookCardEvent | 5 | 5 | 1 |
 | cardgl.reverseCardEvent | 6 | 5 | 0 |
-| cardpayment.applyPayment | 9 | 10 | 3 |
+| cardpayment.applyPayment | 9 | 11 | 3 |
 | cardpayment.reversePayment | 7 | 8 | 0 |
 | cardpayment.refundCreditBalance | 3 | 3 | 0 |
 | cardclearing.settleWithNetwork | 4 | 4 | 1 |
@@ -197,12 +197,12 @@ not set yet because of gap G4.
 | carddispute.closeNetworkCase | 6 | 7 | 0 |
 | cardbilling.openBillingAccount | 0 | 5 | 4 |
 | cardautopay.planAutopay | - | 7 | 0 |
-| **Total** | 240 | 265 | 62 |
+| **Total** | 240 | 267 | 62 |
 
 | Entity or query | Cacheable | Scenarios |
 | --- | --- | --- |
 | AutopayInstruction | no (current arrangement) | 1 — planAutopay |
-| AutopayPayment | no (duplicate check, external only) | 1 — planAutopay |
+| AutopayPayment | no (check for a previous order even after a funding change) | 1 — planAutopay |
 | BillingAccount | no (quantum position) | 11 — planAutopay, applyPayment, assessFee, closeCycle, ingestPresentment, openBillingAccount, postTransaction, reversePayment, reverseTransaction, settleDueDate, waiveFee |
 | BillingTerms | yes (blocked by G4) | 7 — applyPayment, assessFee, closeCycle, ingestPresentment, openBillingAccount, postTransaction, settleDueDate |
 | Card | yes (blocked by G4) | 4 — authorize, ingestPresentment, postTransaction, recoverStandInHold |
@@ -274,6 +274,8 @@ not set yet because of gap G4.
 | readDisputeState | no (current journal query) | 1 — resolveDispute |
 | readLotHistories | no (current journal query) | 1 — reversePoints |
 | readPostingHold | no (current journal query) | 3 — ingestPresentment, postTransaction, reverseTransaction |
+| readCycleDebits | no (current posted debits by account and cycle) | 1 — closeCycle |
+| readExternalOrder | no (current order and receipt status) | 1 — applyPayment |
 | readPriorStatement | no (current statement) | 4 — applyPayment, closeCycle, planAutopay, reversePayment |
 | summarizeFees | no (current journal query) | 4 — assessFee, closeCycle, settleDueDate, waiveFee |
 | summarizeRecoveries | no (current journal query) | 1 — recoverAfterChargeOff |

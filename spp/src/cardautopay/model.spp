@@ -58,6 +58,7 @@ Entity AutopayPayment {
     String statementId;
     long amount;
     PaymentStatus status;
+    business("Immediately preceding returned order when this collection was planned") String precedingReturnId;
 }
 
 Contract AutopayChange {
@@ -101,6 +102,11 @@ atomic check checkCancel(AutopayInstruction, AutopayChange) {
     require(autopayChange.effectiveOn >= autopayInstruction.setUpOn, RejectionCode.CANCEL_BEFORE_SETUP);
 }
 
+// Autopay payments and receipts (spp/README). The mandate pays only its own statement.
+atomic check checkMandateAccount(AutopayInstruction, BillingAccount) {
+    require(autopayInstruction.accountId == billingAccount.accountId, RejectionCode.PAYMENT_ACCOUNT_MISMATCH);
+}
+
 atomic check checkRunnable(AutopayInstruction, PriorStatement, CardStatement) {
     require(autopayInstruction.status == AutopayStatus.ACTIVE, RejectionCode.AUTOPAY_NOT_ACTIVE);
     require(autopayInstruction.lastRunStatement != priorStatement.statementId && cardStatement.directPaid == 0,
@@ -123,11 +129,16 @@ atomic calculate planRun(AutopayInstruction, PriorStatement, PaymentAccount, Deb
             : min(autopayInstruction.fixedAmount, balance);
     }
     autopayRun.statementId = priorStatement.statementId;
+    // Look up the one external order even if the funding arrangement has since changed.
+    autopayRun.paymentId = "AUTO-" + priorStatement.statementId;
     if (autopayRun.sameBank) {
         autopayRun.amount = min(autopayRun.amount, debitAccount.available);
+    }
+}
+
+atomic calculate finishRun(AutopayRun) {
+    if (autopayRun.sameBank) {
         autopayRun.paymentId = BLANK;
-    } else {
-        autopayRun.paymentId = "AUTO-" + priorStatement.statementId;
     }
 }
 
@@ -147,6 +158,9 @@ atomic calculate openPayment(AutopayInstruction, AutopayRun, AutopayPayment) {
     autopayPayment = autopayRun;
     autopayPayment.accountId = autopayInstruction.accountId;
     autopayPayment.status = PaymentStatus.PLANNED;
+    // Receipt policy (spp/README). Remember the preceding return before a provisional
+    // confirmation clears the live streak. Later receipts on older orders stay local.
+    autopayPayment.precedingReturnId = autopayInstruction.failures > 0 ? "AUTO-" + autopayInstruction.lastRunStatement : BLANK;
     autopayInstruction.lastRunStatement = autopayRun.statementId;
 }
 
@@ -179,7 +193,9 @@ atomic calculate recordReceipt(AutopayPayment, AutopayOutcome) {
 }
 
 atomic calculate countOutcome(AutopayInstruction, AutopayPayment) {
-    autopayInstruction.failures = autopayPayment.status == PaymentStatus.RETURNED ? autopayInstruction.failures + 1 : 0;
+    // Two distinct returned orders suspend the instruction, including a returned confirmation.
+    int priorFailures = autopayPayment.precedingReturnId != BLANK ? 1 : autopayInstruction.failures;
+    autopayInstruction.failures = autopayPayment.status == PaymentStatus.RETURNED ? priorFailures + 1 : 0;
     autopayInstruction.status = autopayInstruction.failures >= MAX_FAILURES ? AutopayStatus.SUSPENDED : AutopayStatus.ACTIVE;
 }
 
@@ -208,6 +224,7 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
     identify(autopayInstruction);
     findBillingAccount;
     identify(billingAccount);
+    checkMandateAccount;
     selectPriorCycle;
     readPriorStatement;
     findCardStatement by priorStatement;
@@ -216,6 +233,9 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
     findPaymentAccount by billingAccount;
     findDebitAccount by autopayInstruction;
     planRun;
+    findAutopayPayment by autopayRun;
+    checkUnplanned;
+    finishRun;
     checkSomethingDue;
     if (autopayRun.sameBank) {
         transaction {
@@ -225,8 +245,6 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
             };
         }
     } else {
-        findAutopayPayment by autopayRun;
-        checkUnplanned;
         openPayment;
         transaction {
             insertAutopayPayment;

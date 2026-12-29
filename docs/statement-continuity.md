@@ -50,6 +50,15 @@ cycle is open. A receipt is channel evidence. Only applyPayment and reversePayme
 move external funds, with their existing duplicate guards. RESTORE resolves
 a receipt and does not initiate a second collection.
 
+The [external funding policy](../spp/README.md#autopay-payments-and-receipts)
+allows one order per statement. Preview and execution check the same order
+key even after a mandate change. For each new order that follows a return,
+the issuer keeps the preceding return ID in the existing order record.
+This preserves the evidence for two consecutive returns if a channel first
+confirms the second payment and then returns it. Only the latest order changes
+the mandate's failure count. The ID records the relationship at order time
+so a late update on an older order cannot rewrite that decision.
+
 ## Open product questions
 
 There is no historical balance reconstruction after the live books advance.

@@ -6,4 +6,13 @@
     from AUTOPAY
     where accountId = #{autopaySelection.accountId}
   </select>
+  <select id="payment" resultType="result">
+    select paymentId, accountId, statementId, amount, status, precedingReturnId
+    from AUTOPAY_PAYMENT
+    where paymentId = #{paymentSelection.paymentId} and accountId = #{paymentSelection.accountId}
+  </select>
+  <select id="externalOrder" resultType="result">
+    select paymentId, accountId, statementId, amount, status
+    from AUTOPAY_PAYMENT where paymentId = #{payment.paymentId}
+  </select>
 </mapper>

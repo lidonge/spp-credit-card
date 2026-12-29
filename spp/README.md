@@ -150,6 +150,17 @@ second run. The plan returns a blank `paymentId` and finishes without an order o
 credits. Fixed mode caps the requested amount at the remaining balance. The
 `autopayRun.paymentId` is `AUTO-` followed by the statement ID. Use it as `payment.paymentId`
 when posting with `cardpayment.applyPayment` and reversing with `cardpayment.reversePayment`.
+The issuer uses the `AUTO-` prefix for these orders. The `AUTOPAY` channel or an ID
+with that prefix triggers the order check. The mandate and billing account must agree. An existing order also prevents another
+collection if the customer replaces the mandate with a local account. The issuer
+checks the planned card account, statement, amount and open or confirmed status
+before posting. A stale order cannot be allocated to the next statement.
+
+`viewAutopayPayment` takes `paymentSelection.accountId` and `paymentSelection.paymentId`.
+It returns the external order with its latest receipt status even after cancellation.
+The same rejection covers unknown IDs and orders belonging to other accounts.
+This is the issuer scenario for [BIAN confirmation retrieval](../docs/statement-continuity.md#external-collection-and-enquiry).
+The sandbox HTTP route remains unavailable.
 
 Send the account and the planned ID to `recordAutopayOutcome`. For example, to report a return:
 
@@ -165,4 +176,9 @@ Send the account and the planned ID to `recordAutopayOutcome`. For example, to r
 return. Restoration requires the explicit action so a replayed confirmation cannot undo a return.
 Repeated receipts have no effect. A late receipt updates its payment only. For the latest planned
 statement, a confirmation or restoration clears the failure count and two consecutive distinct
-returns suspend the instruction. The cross-domain example is in `tests/cardjourney.spptest`.
+returns suspend the instruction. A confirmation that is subsequently returned
+counts as a return. The new order records the preceding return ID at planning
+time so that a provisional confirmation cannot erase that link. An upgrade
+needs a nullable `precedingReturnId` string on `AUTOPAY_PAYMENT`. Review in-flight
+orders for preceding returns before switching. Receipt restoration changes the
+order status without moving money. The cross-domain example is in `tests/cardjourney.spptest`.

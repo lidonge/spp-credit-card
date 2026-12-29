@@ -12,23 +12,26 @@ atomic check checkPreviewStatement(PriorStatement, AutopayPreview) {
     require(priorStatement.statementId == autopayPreview.statementId, AutopayPreviewRejection.STATEMENT_NOT_LATEST);
 }
 
-atomic calculate flagAlreadyRun(AutopayInstruction, PriorStatement, CardStatement, AutopayPreview) {
-    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == priorStatement.statementId || cardStatement.directPaid > 0;
+atomic calculate flagAlreadyRun(AutopayInstruction, PriorStatement, CardStatement, AutopayPreview, AutopayPayment) {
+    autopayPreview.alreadyRun = autopayInstruction.lastRunStatement == priorStatement.statementId || cardStatement.directPaid > 0 || autopayPayment;
 }
 
 readonly Scenario previewAutopayRun(AutopayInstruction, BillingAccount, PaymentAccount, AutopayPreview, AutopayRun,
-        PriorCycle, PriorStatement, DebitAccount, CardStatement) {
+        PriorCycle, PriorStatement, DebitAccount, CardStatement, AutopayPayment) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
     identify(billingAccount);
+    checkMandateAccount;
     selectPriorCycle;
     readPriorStatement;
     checkPreviewStatement;
     findCardStatement by priorStatement;
     identify(cardStatement);
-    flagAlreadyRun;
     findPaymentAccount by billingAccount;
     findDebitAccount by autopayInstruction;
     planRun;
+    findAutopayPayment by autopayRun;
+    flagAlreadyRun;
+    finishRun;
 }
