@@ -28,6 +28,7 @@ Enum RejectReason {
 
 Enum RejectionCode {
     TXN_ID_REQUIRED,
+    POSTING_DAY_CAPTURED,
     AMOUNT_NOT_POSITIVE,
     TRANSACTION_EXISTS,
     TRANSACTION_NOT_POSTED,
@@ -109,6 +110,7 @@ Reference BillingAccount from cardbilling.BillingAccount {
     String regimeCode;
     int cycleNo;
     Date lastStatementOn;
+    int days;
     Date openedOn;
     long initialLimit;
 }
@@ -286,6 +288,15 @@ atomic query readPostingHold(HoldLookup, PendingAuthorization);
 atomic check checkPostingInput(CardTransaction) {
     require(cardTransaction.txnId != BLANK, RejectionCode.TXN_ID_REQUIRED);
     require(cardTransaction.amount > 0, RejectionCode.AMOUNT_NOT_POSITIVE);
+}
+
+// Billing daily captures are final. Validate before consuming the transaction ID.
+atomic check checkPostingWindow(CardTransaction, BillingAccount) {
+    Date first = billingAccount.lastStatementOn != null ? billingAccount.lastStatementOn + 1 day : billingAccount.openedOn;
+    if (first != null && cardTransaction.postedOn >= first) {
+        Date nextDay = first + billingAccount.days days;
+        require(cardTransaction.postedOn >= nextDay, RejectionCode.POSTING_DAY_CAPTURED);
+    }
 }
 
 atomic check checkTransactionAbsent(CardTransaction) {
@@ -754,6 +765,9 @@ Scenario postTransaction(CardTransaction, Card, CardAccount, CardLine, CardBalan
     if (postingPlan.funded) {
         findPostingFunding;
         identify(postingFunding);
+    }
+    if (billingAccount) {
+        checkPostingWindow;
     }
     planPosting;
     stampPosting;

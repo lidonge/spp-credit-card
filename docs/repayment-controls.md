@@ -45,3 +45,11 @@ billing counts the direct payment once.
 limit fees for a single event. Persist the assessed cycle with the existing
 grace decision on the billing account. Reject a repeat before numbering a
 charge or incrementing the consecutive full-payment count.
+
+## Posting cutoff
+
+[Daily captures](billing.md#daily-captures) are final for the captured day.
+Use the open cycle start plus its captured day count for the first available
+posting date. Reject stale debit dates before consuming a transaction ID,
+including matched and forced debit presentments. The caller can resubmit
+with the correct open posting date.

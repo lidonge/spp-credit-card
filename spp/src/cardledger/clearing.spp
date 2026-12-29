@@ -275,6 +275,9 @@ Scenario ingestPresentment(ClearingRecord, ClearingRecord[], ReversalOf, Card, P
                 recordCreditSurplus;
             }
         } else {
+            if (billingAccount) {
+                checkPostingWindow;
+            }
             planPosting;
             checkClearingPosting;
             stampPosting;
