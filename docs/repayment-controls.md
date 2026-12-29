@@ -32,3 +32,8 @@ uses the amount of each surviving receipt for that statement. The historical
 minimum portion determines bucket allocation at receipt. A later return can
 remove the payment that had filled the minimum. Count only timely amounts for
 cure and all surviving amounts for current arrears.
+
+For [12 CFR 1026.53(a)](https://www.law.cornell.edu/cfr/text/12/1026.53),
+subtract the statement's direct payment from the minimum still due before
+allocating the next channel receipt. Keep the channel tally separate so that
+billing counts the direct payment once.

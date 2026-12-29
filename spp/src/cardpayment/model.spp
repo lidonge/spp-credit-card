@@ -299,7 +299,8 @@ atomic calculate creditReceipt(Payment, PaymentRequest, BillingAccount, PaymentC
     }
     payment.statementId = priorStatement.statementId;
     payment.clearingId = paymentClearing.clearingId;
-    payment.creditedAfterDue = priorStatement.timelyOn != null && payment.creditedOn > priorStatement.timelyOn;
+    Date timely = priorStatement.timelyOn != null ? priorStatement.timelyOn : priorStatement.dueOn;
+    payment.creditedAfterDue = timely != null && payment.creditedOn > timely;
     payment.cycleNo = billingAccount.cycleNo;
 }
 
@@ -327,7 +328,7 @@ atomic calculate allocatePayment(Payment, PaymentAccount, BillingTerms, CardBala
         paymentAccount.paidOnStatement = 0;
         paymentAccount.paidAfterDue = 0;
     }
-    long minPart = min(payment.amount, max(priorStatement.minimumDue - paymentAccount.paidOnStatement, 0));
+    long minPart = min(payment.amount, max(priorStatement.minimumDue - priorStatement.directPaid - paymentAccount.paidOnStatement, 0));
     paymentAccount.paidOnStatement = paymentAccount.paidOnStatement + payment.amount;
     if (payment.creditedAfterDue) {
         paymentAccount.paidAfterDue = paymentAccount.paidAfterDue + payment.amount;
@@ -711,16 +712,6 @@ atomic calculate selectPriorCycle(BillingAccount, PriorCycle) {
     priorCycle = billingAccount;
 }
 
-Role PriorStatement {
-    business("Identifier of the last statement") String statementId;
-    long newBalance;
-    long minimumDue;
-    Date timelyOn;
-    long ytdInterest;
-    boolean graceApplied;
-    boolean cashGraceApplied;
-    boolean transferGraceApplied;
-    boolean promoGraceApplied;
-}
+Role PriorStatement;
 
 atomic query readPriorStatement(PriorCycle, PriorStatement);
