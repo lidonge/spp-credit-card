@@ -331,3 +331,38 @@ test "A whole balance request cannot collect a local payoff again" scenario ageA
     expect CardBalance "A1".creditBalance == 0;
     expect PaymentClearing "MAIN".position == 0;
 }
+
+test "Returning the first receipt leaves the second timely minimum effective for cure" scenario ageAccount {
+    use payableStatement;
+    given DelinquencyState "A1" { accountId = "A1"; penaltyStatus = ACTIVE; lastCountedCycle = 4; onTimeCount = 5 };
+    request cardpayment.applyPayment {
+        payment = { paymentId = "FIRST"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-01"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "SECOND"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-01"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "SECOND".minimumApplied == 0;
+    request cardpayment.reversePayment { payment = { paymentId = "FIRST" }; returnRequest = { returnedOn = "2027-06-02" } }
+    expect accepted;
+    expect PaymentAccount "A1".paidOnStatement == 2500;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-02" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == true;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-02" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 0;
+    expect reply.delinquencyState.dpd == 0;
+    expect reply.ageingInput.lastDuePaidOnTime == true;
+    expect reply.ageingRun.penaltyCured == true;
+    request planDelinquencyContact { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-11" } }
+    expect accepted;
+    expect reply.contactRun.due == false;
+}
