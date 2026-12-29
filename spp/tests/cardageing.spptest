@@ -532,3 +532,18 @@ test "Only balances from the penalty effective date earn the increased rate" sce
     expect Statement "S6".interestPurchase == 7160;
     expect Statement "S6".newBalance == 372160;
 }
+
+test "A returned order remains enforceable after mandate cancellation" scenario ageAccount {
+    use externalCollection;
+    request cardautopay.cancelAutopay { autopayInstruction = { accountId = "A1" }; autopayChange = { effectiveOn = "2027-06-01" } }
+    expect accepted;
+    request cardautopay.recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S5"; action = RETURN } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S5".status == RETURNED;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AUTO-S5"; accountId = "A1"; amount = 2000; receivedOn = "2027-06-02"; channel = "AUTOPAY" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect rejected AUTOPAY_MISMATCH;
+    expect PaymentClearing "MAIN".position == 500;
+}
