@@ -20,6 +20,7 @@ Enum RejectionCode {
     CAPTURE_DAY_MISSING,
     CAPTURE_OUTSIDE_CYCLE,
     ACTIVITY_MISMATCH,
+    ACTIVITY_OUTSIDE_CYCLE,
     STATEMENT_EXISTS,
     STATEMENT_MISMATCH,
     DUE_DATE_NOT_REACHED,
@@ -621,6 +622,32 @@ atomic calculate computeMinimumPayment(CardBalance, BillingTerms, Statement, Min
     minimumPayment.minimumDue = max(min(max(wanted, billingTerms.minPaymentFloor), minimumPayment.newBalance), 0);
 }
 
+// Statement continuity, Before statement close (12 CFR 1026.7(b)(2), (3), (10)).
+// A payment can clear a bucket before close without removing the original charge.
+Role PostedDebit {
+    String txnId;
+    String segment;
+    Date postedOn;
+    long amount;
+}
+
+atomic query readCycleDebits(BillingAccount, PostedDebit[]);
+
+atomic check checkCycleDebits(BillingAccount, CycleClose, CardBalance, PostedDebit[]) {
+    Date first = billingAccount.lastStatementOn != null ? billingAccount.lastStatementOn + 1 day : billingAccount.openedOn;
+    for (PostedDebit debit : postedDebits) {
+        require(debit.postedOn != null && debit.postedOn >= first && debit.postedOn <= cycleClose.statementOn,
+            RejectionCode.ACTIVITY_OUTSIDE_CYCLE);
+    }
+    // A balance-only opening has no itemised postings. Reconcile its four opening positions.
+    long purchases = postedDebits.length == 0 ? cardBalance.cyclePurchase : postedDebits[segment == "PURCHASE"].amount.sum;
+    long cash = postedDebits.length == 0 ? cardBalance.cycleCash : postedDebits[segment == "CASH"].amount.sum;
+    long transfers = postedDebits.length == 0 ? cardBalance.cycleTransfer : postedDebits[segment == "BALANCE_TRANSFER"].amount.sum;
+    long promo = postedDebits.length == 0 ? cardBalance.cyclePromo : postedDebits[segment == "PROMOTIONAL"].amount.sum;
+    require(cycleClose.purchases == purchases && cycleClose.cashAdvances == cash
+        && cycleClose.balanceTransfers == transfers && cycleClose.promotionalCharges == promo, RejectionCode.ACTIVITY_MISMATCH);
+}
+
 // Statement balances reconcile: previous balance + new charges + interest + fees
 // - payments = new balance. A feed that does not reconcile stops the close.
 atomic check checkActivityReconciles(BillingAccount, CycleClose, Statement, MinimumPayment, FeeSummary, PriorStatement) {
@@ -1040,7 +1067,7 @@ Scenario captureDailyBalance(BillingAccount, CardBalance, DayCapture, DailyCaptu
 }
 
 Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, InterestIncome, Statement, CycleClose,
-        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[], FeeSummary, ChargeOffRecord, PriorCycle, PriorStatement) {
+        MinimumPayment, CardAgreement, DelinquencyState, CycleBuckets, DueCalendar, NonReceivingDay[], FeeSummary, ChargeOffRecord, PriorCycle, PriorStatement, PostedDebit[]) {
     findBillingAccount;
     identify(billingAccount);
     findCardBalance by billingAccount;
@@ -1061,6 +1088,8 @@ Scenario closeCycle(BillingAccount, CardBalance, CardLine, BillingTerms, Interes
     checkAccountTerms;
     checkCycleEnded;
     checkStatementAbsent;
+    readCycleDebits;
+    checkCycleDebits;
     selectPriorCycle;
     readPriorStatement;
     computeInterest;

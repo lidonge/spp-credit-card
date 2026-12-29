@@ -84,6 +84,14 @@
     ) entries
   </select>
 
+  <!-- Same debit population as cardledger.transactionPeriodTotals, selected by assigned cycle. -->
+  <select id="cycleDebits" resultType="result">
+    select txnId, segment, postedOn, amount
+    from CARD_TRANSACTION
+    where accountId = #{billingAccount.accountId} and cycleNo = #{billingAccount.cycleNo}
+      and kind = 'PURCHASE' and status = 'POSTED'
+  </select>
+
   <select id="ageingStatements" resultType="result">
     select statementId, cycleNo, coalesce(timelyOn, dueOn) as "DUEON", minimumDue
     from STATEMENT

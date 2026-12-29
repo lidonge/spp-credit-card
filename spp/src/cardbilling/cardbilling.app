@@ -69,6 +69,7 @@ tables entities {
 scope {
     local(in requestContext, out responseContext) {
         query priorStatement using mybatis "mappers/cardbilling.xml#prior" readPriorStatement;
+        query postedDebits using mybatis "mappers/cardbilling.xml#cycleDebits" readCycleDebits;
         query feeSummary using mybatis "mappers/cardbilling.xml#fees" summarizeFees;
         repository nonReceivingDays where (regimeCode == dueCalendar.regimeCode and day >= dueCalendar.fromOn) using records nonReceivingDaysIn;
         repository statements where (accountId == billingAccount.accountId) using records statementsOf;
