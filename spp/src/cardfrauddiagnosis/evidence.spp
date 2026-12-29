@@ -75,11 +75,8 @@ atomic check checkEscalationAbsent(TriageEscalation) {
 // The escalated review is due the next day, or on the original day when that is sooner (an urgent triage keeps its day).
 atomic calculate prepareEscalation(FraudTriage, TriageEscalationRequest, TriageEscalation) {
     triageEscalation = triageEscalationRequest;
-    if (triageEscalationRequest.escalatedOn + 1 day < fraudTriage.reviewDueOn) {
-        triageEscalation.reviewDueOn = triageEscalationRequest.escalatedOn + 1 day;
-    } else {
-        triageEscalation.reviewDueOn = fraudTriage.reviewDueOn;
-    }
+    Date nextDay = triageEscalationRequest.escalatedOn + 1 day;
+    triageEscalation.reviewDueOn = nextDay < fraudTriage.reviewDueOn ? nextDay : fraudTriage.reviewDueOn;
 }
 
 atomic check checkEvidenceRequestable(FraudAssessment, FraudFinding, EvidenceRequestOrder) {

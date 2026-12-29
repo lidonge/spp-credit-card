@@ -33,13 +33,10 @@ atomic check checkTriageAbsent(FraudTriage) {
 
 atomic calculate prepareTriage(FraudAssessment, FraudTriageRequest, FraudTriage) {
     fraudTriage = fraudTriageRequest;
-    if (fraudAssessment.signal == FraudSignal.REPORTED) {
-        fraudTriage.priority = FraudPriority.URGENT;
-        fraudTriage.reviewDueOn = fraudTriageRequest.triagedOn + 1 day;
-    } else {
-        fraudTriage.priority = FraudPriority.STANDARD;
-        fraudTriage.reviewDueOn = fraudTriageRequest.triagedOn + 3 days;
-    }
+    boolean urgent = fraudAssessment.signal == FraudSignal.REPORTED;
+    fraudTriage.priority = urgent ? FraudPriority.URGENT : FraudPriority.STANDARD;
+    int daysToReview = urgent ? 1 : 3;
+    fraudTriage.reviewDueOn = fraudTriageRequest.triagedOn + daysToReview days;
 }
 
 Scenario triageFraudSignal(FraudTriageRequest, FraudAssessment, FraudTriage) {
