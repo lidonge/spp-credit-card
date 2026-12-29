@@ -58,8 +58,7 @@ atomic query readTransactionAward(LotSelection, LotHistory);
 atomic query readTransactionRedemption(RewardTransactionSelection, RewardRedemption);
 
 atomic check checkTransactionKind(RewardTransactionSelection) {
-    require(rewardTransactionSelection.kind == RewardTransactionKind.AWARD
-        || rewardTransactionSelection.kind == RewardTransactionKind.REDEMPTION,
+    require(rewardTransactionSelection.kind in {RewardTransactionKind.AWARD, RewardTransactionKind.REDEMPTION},
         RejectionCode.REWARD_TRANSACTION_KIND_REQUIRED);
 }
 
