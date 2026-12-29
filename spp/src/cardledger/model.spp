@@ -350,13 +350,9 @@ atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, Pendi
             hold = pendingAuthorization.heldAmount;
             postingPlan.matched = true;
         }
-        if (cardTransaction.amount <= hold) {
-            postingPlan.fromHold = cardTransaction.amount;
-            postingPlan.releasedHold = hold - cardTransaction.amount;
-        } else {
-            postingPlan.fromHold = hold;
-            postingPlan.fromAvailable = cardTransaction.amount - hold;
-        }
+        postingPlan.fromHold = min(cardTransaction.amount, hold);
+        postingPlan.releasedHold = hold - postingPlan.fromHold;
+        postingPlan.fromAvailable = cardTransaction.amount - postingPlan.fromHold;
         if (!networkCleared && postingPlan.fromAvailable > 0 && postingPlan.fromAvailable > cardLine.available) {
             cardTransaction.reason = RejectReason.OVER_LIMIT;
         }
