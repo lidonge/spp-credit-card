@@ -457,13 +457,11 @@ atomic check checkReturnable(Payment, CardBalance) {
     require(-cardBalance.creditBalance >= payment.toCredit, RejectionCode.CREDIT_ALREADY_USED);
 }
 
+take Payment as PaymentReturn { mapsame; }
 atomic calculate applyReturn(Payment, PaymentAccount, ReturnRequest, ReturnOutcome, PaymentReturn, PriorStatement) {
     payment.returned = true;
     payment.returnedOn = returnRequest.returnedOn;
-    paymentReturn.paymentId = payment.paymentId;
-    paymentReturn.accountId = payment.accountId;
-    paymentReturn.amount = payment.amount;
-    paymentReturn.returnedOn = returnRequest.returnedOn;
+    paymentReturn = payment;
     returnOutcome.minimumDueBeforeReturn = priorStatement.minimumDue;
     if (paymentAccount.statementId == priorStatement.statementId
         && (payment.receiptSequence == 0 || payment.statementId == paymentAccount.statementId)) {

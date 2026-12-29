@@ -78,10 +78,9 @@ atomic check checkDeviceReviewDecision(DeviceReview, DeviceReviewDecision) {
         DeviceReviewRejection.REVIEW_DATE_INVALID);
 }
 
+take DeviceReviewDecision as DeviceReviewCompletion { mapsame; }
 atomic calculate applyDeviceReviewDecision(DeviceReviewCompletion, DeviceReviewDecision) {
-    deviceReviewCompletion.result = deviceReviewDecision.result;
-    deviceReviewCompletion.reviewReference = deviceReviewDecision.reviewReference;
-    deviceReviewCompletion.reviewedOn = deviceReviewDecision.reviewedOn;
+    deviceReviewCompletion = deviceReviewDecision;
 }
 
 atomic query readDeviceReview(DeviceCheckSelection, DeviceReview);

@@ -190,11 +190,9 @@ atomic check checkProgram(RewardProgram, ProgramChange) {
 }
 
 // A change is applied after the read: a read replaces the request's own values.
+take ProgramChange as RewardProgram { mapsame; }
 atomic calculate applyProgramChange(RewardProgram, ProgramChange) {
-    rewardProgram.minorPer100Points = programChange.minorPer100Points;
-    rewardProgram.expiryMonths = programChange.expiryMonths;
-    rewardProgram.minRedeem = programChange.minRedeem;
-    rewardProgram.maintainedBy = programChange.maintainedBy;
+    rewardProgram = programChange;
 }
 
 atomic check checkRule(RewardRule, RuleChange) {
