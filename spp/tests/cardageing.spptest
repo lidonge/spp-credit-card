@@ -590,3 +590,397 @@ test "Local execution on a dated statement requires its actual debit day" scenar
     expect reply.ageingInput.lastDuePaidOnTime == false;
     expect reply.ageingInput.overdueMinimum == 0;
 }
+
+test "The extended timely window survives the following statement close" scenario ageAccount {
+    given CardLine "A1" { accountId = "A1"; used = 2500; available = 7500 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 2500 };
+    given BillingTerms "GOLD" { productCode = "GOLD"; lateFeeFirst = 3000; purchaseAprBp = 2000 };
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200 };
+    given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-12-01" };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; openedOn = "2026-12-01" };
+    given BillingAccount "A1" { accountId = "A1"; regimeCode = "US-REGZ"; productCode = "GOLD"; cycleNo = 7; lastStatementOn = "2027-06-04" };
+    given Statement "S5" { statementId = "S5"; accountId = "A1"; cycleNo = 5; dueOn = "2027-05-29"; timelyOn = "2027-06-15"; newBalance = 2500; minimumDue = 2500 };
+    given Statement "S6" { statementId = "S6"; accountId = "A1"; cycleNo = 6; dueOn = "2027-06-29"; timelyOn = "2027-06-29"; newBalance = 2500; minimumDue = 2500 };
+    request cardpayment.applyPayment {
+        payment = { paymentId = "EXT"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect Payment "EXT".cycleNo == 7;
+    expect PaymentClearing "MAIN".position == 2500;
+    expect CardLine "A1".used == 0;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == true;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+    expect CardBalance "A1".fees == 0;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-16" } }
+    expect accepted;
+    expect reply.delinquencyState.dpd == 0;
+}
+
+fixture overlappingStatements {
+    given CardLine "A1" { accountId = "A1"; used = 9000; available = 1000 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 9000 };
+    given BillingTerms "GOLD" { productCode = "GOLD"; lateFeeFirst = 3000; lateFeeRepeat = 4000; graceDays = 25; purchaseAprBp = 2000 };
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300 };
+    given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-12-01" };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; openedOn = "2026-12-01" };
+    given BillingAccount "A1" { accountId = "A1"; regimeCode = "US-REGZ"; productCode = "GOLD"; cycleNo = 7; fullPaidCycles = 1; settledCycle = 4; days = 29; lastStatementOn = "2027-06-04" };
+    given Statement "S5" { statementId = "S5"; accountId = "A1"; cycleNo = 5; dueOn = "2027-05-29"; timelyOn = "2027-06-15"; newBalance = 6000; minimumDue = 2000 };
+    given Statement "S6" { statementId = "S6"; accountId = "A1"; cycleNo = 6; dueOn = "2027-06-29"; timelyOn = "2027-06-29"; statementOn = "2027-06-04"; previousBalance = 6000; purchases = 3000; newBalance = 9000; minimumDue = 3000 };
+}
+
+test "A partial receipt fills only the oldest minimum and leaves both due dates intact" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "PART"; accountId = "A1"; amount = 1200; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-14" }
+    }
+    expect rejected DUE_DATE_NOT_REACHED;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == false;
+    expect BillingAccount "A1".fullPaidCycles == 0;
+    expect CardBalance "A1".fees == 2000;
+    expect PaymentClearing "MAIN".position == 1200;
+    expect CardLine "A1".used == 9800;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-16" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 800;
+    expect reply.delinquencyState.dpd == 1;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 5000;
+    expect FeeIncome "FEE".total == -5000;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-30" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 800;
+    expect reply.delinquencyState.dpd == 15;
+}
+
+test "A split receipt meets the older minimum but leaves the newer minimum short" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "SPLIT"; accountId = "A1"; amount = 4000; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    expect BillingAccount "A1".graceRestored == false;
+    expect BillingAccount "A1".fullPaidCycles == 0;
+    expect Payment "SPLIT".minimumApplied == 4000;
+    expect PaymentAccount "A1".paidOnStatement == 2000;
+    expect PaymentClearing "MAIN".position == 4000;
+    expect CardLine "A1".used == 5000;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-16" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 0;
+    expect reply.delinquencyState.dpd == 0;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 3000;
+    expect BillingAccount "A1".graceRestored == false;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-30" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 1000;
+    expect reply.delinquencyState.dpd == 1;
+}
+
+test "Returning a split receipt withdraws both credits and reverses one posting" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "SPLIT"; accountId = "A1"; amount = 5000; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardpayment.reversePayment { payment = { paymentId = "SPLIT" }; returnRequest = { returnedOn = "2027-06-15" } }
+    expect accepted;
+    expect Payment "SPLIT".returned == true;
+    expect PaymentReturn "SPLIT".amount == 5000;
+    expect PaymentClearing "MAIN".position == 0;
+    expect PaymentAccount "A1".paidOnStatement == 0;
+    expect CardLine "A1".used == 9000;
+    expect CardBalance "A1".billedPurchase == 9000;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 5000;
+    expect BillingAccount "A1".fullPaidCycles == 0;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-30" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 2000;
+    expect reply.delinquencyState.dpd == 15;
+}
+
+test "A full payoff leaves the older minimum covered and starts a new streak on the newer statement" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "FULL"; accountId = "A1"; amount = 9000; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == false;
+    expect BillingAccount "A1".fullPaidCycles == 0;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".graceRestored == true;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+    expect CardBalance "A1".fees == 0;
+    expect PaymentClearing "MAIN".position == 9000;
+    expect CardLine "A1".used == 0;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-30" }
+    }
+    expect rejected STATEMENT_ALREADY_SETTLED;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+    given InterestIncome "INT" { bookId = "INT"; openedOn = "2026-12-01" };
+    request cardbilling.captureDailyBalance {
+        billingAccount = { accountId = "A1" }; dayCapture = { captureId = "JUNE" }; dailyCapture = { asOf = "2027-07-04" }
+    }
+    expect accepted;
+    request cardbilling.closeCycle {
+        billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" };
+        interestIncome = { bookId = "INT" }; statement = { statementId = "S7" };
+        cycleClose = { statementOn = "2027-07-04"; paymentsAndCredits = 9000 }
+    }
+    expect accepted;
+    expect Statement "S7".newBalance == 0;
+    expect Statement "S7".paymentsAndCredits == 9000;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S7" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-07-29" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".fullPaidCycles == 2;
+}
+
+test "A receipt after the extended cutoff cannot cure the older statement on time" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "LATE"; accountId = "A1"; amount = 3000; receivedOn = "2027-06-16"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-16" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 2000;
+    expect BillingAccount "A1".graceRestored == false;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 2000;
+    expect BillingAccount "A1".graceRestored == false;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-30" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 0;
+    expect reply.delinquencyState.dpd == 0;
+}
+
+test "Successive payments use only the old minimum still unpaid" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "FIRST"; accountId = "A1"; amount = 1200; receivedOn = "2027-06-12"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "SECOND"; accountId = "A1"; amount = 3800; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect PaymentAccount "A1".paidOnStatement == 3000;
+    expect PaymentClearing "MAIN".position == 5000;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    expect BillingAccount "A1".fullPaidCycles == 0;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-30" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 0;
+    expect reply.delinquencyState.dpd == 0;
+}
+
+test "A debit in the overlap covers the old minimum before the new one" scenario ageAccount {
+    use overlappingStatements;
+    given DebitAccount "CHK" { fundingAccount = "CHK"; available = 5000 };
+    request cardautopay.setupAutopay {
+        autopayInstruction = { accountId = "A1"; fundingAccount = "CHK"; mode = MINIMUM };
+        autopayChange = { effectiveOn = "2027-06-05" }
+    }
+    expect accepted;
+    request cardautopay.planAutopay {
+        autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" }; autopayRun = { debitedOn = "2027-06-15" }
+    }
+    expect accepted;
+    expect DebitAccount "CHK".available == 2000;
+    expect CardLine "A1".used == 6000;
+    expect PaymentClearing "MAIN".position == 0;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 3000;
+    request { delinquencyState = { accountId = "A1" }; ageingRun = { asOf = "2027-06-30" } }
+    expect accepted;
+    expect reply.ageingInput.overdueMinimum == 2000;
+    expect reply.delinquencyState.dpd == 1;
+}
+
+test "A prior receipt reduces the old minimum before the split" scenario ageAccount {
+    use overlappingStatements;
+    given Payment "BEFORE" { paymentId = "BEFORE"; accountId = "A1"; statementId = "S5"; cycleNo = 6; amount = 1500; creditedOn = "2027-06-02" };
+    request cardpayment.applyPayment {
+        payment = { paymentId = "NEXT"; accountId = "A1"; amount = 3500; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    expect PaymentAccount "A1".paidOnStatement == 3000;
+    expect PaymentClearing "MAIN".position == 3500;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 0;
+    expect BillingAccount "A1".fullPaidCycles == 0;
+}
+
+test "An extended cutoff uses the credit date after the channel cutoff" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "AFTER"; accountId = "A1"; amount = 3000; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentRequest = { receiptMinute = 1100; nextBusinessOn = "2027-06-16" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-15" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 2000;
+    expect PaymentAccount "A1".paidOnStatement == 3000;
+}
+
+test "A newer run cannot skip an unassessed overlapping statement" scenario ageAccount {
+    use overlappingStatements;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "FULL"; accountId = "A1"; amount = 9000; receivedOn = "2027-06-15"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect rejected;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S6" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-29" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+    expect CardBalance "A1".fees == 0;
+}
