@@ -101,21 +101,11 @@ atomic calculate computeCheckDigit(PanParts, LuhnState) {
     luhnState.rest = panParts.body;
     luhnState.sum = 0;
     luhnState.doubleNext = true;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
-    luhnStep;
+    int remaining = 15;
+    while (remaining > 0) {
+        luhnStep;
+        remaining -= 1;
+    }
     panParts.checkDigit = (10 - luhnState.sum % 10) % 10;
 }
 
