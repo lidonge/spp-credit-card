@@ -515,3 +515,19 @@ test "Two cleared debits returned in successive cycles suspend the mandate witho
     expect CardLine "A1".used == 2000;
     expect CardBalance "A1".billedPurchase == 2000;
 }
+
+test "A pending intervening collection breaks the evidence for consecutive returns" scenario recordAutopayOutcome {
+    use secondPlan;
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 5; }
+    given Statement "S3" { statementId = "S3"; accountId = "A1"; cycleNo = 4; newBalance = 40000; minimumDue = 3000 };
+    request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
+    expect accepted;
+    expect AutopayPayment "AUTO-S2".status == PLANNED;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S2"; action = CONFIRM } }
+    expect accepted;
+    request { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S3"; action = RETURN } }
+    expect accepted;
+    expect AutopayInstruction "A1".failures == 1;
+    expect AutopayInstruction "A1".status == ACTIVE;
+    expect AutopayPayment "AUTO-S3".precedingReturnId == "";
+}
