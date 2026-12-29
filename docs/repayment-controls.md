@@ -37,3 +37,11 @@ For [12 CFR 1026.53(a)](https://www.law.cornell.edu/cfr/text/12/1026.53),
 subtract the statement's direct payment from the minimum still due before
 allocating the next channel receipt. Keep the channel tally separate so that
 billing counts the direct payment once.
+
+## Due processing
+
+[Billing fees](billing.md#fees-102652b) and
+[12 CFR 1026.52(b)(2)(ii)](https://www.law.cornell.edu/cfr/text/12/1026.52)
+limit fees for a single event. Persist the assessed cycle with the existing
+grace decision on the billing account. Reject a repeat before numbering a
+charge or incrementing the consecutive full-payment count.

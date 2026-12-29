@@ -24,6 +24,7 @@ Enum RejectionCode {
     STATEMENT_EXISTS,
     STATEMENT_MISMATCH,
     DUE_DATE_NOT_REACHED,
+    STATEMENT_ALREADY_SETTLED,
     NO_FEE_DUE,
     FEE_AMOUNT_OUT_OF_RANGE,
     USE_POSTING_FOR_FEE,
@@ -202,6 +203,7 @@ Entity BillingAccount {
     long sumCyclePromo;
     business("The last statement balance was paid in full by its due date, so purchases have a grace period") boolean graceRestored;
     business("Consecutive statements paid in full by their due date (a zero or credit balance counts), for the 1026.7(b)(12)(v)(B) exemption") int fullPaidCycles;
+    business("Last statement assessed for grace and late fees") int settledCycle;
 }
 
 // Business journal of the fees charged on their own (assessFee, the late fee of settleDueDate), A-576: one record per
@@ -935,6 +937,7 @@ atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
     require(statement.accountId == billingAccount.accountId && statement.cycleNo + 1 == billingAccount.cycleNo, RejectionCode.STATEMENT_MISMATCH);
     Date timely = statement.timelyOn != null ? statement.timelyOn : statement.dueOn;
     require(dueDateRun.processedOn >= timely, RejectionCode.DUE_DATE_NOT_REACHED);
+    require(statement.cycleNo > billingAccount.settledCycle, RejectionCode.STATEMENT_ALREADY_SETTLED);
 }
 
 // Evaluated at the due date from the payments received since the statement: paid
@@ -943,6 +946,7 @@ atomic check checkDueReached(BillingAccount, Statement, DueDateRun) {
 atomic calculate evaluateDueDate(BillingAccount, PaymentAccount, FeeRequest, Statement) {
     long paid = paymentAccount.statementId == statement.statementId ? paymentAccount.paidOnStatement - paymentAccount.paidAfterDue : 0;
     paid += statement.directPaid;
+    billingAccount.settledCycle = statement.cycleNo;
     billingAccount.graceRestored = paid >= statement.newBalance;
     if (billingAccount.graceRestored) {
         billingAccount.fullPaidCycles += 1;
