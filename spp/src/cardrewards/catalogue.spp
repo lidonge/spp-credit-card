@@ -23,10 +23,8 @@ atomic calculate applyAwardTerms(RewardAward, AwardTerms) {
     rewardAward.enabled = awardTerms.enabled;
 }
 
-atomic calculate selectAward(PointsBalance, RewardRedemption, RewardAward) {
-    rewardAward.productCode = pointsBalance.productCode;
-    rewardAward.awardCode = rewardRedemption.awardCode;
-}
+take PointsBalance as RewardAward { mapsame; }
+take RewardRedemption as RewardAward { mapsame; }
 
 atomic check checkAwardAvailable(RewardAward) {
     require(rewardAward && rewardAward.enabled, RejectionCode.AWARD_UNAVAILABLE);
@@ -64,8 +62,7 @@ Scenario redeemRewardAward(RewardRedemption, RewardAward, RewardLot[], PointsBal
     identify(pointsPool);
     findRewardProgram;
     identify(rewardProgram);
-    selectAward;
-    findRewardAward;
+    findRewardAward by pointsBalance, rewardRedemption;
     checkAwardAvailable;
     priceAward;
     checkRedemption;

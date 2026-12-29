@@ -15,7 +15,7 @@ Contract TransactionPeriodTotals {
 }
 
 atomic check checkTransactionPeriod(TransactionPeriod) {
-    require(transactionPeriod.accountId != null && transactionPeriod.accountId != BLANK, PeriodReportRejection.ACCOUNT_REQUIRED);
+    require(!transactionPeriod.accountId.isBlank, PeriodReportRejection.ACCOUNT_REQUIRED);
     require(transactionPeriod.fromDate != null && transactionPeriod.throughDate != null
         && transactionPeriod.fromDate <= transactionPeriod.throughDate,
         PeriodReportRejection.INVALID_PERIOD);

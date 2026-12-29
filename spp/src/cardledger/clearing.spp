@@ -109,22 +109,19 @@ atomic calculate evaluateReversal(ClearingRecord, ReversalOf, ClearingRecord[], 
     clearingRecord.outcome = Outcome.REJECTED;
     clearingRecord.reason = ClearingRejectReason.ORIGINAL_NOT_FOUND;
     if (card && clearingRecord.originalRef != BLANK) {
-        boolean alreadyReversed = false;
-        for (ClearingRecord prior : clearingRecords) {
-            if (prior.recordType == RecordType.REVERSAL && prior.outcome == Outcome.REVERSED
-                    && prior.originalRef == reversalOf.recordRef) {
-                alreadyReversed = true;
-            }
-            if (prior.recordRef == reversalOf.recordRef && prior.recordType == RecordType.PRESENTMENT
-                    && (prior.outcome == Outcome.MATCHED || prior.outcome == Outcome.FORCED)
-                    && prior.cardNumber == clearingRecord.cardNumber && prior.accountId == card.accountId) {
-                clearingRecord.outcome = prior.amount == clearingRecord.amount ? Outcome.REVERSED : Outcome.REJECTED;
-                clearingRecord.reason = prior.amount == clearingRecord.amount ? ClearingRejectReason.NONE : ClearingRejectReason.AMOUNT_MISMATCH;
-            }
-        }
-        if (alreadyReversed) {
+        if (clearingRecords[recordType == RecordType.REVERSAL && outcome == Outcome.REVERSED
+                && originalRef == reversalOf.recordRef].exists) {
             clearingRecord.outcome = Outcome.REJECTED;
             clearingRecord.reason = ClearingRejectReason.ORIGINAL_NOT_CLEARED;
+        } else {
+            ClearingRecord prior = clearingRecords[recordRef == reversalOf.recordRef && recordType == RecordType.PRESENTMENT
+                && (outcome == Outcome.MATCHED || outcome == Outcome.FORCED)
+                && cardNumber == clearingRecord.cardNumber && accountId == card.accountId].last;
+            if (prior != null) {
+                boolean sameAmount = prior.amount == clearingRecord.amount;
+                clearingRecord.outcome = sameAmount ? Outcome.REVERSED : Outcome.REJECTED;
+                clearingRecord.reason = sameAmount ? ClearingRejectReason.NONE : ClearingRejectReason.AMOUNT_MISMATCH;
+            }
         }
     }
 }

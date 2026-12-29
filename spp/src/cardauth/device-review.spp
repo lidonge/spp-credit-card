@@ -51,8 +51,7 @@ take DeviceCheckSelection as DeviceReview { mapsame; }
 take DeviceReview as DeviceReviewCompletion { mapsame; }
 
 atomic check checkDeviceReviewRequest(DeviceCheckSelection, DeviceReviewRequest, PendingAuthorization, DeviceReview) {
-    require(deviceCheckSelection.deviceCheckId != null && deviceCheckSelection.deviceCheckId != BLANK,
-        DeviceReviewRejection.CHECK_ID_REQUIRED);
+    require(!deviceCheckSelection.deviceCheckId.isBlank, DeviceReviewRejection.CHECK_ID_REQUIRED);
     require(deviceReviewRequest.reviewReason in {DeviceReviewReason.CARD_STATUS, DeviceReviewReason.CARD_EXPIRY,
         DeviceReviewReason.ACCOUNT_LINK}, DeviceReviewRejection.REVIEW_REASON_REQUIRED);
     require(deviceReviewRequest.requestedOn != null && (pendingAuthorization.authorizedOn == null
@@ -74,8 +73,7 @@ atomic check checkDeviceReviewDecision(DeviceReview, DeviceReviewDecision) {
     require(deviceReview.result == DeviceReviewResult.REQUESTED, DeviceReviewRejection.REVIEW_ALREADY_COMPLETED);
     require(deviceReviewDecision.result in {DeviceReviewResult.PASSED, DeviceReviewResult.FAILED},
         DeviceReviewRejection.REVIEW_RESULT_REQUIRED);
-    require(deviceReviewDecision.reviewReference != null && deviceReviewDecision.reviewReference != BLANK,
-        DeviceReviewRejection.REVIEW_REFERENCE_REQUIRED);
+    require(!deviceReviewDecision.reviewReference.isBlank, DeviceReviewRejection.REVIEW_REFERENCE_REQUIRED);
     require(deviceReviewDecision.reviewedOn != null && deviceReviewDecision.reviewedOn >= deviceReview.requestedOn,
         DeviceReviewRejection.REVIEW_DATE_INVALID);
 }
