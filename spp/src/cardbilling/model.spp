@@ -751,7 +751,8 @@ atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleCl
 // payment repays within 3 years after rounding (under 42 months) or the 36-month
 // payment is below the minimum payment (b)(12)(i)(F)(2).
 atomic calculate computeMinimumPaymentWarning(Statement, BillingAccount, BillingTerms, CardBalance) {
-    statement.minPayWarning = false;
+    statement.minPayWarning = !(statement.newBalance <= 0 || statement.minimumDue >= statement.newBalance
+        || billingAccount.fullPaidCycles >= 2);
     statement.minPayNeverPaysOff = false;
     statement.minPayMonths = 0;
     statement.minPayTotalCost = 0;
@@ -759,9 +760,7 @@ atomic calculate computeMinimumPaymentWarning(Statement, BillingAccount, Billing
     statement.payoff36Payment = 0;
     statement.payoff36TotalCost = 0;
     statement.payoff36Savings = 0;
-    boolean exempt = statement.newBalance <= 0 || statement.minimumDue >= statement.newBalance || billingAccount.fullPaidCycles >= 2;
-    if (!exempt) {
-        statement.minPayWarning = true;
+    if (statement.minPayWarning) {
         long purchaseBase = cardBalance.cyclePurchase + cardBalance.billedPurchase;
         long cashBase = cardBalance.cycleCash + cardBalance.billedCash;
         long transferBase = cardBalance.cycleTransfer + cardBalance.billedTransfer;
@@ -787,19 +786,16 @@ atomic calculate computeMinimumPaymentWarning(Statement, BillingAccount, Billing
                 total += balance + interest;
                 months += 1;
                 balance = 0;
+            } else if (payment <= interest || months >= MAX_PAYOFF_MONTHS) {
+                stuck = true;
             } else {
-                if (payment <= interest || months >= MAX_PAYOFF_MONTHS) {
-                    stuck = true;
-                } else {
-                    total += payment;
-                    months += 1;
-                    balance = balance + interest - payment;
-                }
+                total += payment;
+                months += 1;
+                balance = balance + interest - payment;
             }
         }
-        if (stuck) {
-            statement.minPayNeverPaysOff = true;
-        } else {
+        statement.minPayNeverPaysOff = stuck;
+        if (!stuck) {
             statement.minPayMonths = months;
             statement.minPayTotalCost = total;
         }
@@ -808,9 +804,8 @@ atomic calculate computeMinimumPaymentWarning(Statement, BillingAccount, Billing
         if (rate > 0) {
             pay36 = statement.newBalance * rate / (1 - 1 / ((1 + rate) ^ PAYOFF_MONTHS));
         }
-        boolean show36 = pay36 >= statement.minimumDue && (stuck || months >= WARNING_ROUNDED_YEARS_LIMIT_MONTHS);
-        if (show36) {
-            statement.payoff36Shown = true;
+        statement.payoff36Shown = pay36 >= statement.minimumDue && (stuck || months >= WARNING_ROUNDED_YEARS_LIMIT_MONTHS);
+        if (statement.payoff36Shown) {
             statement.payoff36Payment = pay36;
             statement.payoff36TotalCost = pay36 * PAYOFF_MONTHS;
             if (!stuck) {
