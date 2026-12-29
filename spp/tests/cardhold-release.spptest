@@ -98,3 +98,16 @@ test "Only the remaining hold can expire after partial releases" scenario postTr
     expect accepted;
     expect reply.pendingAuthorizations.size == 0;
 }
+
+test "Merchant releases cannot take the expiry journal identifier" scenario postTransaction {
+    use merchantHold;
+    request cardauth.releaseAuthorization {
+        pendingAuthorization = { authId = "AU1" }; cardTransaction = { txnId = "EXPIRY:AU1"; amount = 500 }; expiryRun = { today = "2026-12-02" }
+    }
+    expect rejected;
+    expect CardLine "A1".held == 2500;
+    request cardauth.expireHold { pendingAuthorization = { authId = "AU1" }; cardAccount = { accountId = "A1" }; expiryRun = { today = "2026-12-08" } }
+    expect accepted;
+    expect CardTransaction "EXPIRY:AU1".amount == 2500;
+    expect CardLine "A1".held == 0;
+}
