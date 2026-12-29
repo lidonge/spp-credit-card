@@ -397,3 +397,53 @@ test "The receipt after a local minimum goes first to higher rate cash" scenario
     expect CardBalance "A1".billedPurchase == 2500;
     expect CardBalance "A1".billedCash == 4000;
 }
+
+test "Rerunning a missed due date cannot charge another late fee" scenario ageAccount {
+    use extendedDueDate;
+    given CardLine "A1" { accountId = "A1"; used = 2500; available = 7500 };
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 2500 };
+    given FeeIncome "FEE" { bookId = "FEE"; openedOn = "2026-12-01" };
+    given PaymentAccount "A1" { accountId = "A1" };
+    given PaymentClearing "MAIN" { clearingId = "MAIN"; openedOn = "2026-12-01" };
+    given BillingTerms "GOLD" { productCode = "GOLD"; lateFeeFirst = 3000; lateFeeRepeat = 4000 };
+    given RegulatoryLimits "US-REGZ" { regimeCode = "US-REGZ"; firstFeeCap = 3200; repeatFeeCap = 4300 };
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-01" }
+    }
+    expect accepted;
+    expect CardBalance "A1".fees == 2500;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-02" }
+    }
+    expect rejected;
+    expect CardBalance "A1".fees == 2500;
+    expect FeeIncome "FEE".total == -2500;
+}
+
+test "A paid statement counts only once toward the warning exemption" scenario ageAccount {
+    use payableStatement;
+    request cardpayment.applyPayment {
+        payment = { paymentId = "P1"; accountId = "A1"; amount = 2500; receivedOn = "2027-06-01"; channel = "ACH" };
+        paymentClearing = { clearingId = "MAIN" }; billingAccount = { accountId = "A1" }; billingTerms = { productCode = "GOLD" }
+    }
+    expect accepted;
+
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-01" }
+    }
+    expect accepted;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+    request cardbilling.settleDueDate {
+        billingAccount = { accountId = "A1" }; statement = { statementId = "S5" }; paymentAccount = { accountId = "A1" };
+        billingTerms = { productCode = "GOLD" }; regulatoryLimits = { regimeCode = "US-REGZ" }; feeIncome = { bookId = "FEE" };
+        dueDateRun = { processedOn = "2027-06-02" }
+    }
+    expect rejected;
+    expect BillingAccount "A1".fullPaidCycles == 1;
+}
