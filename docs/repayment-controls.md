@@ -63,3 +63,9 @@ last timely date the funds go to `directPaid`, afterwards to `lateDirectPaid`.
 Both reduce the debt and remaining minimum. Only the first restores grace,
 avoids a late fee or counts toward timely cure. Both use the same bounded
 clearing position so a second run cannot switch dates to debit twice.
+
+## Hold journals
+
+[Hold release](quantum-writes.md) uses the same transaction key space for
+merchant reductions, postings and expiry. Reserve the `EXPIRY:` prefix for
+the issuer so that a merchant cannot block release of a remaining hold.

@@ -28,6 +28,7 @@ Enum RejectReason {
 
 Enum RejectionCode {
     TXN_ID_REQUIRED,
+    RESERVED_TRANSACTION_ID,
     POSTING_DAY_CLOSED,
     AMOUNT_NOT_POSITIVE,
     TRANSACTION_EXISTS,
@@ -300,6 +301,7 @@ atomic check checkPostingWindow(CardTransaction, BillingAccount) {
 }
 
 atomic check checkTransactionAbsent(CardTransaction) {
+    require(cardTransaction.txnId.length < 7 || cardTransaction.txnId<:7> != "EXPIRY:", RejectionCode.RESERVED_TRANSACTION_ID);
     require(!cardTransaction, RejectionCode.TRANSACTION_EXISTS);
 }
 

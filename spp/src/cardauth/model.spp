@@ -28,6 +28,7 @@ Enum RejectionCode {
     HOLD_NOT_DUE,
     HOLD_ACCOUNT_MISMATCH,
     RELEASE_ID_REQUIRED,
+    RESERVED_TRANSACTION_ID,
     RELEASE_ALREADY_RECORDED,
     RELEASE_DATE_INVALID,
     RELEASE_EXCEEDS_HOLD,
@@ -262,6 +263,7 @@ atomic calculate prepareHoldExpiry(PendingAuthorization, LineMove, HoldDispositi
 atomic check checkRelease(PendingAuthorization, HoldDisposition, CardTransaction, ExpiryRun, LineMove) {
     require(holdDisposition.holdStatus == HoldStatus.OPEN, RejectionCode.HOLD_NOT_OPEN);
     require(cardTransaction.txnId != BLANK, RejectionCode.RELEASE_ID_REQUIRED);
+    require(cardTransaction.txnId.length < 7 || cardTransaction.txnId<:7> != "EXPIRY:", RejectionCode.RESERVED_TRANSACTION_ID);
     require(!cardTransaction, RejectionCode.RELEASE_ALREADY_RECORDED);
     require(expiryRun.today != null && expiryRun.today >= pendingAuthorization.authorizedOn
         && expiryRun.today < pendingAuthorization.expiresOn, RejectionCode.RELEASE_DATE_INVALID);
