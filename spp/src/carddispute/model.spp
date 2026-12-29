@@ -224,16 +224,10 @@ atomic calculate planDeadlines(DisputeCase) {
 // choose a lower figure) and zero unless the conditions of (b)(2) are met; zero for use after notice to the issuer.
 // A billing error is not unauthorized use: nothing stays with the cardholder.
 atomic calculate planLiability(DisputeCase, DisputeState, LiabilityTerms) {
-    long cap = 5000;
-    disputeCase.cardholderLiability = 0;
-    if (disputeCase.kind == DisputeKind.UNAUTHORIZED_USE) {
-        if (liabilityTerms.cap > 0) {
-            cap = liabilityTerms.cap;
-        }
-        if (liabilityTerms.conditionsMet && !liabilityTerms.usedAfterNotice) {
-            disputeCase.cardholderLiability = min(cap, disputeCase.disputedAmount);
-        }
-    }
+    long cap = liabilityTerms.cap > 0 ? liabilityTerms.cap : 5000;
+    boolean liable = disputeCase.kind == DisputeKind.UNAUTHORIZED_USE
+        && liabilityTerms.conditionsMet && !liabilityTerms.usedAfterNotice;
+    disputeCase.cardholderLiability = liable ? min(cap, disputeCase.disputedAmount) : 0;
     disputeCase.provisionalAmount = disputeCase.disputedAmount - disputeCase.cardholderLiability;
     disputeState.disputeId = disputeCase.disputeId;
     disputeState.status = DisputeStatus.OPEN;
@@ -256,19 +250,10 @@ atomic calculate planProvisional(DisputeCase, CardTransaction, CardBalance) {
     }
     disputeCase.fromBilled = min(disputeCase.provisionalAmount, max(billed, 0));
     disputeCase.toCreditBalance = disputeCase.provisionalAmount - disputeCase.fromBilled;
-    disputeCase.fromBilledPurchase = 0;
-    disputeCase.fromBilledCash = 0;
-    disputeCase.fromBilledTransfer = 0;
-    disputeCase.fromBilledPromo = 0;
-    if (disputeCase.segment == BalanceSegment.CASH) {
-        disputeCase.fromBilledCash = disputeCase.fromBilled;
-    } else if (disputeCase.segment == BalanceSegment.BALANCE_TRANSFER) {
-        disputeCase.fromBilledTransfer = disputeCase.fromBilled;
-    } else if (disputeCase.segment == BalanceSegment.PROMOTIONAL) {
-        disputeCase.fromBilledPromo = disputeCase.fromBilled;
-    } else {
-        disputeCase.fromBilledPurchase = disputeCase.fromBilled;
-    }
+    disputeCase.fromBilledPurchase = disputeCase.segment == BalanceSegment.PURCHASE ? disputeCase.fromBilled : 0;
+    disputeCase.fromBilledCash = disputeCase.segment == BalanceSegment.CASH ? disputeCase.fromBilled : 0;
+    disputeCase.fromBilledTransfer = disputeCase.segment == BalanceSegment.BALANCE_TRANSFER ? disputeCase.fromBilled : 0;
+    disputeCase.fromBilledPromo = disputeCase.segment == BalanceSegment.PROMOTIONAL ? disputeCase.fromBilled : 0;
 }
 
 atomic check checkAcknowledgeable(DisputeCase, DisputeState, Acknowledgement) {
@@ -325,10 +310,7 @@ atomic calculate planResolution(DisputeCase, DisputeState, Resolution) {
     }
     resolution.reDebit = resolution.upheld - resolution.forfeitedPrincipal;
     resolution.chargeToBill = resolution.financeCharge - resolution.forfeitedCharge;
-    resolution.toNetwork = 0;
-    if (disputeState.chargebackRaised) {
-        resolution.toNetwork = resolution.creditedAmount;
-    }
+    resolution.toNetwork = disputeState.chargebackRaised ? resolution.creditedAmount : 0;
     resolution.absorbed = resolution.creditedAmount - resolution.toNetwork + resolution.forfeitedPrincipal;
     resolution.creditedInterest = 0;
     resolution.creditedFees = 0;
@@ -910,10 +892,7 @@ atomic calculate planNetworkClosing(NetworkCase, DisputeCase, DisputeOutcome, Ne
         networkClosing.recovered = networkClosing.claimed;
     }
     networkClosing.lost = networkClosing.claimed - networkClosing.recovered;
-    networkClosing.toReversed = 0;
-    if (networkCase.reverseCreditOnLoss) {
-        networkClosing.toReversed = networkClosing.lost;
-    }
+    networkClosing.toReversed = networkCase.reverseCreditOnLoss ? networkClosing.lost : 0;
     networkClosing.toAbsorb = networkClosing.lost - networkClosing.toReversed;
     networkClosing.toBilledPurchase = disputeCase.segment == BalanceSegment.PURCHASE ? networkClosing.toReversed : 0;
     networkClosing.toBilledCash = disputeCase.segment == BalanceSegment.CASH ? networkClosing.toReversed : 0;

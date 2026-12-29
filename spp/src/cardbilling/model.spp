@@ -732,17 +732,11 @@ atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleCl
     statement.paymentsAndCredits = cycleClose.paymentsAndCredits;
     statement.newBalance = minimumPayment.newBalance;
     statement.minimumDue = minimumPayment.minimumDue;
-    statement.lateFeeIfLate = billingTerms.lateFeeFirst;
-    if (feeSummary.lastLateCycle > 0 && billingAccount.cycleNo - feeSummary.lastLateCycle <= 6) {
-        statement.lateFeeIfLate = billingTerms.lateFeeRepeat;
-    }
-    if (cycleClose.newYear) {
-        statement.ytdInterest = statement.interestTotal;
-        statement.ytdFees = feeSummary.cycleFees;
-    } else {
-        statement.ytdInterest = priorStatement.ytdInterest + statement.interestTotal;
-        statement.ytdFees = feeSummary.yearFees;
-    }
+    statement.lateFeeIfLate = feeSummary.lastLateCycle > 0 && billingAccount.cycleNo - feeSummary.lastLateCycle <= 6
+        ? billingTerms.lateFeeRepeat : billingTerms.lateFeeFirst;
+    statement.ytdInterest = cycleClose.newYear ? statement.interestTotal
+        : priorStatement.ytdInterest + statement.interestTotal;
+    statement.ytdFees = cycleClose.newYear ? feeSummary.cycleFees : feeSummary.yearFees;
 }
 
 // Minimum payment warning, Reg Z 1026.7(b)(12), figures by the Appendix M1 method with
@@ -894,18 +888,11 @@ atomic calculate markFirstYear(BillingAccount, FeeRequest) {
 // (Reg Z 1026.52(a)); a fee above the room left is reduced to it (the excess is waived). A transaction fee is a
 // share of the transaction amount. Cash advance and foreign transaction fees are priced on the posting path.
 atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimits, FeeRequest) {
-    long amount = 0;
-    if (feeRequest.feeType == FeeType.ANNUAL) {
-        amount = billingTerms.annualFee;
-    }
-    if (feeRequest.feeType == FeeType.BALANCE_TRANSFER) {
-        amount = feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR;
-    }
+    long amount = feeRequest.feeType == FeeType.ANNUAL ? billingTerms.annualFee
+        : feeRequest.feeType == FeeType.BALANCE_TRANSFER
+            ? feeRequest.baseAmount * billingTerms.transferFeeBp / BASIS_POINT_DIVISOR : 0;
     markFirstYear;
-    if (feeRequest.firstYear) {
-        amount = min(amount, billingAccount.feeRoom);
-    }
-    feeRequest.feeAmount = amount;
+    feeRequest.feeAmount = feeRequest.firstYear ? min(amount, billingAccount.feeRoom) : amount;
 }
 
 // Posting-path fees: the cash advance fee and then the foreign transaction fee each take what is left of the cap.
@@ -983,16 +970,9 @@ atomic calculate evaluateDueDate(BillingAccount, PaymentAccount, FeeRequest, Sta
     paid += statement.directPaid;
     billingAccount.settledCycle = statement.cycleNo;
     billingAccount.graceRestored = paid >= statement.newBalance;
-    if (billingAccount.graceRestored) {
-        billingAccount.fullPaidCycles += 1;
-    } else {
-        billingAccount.fullPaidCycles = 0;
-    }
+    billingAccount.fullPaidCycles = billingAccount.graceRestored ? billingAccount.fullPaidCycles + 1 : 0;
     feeRequest.feeType = FeeType.LATE;
-    feeRequest.minimumDue = statement.minimumDue;
-    if (paid >= statement.minimumDue) {
-        feeRequest.minimumDue = 0;
-    }
+    feeRequest.minimumDue = paid >= statement.minimumDue ? 0 : statement.minimumDue;
     feeRequest.sameEventFeeCharged = false;
     feeRequest.feeAmount = 0;
 }
