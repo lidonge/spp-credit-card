@@ -390,13 +390,12 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
 Scenario recordAutopayOutcome(AutopayInstruction, AutopayOutcome, AutopayPayment) {
     checkReceiptId;
     findAutopayInstruction;
-    identify(autopayInstruction);
     findAutopayPayment by autopayOutcome;
     identify(autopayPayment);
     checkReceipt;
     recordReceipt;
     if (autopayOutcome.changed) {
-        if (autopayPayment.statementId == autopayInstruction.lastRunStatement) {
+        if (autopayInstruction && autopayPayment.statementId == autopayInstruction.lastRunStatement) {
             countOutcome;
             transaction {
                 updateAutopayPayment;

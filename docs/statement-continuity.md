@@ -66,3 +66,7 @@ Channel-specific holiday calendars and transitional due-date changes need produc
 terms. A local direct transfer currently has no independent receipt timestamp.
 A new collection after a reversed external payment needs its own mandate and
 identifier policy. These cases are outside the existing orders.
+
+A cancellation stops future plans. Orders already issued still accept receipts
+under the original account and order ID. Update the failure count only if the
+current mandate names that statement as its latest run.
