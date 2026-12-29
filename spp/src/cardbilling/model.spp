@@ -116,9 +116,7 @@ take CardAccount as CreditLimitNotice { mapsame; Date reductionOn = lastLimitDec
 atomic calculate identifyReductionFee(CardAccount, CardLine, FeeRequest) {
     if (cardAccount && cardAccount.creditLimit > 0) {
         long excess = cardLine.used - cardAccount.creditLimit;
-        if (feeRequest.overLimitAmount > excess) {
-            feeRequest.overLimitAmount = excess;
-        }
+        feeRequest.overLimitAmount = min(feeRequest.overLimitAmount, excess);
     }
     if (cardAccount && cardAccount.limitBeforeDecrease > cardAccount.creditLimit
         && cardLine.used > cardAccount.creditLimit && cardLine.used <= cardAccount.limitBeforeDecrease) {
@@ -445,13 +443,11 @@ atomic calculate prepareDueCalendar(BillingAccount, BillingTerms, CycleClose, Du
     dueCalendar.nominalOn = earliest;
     if (billingTerms.dueDayOfMonth > 0) {
         Date month = earliest.monthStart;
+        if (billingTerms.dueDayOfMonth < earliest.day) {
+            month = month + 1 month;
+        }
         int offset = min(billingTerms.dueDayOfMonth, month.daysInMonth) - 1;
         dueCalendar.nominalOn = month + offset days;
-        if (dueCalendar.nominalOn < earliest) {
-            month = month + 1 month;
-            offset = min(billingTerms.dueDayOfMonth, month.daysInMonth) - 1;
-            dueCalendar.nominalOn = month + offset days;
-        }
     }
     dueCalendar.fromOn = dueCalendar.nominalOn;
 }
