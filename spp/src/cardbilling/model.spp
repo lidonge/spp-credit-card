@@ -874,9 +874,8 @@ atomic calculate computeServiceFee(BillingAccount, BillingTerms, RegulatoryLimit
 atomic calculate capPostingFees(BillingAccount, RegulatoryLimits, PostingFees, FeeRequest) {
     markFirstYear;
     if (feeRequest.firstYear) {
-        long room = feeRequest.room;
-        postingFees.cashFee = min(postingFees.cashFee, room);
-        room = room - postingFees.cashFee;
+        postingFees.cashFee = min(postingFees.cashFee, feeRequest.room);
+        long room = feeRequest.room - postingFees.cashFee;
         postingFees.foreignFee = min(postingFees.foreignFee, room);
         postingFees.total = postingFees.cashFee + postingFees.foreignFee;
     }
