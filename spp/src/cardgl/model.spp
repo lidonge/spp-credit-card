@@ -296,14 +296,18 @@ atomic check checkPeriodBalanced(GlPeriodClose) {
 }
 
 // Close and reopen both advance the event count; the audit row takes that count as its sequence.
-atomic calculate markPeriodClosed(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
-    glPeriodClose.period = bookingDay.period;
-    glPeriodClose.status = PeriodStatus.CLOSED;
+atomic calculate stampPeriodAudit(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
     glPeriodClose.eventCount += 1;
     glPeriodAudit.period = bookingDay.period;
     glPeriodAudit.entryNo = glPeriodClose.eventCount;
-    glPeriodAudit.event = PeriodStatus.CLOSED;
+    glPeriodAudit.event = glPeriodClose.status;
     glPeriodAudit.actor = periodChange.changedBy;
+}
+
+atomic calculate markPeriodClosed(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
+    glPeriodClose.period = bookingDay.period;
+    glPeriodClose.status = PeriodStatus.CLOSED;
+    stampPeriodAudit;
 }
 
 atomic check checkPeriodClosed(GlPeriodClose) {
@@ -312,12 +316,8 @@ atomic check checkPeriodClosed(GlPeriodClose) {
 
 atomic calculate markPeriodReopened(GlPeriodClose, GlPeriodAudit, BookingDay, PeriodChange) {
     glPeriodClose.status = PeriodStatus.REOPENED;
-    glPeriodClose.eventCount += 1;
-    glPeriodAudit.period = bookingDay.period;
-    glPeriodAudit.entryNo = glPeriodClose.eventCount;
-    glPeriodAudit.event = PeriodStatus.REOPENED;
+    stampPeriodAudit;
     glPeriodAudit.reason = periodChange.reason;
-    glPeriodAudit.actor = periodChange.changedBy;
 }
 
 atomic check checkBookBalanced(TrialTotal) {

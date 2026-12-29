@@ -321,15 +321,19 @@ atomic calculate splitPostingBuckets(CardTransaction, PostingPlan) {
     postingPlan.billedPromo = cardTransaction.segment == BalanceSegment.PROMOTIONAL ? postingPlan.billedPrincipal : 0;
 }
 
+atomic calculate defaultSegment(CardTransaction) {
+    if (cardTransaction.segment == null) {
+        cardTransaction.segment = BalanceSegment.PURCHASE;
+    }
+}
+
 atomic calculate planPosting(CardTransaction, Card, CardAccount, CardLine, PendingAuthorization, PostingPlan) {
     postingPlan.fromHold = 0;
     postingPlan.releasedHold = 0;
     postingPlan.fromAvailable = 0;
     postingPlan.matched = false;
     cardTransaction.kind = TxnKind.PURCHASE;
-    if (cardTransaction.segment == null) {
-        cardTransaction.segment = BalanceSegment.PURCHASE;
-    }
+    defaultSegment;
     cardTransaction.reason = RejectReason.NONE;
     boolean networkCleared = cardTransaction.source == CLEARING_SOURCE;
     if (!card) {
@@ -404,9 +408,7 @@ atomic check checkMatchedHold(CardTransaction, PendingAuthorization) {
 
 atomic calculate planReversal(CardTransaction, BillingAccount, PostingPlan, ReplayBalance) {
     postingPlan.matched = cardTransaction.fromHold + cardTransaction.releasedHold > 0;
-    if (cardTransaction.segment == null) {
-        cardTransaction.segment = BalanceSegment.PURCHASE;
-    }
+    defaultSegment;
     replayBalance.returned = false;
     replayBalance.deltaFees = 0;
     replayBalance.deltaInterest = 0;
@@ -523,9 +525,7 @@ atomic calculate prepareMerchantCredit(CardTransaction, CardBalance, NetworkSett
     cardTransaction.releasedHold = 0;
     cardTransaction.fromAvailable = 0;
     cardTransaction.networkId = networkSettlement.networkId;
-    if (cardTransaction.segment == null) {
-        cardTransaction.segment = BalanceSegment.PURCHASE;
-    }
+    defaultSegment;
 
     long cycle = cardBalance.cyclePurchase;
     long billed = cardBalance.billedPurchase;
