@@ -86,14 +86,12 @@ atomic calculate luhnStep(LuhnState) {
     long digit = luhnState.rest % 10;
     luhnState.rest = (luhnState.rest - digit) / 10;
     if (luhnState.doubleNext) {
-        long doubled = digit * 2;
-        if (doubled > 9) {
-            doubled = doubled - 9;
+        digit *= 2;
+        if (digit > 9) {
+            digit -= 9;
         }
-        luhnState.sum = luhnState.sum + doubled;
-    } else {
-        luhnState.sum = luhnState.sum + digit;
     }
+    luhnState.sum += digit;
     luhnState.doubleNext = !luhnState.doubleNext;
 }
 
