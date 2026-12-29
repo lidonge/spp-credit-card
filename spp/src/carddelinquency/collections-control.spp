@@ -74,10 +74,9 @@ atomic check checkPlanAmendment(CollectionPlan, PlanAmendment) {
         RejectionCode.INVALID_PLAN_TERMS);
 }
 
+take PlanAmendment as CollectionPlan { mapsame; }
 atomic calculate applyPlanAmendment(CollectionPlan, PlanAmendment) {
-    collectionPlan.installmentAmount = planAmendment.installmentAmount;
-    collectionPlan.installmentCount = planAmendment.installmentCount;
-    collectionPlan.nextDueOn = planAmendment.nextDueOn;
+    collectionPlan = planAmendment;
 }
 
 atomic check checkAgencyRecall(AgencyPlacement, AgencyRecall) {
