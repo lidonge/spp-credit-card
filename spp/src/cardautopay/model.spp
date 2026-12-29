@@ -126,15 +126,12 @@ atomic calculate planRun(AutopayInstruction, PriorStatement, PaymentAccount, Deb
     credited += cardStatement.directPaid + cardStatement.lateDirectPaid;
     autopayRun.sameBank = debitAccount ? true : false;
     long balance = max(priorStatement.newBalance - credited, 0);
-    autopayRun.amount = max(priorStatement.minimumDue - credited, 0);
-    if (autopayInstruction.mode == AutopayMode.STATEMENT) {
-        autopayRun.amount = balance;
-    }
-    if (autopayInstruction.mode == AutopayMode.FIXED) {
-        autopayRun.amount = autopayRun.sameBank
-            ? max(min(autopayInstruction.fixedAmount, priorStatement.newBalance) - credited, 0)
-            : min(autopayInstruction.fixedAmount, balance);
-    }
+    autopayRun.amount = autopayInstruction.mode == AutopayMode.STATEMENT ? balance
+        : autopayInstruction.mode == AutopayMode.FIXED
+            ? (autopayRun.sameBank
+                ? max(min(autopayInstruction.fixedAmount, priorStatement.newBalance) - credited, 0)
+                : min(autopayInstruction.fixedAmount, balance))
+        : max(priorStatement.minimumDue - credited, 0);
     autopayRun.statementId = priorStatement.statementId;
     // Look up the one external order even if the funding arrangement has since changed.
     autopayRun.paymentId = "AUTO-" + priorStatement.statementId;

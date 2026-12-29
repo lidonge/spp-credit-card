@@ -718,20 +718,16 @@ atomic check checkActivityReconciles(BillingAccount, CycleClose, Statement, Mini
         RejectionCode.ACTIVITY_MISMATCH);
 }
 
+take CycleClose as Statement { mapsame; }
+take MinimumPayment as Statement { mapsame; }
 atomic calculate buildStatement(Statement, BillingAccount, BillingTerms, CycleClose, MinimumPayment, FeeSummary, PriorStatement) {
     statement.accountId = billingAccount.accountId;
     statement.cycleNo = billingAccount.cycleNo;
-    statement.statementOn = cycleClose.statementOn;
+    statement = cycleClose;
     statement.daysInCycle = billingAccount.days;
     statement.previousBalance = priorStatement.newBalance;
-    statement.purchases = cycleClose.purchases;
-    statement.cashAdvances = cycleClose.cashAdvances;
-    statement.balanceTransfers = cycleClose.balanceTransfers;
-    statement.promotionalCharges = cycleClose.promotionalCharges;
     statement.feesCharged = feeSummary.cycleFees;
-    statement.paymentsAndCredits = cycleClose.paymentsAndCredits;
-    statement.newBalance = minimumPayment.newBalance;
-    statement.minimumDue = minimumPayment.minimumDue;
+    statement = minimumPayment;
     statement.lateFeeIfLate = feeSummary.lastLateCycle > 0 && billingAccount.cycleNo - feeSummary.lastLateCycle <= 6
         ? billingTerms.lateFeeRepeat : billingTerms.lateFeeFirst;
     statement.ytdInterest = cycleClose.newYear ? statement.interestTotal
