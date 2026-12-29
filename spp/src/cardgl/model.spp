@@ -328,24 +328,14 @@ atomic check checkBookBalanced(TrialTotal) {
 
 // Every GL account's quantum balance must equal the balance the journal gives it.
 atomic check checkAccountsInSync(GlAccount[], TrialLine[]) {
-    boolean inSync = true;
     for (GlAccount item : glAccounts) {
-        long expected = 0;
-        for (TrialLine line : trialLines) {
-            if (line.glCode == item.glCode) {
-                expected = line.balance;
-            }
-        }
-        if (item.balance != expected) {
-            inSync = false;
-        }
+        TrialLine matched = trialLines[glCode == item.glCode].last;
+        long expected = matched != null ? matched.balance : 0;
+        require(item.balance == expected, RejectionCode.ACCOUNT_OUT_OF_SYNC);
     }
     for (TrialLine line : trialLines) {
-        if (glAccounts[glCode == line.glCode].empty) {
-            inSync = false;
-        }
+        require(glAccounts[glCode == line.glCode].exists, RejectionCode.ACCOUNT_OUT_OF_SYNC);
     }
-    require(inSync, RejectionCode.ACCOUNT_OUT_OF_SYNC);
 }
 
 Scenario openGlAccount(GlAccount, Maintenance) {
