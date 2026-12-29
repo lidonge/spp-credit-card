@@ -49,13 +49,9 @@ atomic check checkAssessmentAbsent(FraudAssessment) {
 atomic calculate assessAuthorization(PendingAuthorization, FraudScreening, FraudAssessment) {
     fraudAssessment = fraudScreening;
     fraudAssessment.observedAmount = pendingAuthorization.amount;
-    if (pendingAuthorization.fraud) {
-        fraudAssessment.signal = FraudSignal.REPORTED;
-    } else if (pendingAuthorization.cash && pendingAuthorization.amount >= fraudAssessment.cashThreshold) {
-        fraudAssessment.signal = FraudSignal.HIGH_VALUE_CASH;
-    } else {
-        fraudAssessment.signal = FraudSignal.CLEAR;
-    }
+    fraudAssessment.signal = pendingAuthorization.fraud ? FraudSignal.REPORTED
+        : pendingAuthorization.cash && pendingAuthorization.amount >= fraudAssessment.cashThreshold
+            ? FraudSignal.HIGH_VALUE_CASH : FraudSignal.CLEAR;
 }
 
 Scenario evaluateCardFraud(FraudScreening, PendingAuthorization, FraudAssessment) {
