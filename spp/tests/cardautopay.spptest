@@ -4,8 +4,11 @@ application cardplatform;
 // The statement S1 of account A1: balance 176500, minimum 7000. The billing account is read
 // from cardbilling (faked here, real in the journey test).
 fixture statement {
+    given CardBalance "A1" { accountId = "A1"; billedPurchase = 176500 };
+    given CardLine "A1" { accountId = "A1"; used = 176500 };
+    given BillingTerms "GOLD" { productCode = "GOLD"; purchaseAprBp = 2000 };
     fake cardpayment.findPaymentAccount returns {}
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 3; }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; cycleNo = 3; }
     given Statement "S1" { statementId = "S1"; accountId = "A1"; cycleNo = 2; newBalance = 176500; minimumDue = 7000 };
     request cardbilling.listStatements { statementAccount = { accountId = "A1" } }
     expect accepted;
@@ -109,7 +112,7 @@ fixture firstReturn {
 
 fixture secondPlan {
     use firstReturn;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; }
     given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
@@ -155,7 +158,7 @@ test "A late return is recorded against its own payment only" scenario recordAut
     use minimumAutopay;
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; }
     given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
@@ -210,7 +213,7 @@ test "Read the stored autopay arrangement before and after suspension" scenario 
     expect accepted;
     request recordAutopayOutcome { autopayInstruction = { accountId = "A1" }; autopayOutcome = { paymentId = "AUTO-S1"; paid = false } }
     expect accepted;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; }
     given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
     request planAutopay { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;
@@ -321,7 +324,7 @@ test "A local debit subtracts only payments on the current statement" scenario p
     expect reply.autopayRun.amount == 5000;
     expect DebitAccount "CHK-1".available == 4000;
     expect Statement "S1".directPaid == 5000;
-    fake cardbilling.findBillingAccount returns { accountId = "A1"; cycleNo = 4; }
+    fake cardbilling.findBillingAccount returns { accountId = "A1"; productCode = "GOLD"; cycleNo = 4; }
     given Statement "S2" { statementId = "S2"; accountId = "A1"; cycleNo = 3; newBalance = 60000; minimumDue = 3000 };
     request { autopayInstruction = { accountId = "A1" }; billingAccount = { accountId = "A1" } }
     expect accepted;

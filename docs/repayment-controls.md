@@ -1,0 +1,26 @@
+# Repayment and cycle controls
+
+## Orders
+
+* At par, debit the holder's bank account for the funded part of the agreed target and credit the selected statement once. In the same operation apply that amount to the card receivables and restore the corresponding used credit.
+* For a channel receipt apply the remaining minimum at the lowest APR first and the excess at the highest APR first. Reverse a returned receipt by its identifier.
+* At close charge interest on each day's eligible balances at the rates then in effect. At the timely cutoff assess a missed minimum once for that statement.
+* Release an unconsumed authorization remainder to the card line at expiry.
+
+## Same-bank settlement
+
+[Autopay payments and receipts](../spp/README.md#autopay-payments-and-receipts)
+fixes the funding leg and the one-run bound on Statement.directPaid.
+[Payment allocation](../spp/README.md) and [billing postings](billing.md#postings)
+supply the receivable and line legs. The existing mixed-payment example in
+cardpayment.spptest requires external clearing to contain only the channel
+receipt. Use a separate internal clearing position on the statement for the
+retired receivables. This position is the counterpart to the balance buckets,
+never a second receipt or an input to the amount paid.
+
+Resolve the product or agreement rates and the live buckets before transfer.
+Use cardpayment.allocateBuckets for the minimum, excess, APR ties and billed
+priority. Bound the buckets and used line against overdraft. The debit, internal
+clearing and credit release share one quantum update. No channel order, ordinary
+write or synthetic payment is needed. The next close includes the local payment
+once in payments and credits under [statement reconciliation](statement-continuity.md).

@@ -9,6 +9,29 @@ header responseContext {
     String status(Default = "OK");
 }
 
+bind allocateBuckets to cardpayment.allocateBuckets;
+
+play CardBalance by cardledger.CardBalance {
+    accountId = accountId;
+    cyclePurchase = cyclePurchase;
+    cycleCash = cycleCash;
+    cycleTransfer = cycleTransfer;
+    cyclePromo = cyclePromo;
+    billedPurchase = billedPurchase;
+    billedCash = billedCash;
+    billedTransfer = billedTransfer;
+    billedPromo = billedPromo;
+    interest = interest;
+    fees = fees;
+    creditBalance = creditBalance;
+}
+
+play CardLine by cardaccount.CardLine {
+    accountId = accountId;
+    available = available;
+    used = used;
+}
+
 play DebitAccount by cardaccount.DebitAccount {
     fundingAccount = fundingAccount;
     available = available;
@@ -17,6 +40,7 @@ play DebitAccount by cardaccount.DebitAccount {
 play CardStatement by cardbilling.Statement {
     statementId = statementId;
     directPaid = directPaid;
+    directClearing = directClearing;
 }
 
 tables entities {

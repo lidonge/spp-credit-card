@@ -143,7 +143,9 @@ statement balance or fixed target (capped at the statement balance) is reduced b
 and the available funds moves once from `DebitAccount.available` to the card account's
 `Statement.directPaid`. A minimum of 7000 with 2000 already credited and 3000 available
 transfers 3000. The statement records the transfer for the due date and prevents a
-second run. The plan returns a blank `paymentId` and finishes without an order or receipt.
+second run. In the same operation the allocated balances move to the statement’s local
+clearing position and used credit returns to the line. See [repayment controls](../docs/repayment-controls.md).
+The plan returns a blank `paymentId` and finishes without an order or receipt.
 
 **External account.** When the funding account is outside the bank, planning creates one
 `AutopayPayment` per statement. Minimum and statement modes deduct the same-statement

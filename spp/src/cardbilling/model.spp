@@ -237,6 +237,7 @@ Entity Statement {
     business("Statement identifier, assigned by the caller") String statementId;
     business("Card account number") String accountId;
     business("Funds paid directly into this card account for this statement") quantum long directPaid;
+    business("Local clearing counterpart for retired card receivables") quantum long directClearing;
     int cycleNo;
     business("Statement closing date, Reg Z 1026.7(b)(10)") Date statementOn;
     business("Days in the billing cycle, Reg Z 1026.7(b)(10)") int daysInCycle;

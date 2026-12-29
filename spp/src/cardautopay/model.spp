@@ -26,6 +26,7 @@ const int MAX_FAILURES = 2;
 
 Reference BillingAccount from cardbilling.BillingAccount {
     business("Card account number") String accountId;
+    String productCode;
     int cycleNo;
 }
 
@@ -66,6 +67,7 @@ Contract AutopayChange {
 }
 
 Contract AutopayRun {
+    long releaseAmount;
     business("The funding account belongs to this bank") boolean sameBank;
     business("External payment identifier for posting and receipts, blank for a direct transfer") String paymentId;
     business("Amount to pay now, set by planAutopay") long amount;
@@ -142,8 +144,114 @@ atomic calculate finishRun(AutopayRun) {
     }
 }
 
-quantum update payDirectly(DebitAccount, CardStatement, AutopayRun) {
+Reference CardAgreement from cardproduct.CardAgreement {
+    business("Card account number") String accountId;
+    String billingTermsCode;
+}
+
+take BillingAccount as CardAgreement { mapsame; }
+take CardAgreement as BillingTerms { mapsame; String productCode = billingTermsCode; }
+
+Reference BillingTerms from cardbilling.BillingTerms {
+    business("Product code") String productCode;
+    int purchaseAprBp;
+    int cashAprBp;
+    int transferAprBp;
+    int promoAprBp;
+}
+
+Reference Payment from cardpayment.Payment {
+    Date receivedOn;
+    Date creditedOn;
+    String statementId;
+    boolean creditedAfterDue;
+    long receiptSequence;
+    int cycleNo;
+    long toFees;
+    long toInterest;
+    long toBilledPurchase;
+    long toCyclePurchase;
+    long toBilledCash;
+    long toCycleCash;
+    long toBilledTransfer;
+    long toCycleTransfer;
+    long toBilledPromo;
+    long toCyclePromo;
+    long basisFees;
+    long basisInterest;
+    long basisBilledPurchase;
+    long basisCyclePurchase;
+    long basisBilledCash;
+    long basisCycleCash;
+    long basisBilledTransfer;
+    long basisCycleTransfer;
+    long basisBilledPromo;
+    long basisCyclePromo;
+    int purchaseAprBp;
+    int cashAprBp;
+    int transferAprBp;
+    int promoAprBp;
+    Date returnedOn;
+    String paymentId;
+    String accountId;
+    long amount;
+    String channel;
+    long toCredit;
+    long minimumApplied;
+    boolean returned;
+    String clearingId;
+}
+
+take CardBalance as Payment {
+    basisFees = fees;
+    basisInterest = interest;
+    basisBilledPurchase = billedPurchase;
+    basisCyclePurchase = cyclePurchase;
+    basisBilledCash = billedCash;
+    basisCycleCash = cycleCash;
+    basisBilledTransfer = billedTransfer;
+    basisCycleTransfer = cycleTransfer;
+    basisBilledPromo = billedPromo;
+    basisCyclePromo = cyclePromo;
+}
+take BillingTerms as Payment { mapsame; }
+
+Role CardBalance;
+Role CardLine;
+take BillingAccount as CardBalance { mapsame; }
+take BillingAccount as CardLine { mapsame; }
+take BillingAccount as BillingTerms { mapsame; }
+
+atomic calculate allocateBuckets(Payment);
+
+// Use the same allocation as a channel receipt, without creating an external order.
+atomic calculate planDirectAllocation(AutopayRun, Payment, PriorStatement, PaymentAccount, CardBalance, BillingTerms) {
+    long credited = paymentAccount && paymentAccount.statementId == priorStatement.statementId
+        ? paymentAccount.paidOnStatement : 0;
+    payment.amount = autopayRun.amount;
+    payment.minimumApplied = min(payment.amount, max(priorStatement.minimumDue - credited, 0));
+    payment = cardBalance;
+    payment = billingTerms;
+}
+
+atomic calculate planLineRelease(AutopayRun, Payment) {
+    autopayRun.releaseAmount = autopayRun.amount - payment.toCredit;
+}
+
+quantum update payDirectly(DebitAccount, CardStatement, AutopayRun, CardBalance, CardLine, Payment) {
     debitAccount.available -> cardStatement.directPaid : autopayRun.amount;
+    cardBalance.fees -> cardStatement.directClearing : payment.toFees;
+    cardBalance.interest -> cardStatement.directClearing : payment.toInterest;
+    cardBalance.billedPurchase -> cardStatement.directClearing : payment.toBilledPurchase;
+    cardBalance.cyclePurchase -> cardStatement.directClearing : payment.toCyclePurchase;
+    cardBalance.billedCash -> cardStatement.directClearing : payment.toBilledCash;
+    cardBalance.cycleCash -> cardStatement.directClearing : payment.toCycleCash;
+    cardBalance.billedTransfer -> cardStatement.directClearing : payment.toBilledTransfer;
+    cardBalance.cycleTransfer -> cardStatement.directClearing : payment.toCycleTransfer;
+    cardBalance.billedPromo -> cardStatement.directClearing : payment.toBilledPromo;
+    cardBalance.cyclePromo -> cardStatement.directClearing : payment.toCyclePromo;
+    cardBalance.creditBalance -> cardStatement.directClearing : payment.toCredit;
+    cardLine.used -> cardLine.available : autopayRun.releaseAmount;
 }
 
 atomic check checkSomethingDue(AutopayRun) {
@@ -219,7 +327,7 @@ Scenario cancelAutopay(AutopayInstruction, AutopayChange) {
 }
 
 Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, AutopayRun, AutopayPayment, PriorCycle, PriorStatement,
-        DebitAccount, CardStatement) {
+        DebitAccount, CardStatement, CardBalance, CardLine, CardAgreement, BillingTerms, Payment) {
     findAutopayInstruction;
     identify(autopayInstruction);
     findBillingAccount;
@@ -238,8 +346,34 @@ Scenario planAutopay(AutopayInstruction, BillingAccount, PaymentAccount, Autopay
     finishRun;
     checkSomethingDue;
     if (autopayRun.sameBank) {
+        findCardBalance by billingAccount;
+        identify(cardBalance);
+        findCardLine by billingAccount;
+        identify(cardLine);
+        findCardAgreement by billingAccount;
+        if (cardAgreement && cardAgreement.billingTermsCode != BLANK) {
+            findBillingTerms by cardAgreement;
+        } else {
+            findBillingTerms by billingAccount;
+        }
+        identify(billingTerms);
+        planDirectAllocation;
+        allocateBuckets;
+        planLineRelease;
         transaction {
             payDirectly bounds {
+                cardBalance.fees: [0, null];
+                cardBalance.interest: [0, null];
+                cardBalance.billedPurchase: [0, null];
+                cardBalance.cyclePurchase: [0, null];
+                cardBalance.billedCash: [0, null];
+                cardBalance.cycleCash: [0, null];
+                cardBalance.billedTransfer: [0, null];
+                cardBalance.cycleTransfer: [0, null];
+                cardBalance.billedPromo: [0, null];
+                cardBalance.cyclePromo: [0, null];
+                cardBalance.creditBalance: [null, 0];
+                cardLine.used: [0, null];
                 debitAccount.available: [0, null];
                 cardStatement.directPaid: [0, autopayRun.amount];
             };

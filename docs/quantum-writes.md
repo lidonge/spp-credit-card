@@ -54,7 +54,7 @@ change number on the row the scenario already updates for a kept reason (`CardAc
 | postTransaction | bookPosting, bookFunding, bookPostingFees | CardTransaction | PaymentAccount | open item 1 |
 | postMerchantCredit | bookMerchantCredit | CardTransaction | PaymentAccount | 1026.11(c) credit-balance clock (`holdingCredit`, `creditSince`), open item 1 |
 | reverseTransaction | bookReversal, unbookFunding | TransactionReversal | replay Payment rows, PaymentAccount, CardTransaction.status | 1026.53 reallocation record, original status read by checkReversible; open items 1, 3 |
-| planAutopay (same bank) | payDirectly | - | - | the transfer itself credits the statement, with no external order |
+| planAutopay (same bank) | payDirectly | - | - | the transfer credits the statement, clears the receivables locally and restores the line |
 | applyPayment | receivePayment | Payment | PaymentAccount | paid-on-statement (due date run), receipt sequence (replay order), 1026.11(c) clock; open item 3 |
 | reversePayment | returnPayment | PaymentReturn | Payment.returned, PaymentAccount | same |
 | refundCreditBalance | payOutCredit | CreditRefund | PaymentAccount | 1026.11(c) clock reset (`holdingCredit`) |
