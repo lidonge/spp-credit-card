@@ -159,7 +159,6 @@ Scenario authorizeStandIn(StandInRequest, StandInAllowance, StandInDecision, Sta
             insertStandInDecision;
             if (standInDecision.outcome == StandInOutcome.APPROVED) {
                 if (!standInBudget) {
-                    selectDailyBudget;
                     insertStandInBudget;
                 }
                 useDailyAllowance bounds {
